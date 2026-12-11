@@ -1,0 +1,16 @@
+--- v6/low.s.orig	2026-12-10 02:29:35.447647628 -0800
++++ v6/low.s	2026-12-10 02:29:35.460517664 -0800
+@@ -803,6 +803,13 @@
+ _v911addrs:	v9110addr;v9111addr
+ _v911genint:	0;0
+ .endif
++.if 1-VDT911
++// No 911 VDT configured (e.g. 990/10A + TMS9902): the C driver in conf.c is
++// always linked for 990 models, so provide null-device tables for it.
++	.globl _v911addrs,_v911genint
++_v911addrs:	0xFFFF;0xFFFF
++_v911genint:	0;0
++.endif
+
+ .if TI990_12 + TI990_10A + TI990
+ // disk unit/minor number translation table.

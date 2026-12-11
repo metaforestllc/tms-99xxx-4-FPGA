@@ -1,0 +1,438 @@
+# RTL 1 core specification: 990/10A personality, V6 Unix target
+
+Status: first issue, 2026-12-11. Written for the first RTL implementation of the core. It turns the decisions in `design-decision-log.md` into an implementable specification for one configuration: **the 990/10A personality with the 990 segment mapper, running V6 Unix 1.3.1** (decisions 13, 37, 47, 48). Everything else in the design is listed in §15 as out of scope for RTL 1 and must not be built yet, but the interfaces leave room for it.
+
+Conventions: TI bit numbering (bit 0 = MSB) for words, registers and status; hex as >XXXX; CRU addresses are bit-address × 2 as software writes them in R12 (so "CRU >1FC0, bit 4" is the bit software reaches with R12 = >1FC0, SBO 4). "Must" is a requirement; "should" a strong preference; **[Open]** marks a point still to be decided, with the default RTL 1 uses until it is.
+
+Authorities, in order: (1) decisions in the decision log; (2) the 990/10–12 Assembly Language Reference (2270509-9701A) for instruction behaviour in 990 personalities; (3) the TMS99105A data manual for behaviour the 990 manuals don't define and for the bus; (4) sim990 3.6.0 as the executable reference where the manuals are silent, with its known differences listed in §13.4.
+
+---
+
+## 1. Goals and acceptance
+
+RTL 1 is done when, in Icarus Verilog:
+
+1. **M1 – Instruction tests:** a set of small test ROMs, one per instruction family, run on the RTL and on sim990 (`-m 10A`), and their instruction traces (§13.3) match, apart from the listed known differences (§13.4).
+2. **M2 – Privilege and error tests:** `sim990-tests/privtest.asm` runs and its results match decision 11 and decision 15 as specified here (T1–T6 in `sim990-reference-model.md`, adjusted for §13.4).
+3. **M3 – Boot ROM:** `boot10a/boot10a.asm` (the existing ROM) loads the track-1 loader `uboot` from the disk image and transfers control as in `v6-boot-contract.md`.
+4. **M4 – V6 Unix:** the kernel boots to a shell on the console, and the 9-step smoke test from `boot10a/tools/v6smoke.py` (ls, date, cd, cc hello, make, romans, ps, sync) passes, with console input fed from a script.
+
+Behaviour must be **ISA-exact**; instruction timing need not match any real 990 or 99000 (decision 47). External bus timing must follow `external-bus.md` §4 for the cycles RTL 1 generates.
+
+## 2. Language, tools and coding rules
+
+- **Language:** generic synthesizable Verilog-2001 (IEEE 1364-2001) for all RTL. No SystemVerilog constructs in RTL (no `logic`, `always_ff`, interfaces, packages, `$clog2` in port widths). Testbench code may use Verilog-2005 system tasks supported by Icarus.
+- **Simulator:** Icarus Verilog 12 or later: `iverilog -g2005 -Wall`, run with `vvp`. RTL must also lint clean with Verilator `--lint-only -Wall` (portability; decision 3 and the portability rules), but Icarus is the reference simulator.
+- **Rules** (from the consolidated plan's portability rules):
+  - one clock domain, rising-edge flip-flops only, synchronous active-high internal reset;
+  - no latches, no internal tri-states (bidirectional pins are `*_o`, `*_i`, `*_oe` triples, resolved only in the top-level pad wrapper);
+  - block RAM and ROM inferred from behavioural templates (`reg [15:0] mem [0:N-1]`, registered read), initialised with `$readmemh` from a file named by a parameter;
+  - no vendor primitives in the core; the PLL and pad buffers live in a thin board wrapper (not part of RTL 1);
+  - every file starts with `` `default_nettype none `` and ends with `` `default_nettype wire ``;
+  - `localparam` for opcodes and states; no `define` macros except include guards;
+  - multipliers and dividers as behavioural `*` and an iterative divider (no `/` or `%` in RTL).
+
+## 3. Top-level structure
+
+```
+tms99k_top            (system shell for simulation and later the board)
+├── core              CPU: fetch, decode, execute, status, interrupts, traps, privilege
+│   ├── alu           16-bit ALU, shifter, status flag logic
+│   └── muldiv        MPY/MPYS (combinational or 2-cycle), DIV/DIVS (iterative, 16 steps)
+├── mapper            990 segment mapper: map files 0/1/2, map control, mapping error
+├── memsys            physical address decode → internal ROM, TPCS devices, external bus
+│   ├── bootrom       1 KB ROM overlay at TPCS >FC00–>FFFF (boot10a image)
+│   └── ext_bus       external bus interface unit (decision 39), memory cycles only in RTL 1
+├── crusys            CRU dispatch: internal CRU devices, control block, external CRU
+│   ├── errreg        error status register, CRU >1FC0
+│   ├── mapctl        map control, CRU >1FA0 (registers live in mapper)
+│   ├── panel         front-panel stub, CRU >1FE0
+│   ├── extinstr      external-instruction decode (CKON, CKOF, LREX, IDLE, RSET)
+│   ├── ctlblk        core control block, CRU >7F00–>7FFE (core ID, metaregister)
+│   └── tms9902       console UART model, CRU >1700 (+ 10A control latch >1740)
+├── rtclock           real-time clock timer (decision 41), interrupt level 5
+├── intctl            interrupt controller (decision 40), 16 levels + NMI
+└── disk              TILINE-style disk controller, TPCS >F800, interrupt 13, DMA master
+```
+
+All modules share `clk` and `rst`. Module boundaries above are a requirement only where an interface is defined in this spec (§4); internal partitioning is the implementer's choice.
+
+### 3.1 Top-level parameters
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `PA_W` | 21 | Physical byte-address width out of the mapper (decision 36). RTL 1 supports 21 only. |
+| `BOOTROM_FILE` | `"boot10a.hex"` | `$readmemh` image for the 1 KB boot ROM (512 words). |
+| `CLKOUT_DIV` | 4 | Core clocks per CLKOUT period (external-bus §4; must be 4 in RTL 1). |
+| `RTC_DIV` | sim-dependent | Core clocks per real-time-clock tick (decision 41). In simulation set small (e.g. 2000) so V6 runs in reasonable time; see §12. |
+| `UART_DIV` | sim-dependent | Core clocks per console bit time; in simulation the 9902 model may run in "fast" mode (§11.2). |
+| `HAS_DISK` | 1 | Include the disk controller. |
+| `CPU_ID` | 2'b10 | Error-register CPU ID for the 10A (bits 0–1 read as >0002 in a 16-bit STCR; §10.1). |
+
+## 4. Internal interfaces
+
+### 4.1 Core memory port
+
+The core issues one memory request at a time and waits for completion (Phase 1 multi-cycle core; no prefetch queue in RTL 1).
+
+| Signal | Dir (core) | Width | Meaning |
+|---|---|---|---|
+| `m_req` | out | 1 | Request valid; held until `m_ack` |
+| `m_we` | out | 1 | 1 = write |
+| `m_byte` | out | 1 | Byte access (for MOVB etc. the core still uses word cycles; see below) |
+| `m_la` | out | 16 | Logical byte address (bit 15 ignored for word accesses) |
+| `m_wdata` | out | 16 | Write data |
+| `m_kind` | out | 4 | Bus status code to present externally: IAQ, IOP, SOP, SOPL, DOP, WS, INTA, GM (TMS99105A Table 2) |
+| `m_map` | out | 2 | Map file to use: 0, 1 or 2 (the core decides from ST8, LDS/LDD and vector fetches; §8.3) |
+| `m_rdata` | in | 16 | Read data, valid with `m_ack` |
+| `m_ack` | in | 1 | One-cycle completion pulse |
+| `m_err` | in | 1 | With `m_ack`: mapping error (§8.4); data invalid, write not performed |
+
+- The 990/99000 bus is word-wide with no byte enables. **Byte writes are read-modify-write inside the core:** the core reads the word, merges the byte (even address = left byte, bits 0–7), and writes the word back. `m_byte` is informational only (for the trace).
+- `m_kind` = SOPL marks the interlocked read of ABS (and TSMB/TCMB later); the matching write must be the next request and must not be separated by a HOLD (decision 46). RTL 1 has no HOLD, but the core must still keep the pair adjacent.
+
+### 4.2 Core CRU port
+
+One transaction per CRU instruction (decision 24).
+
+| Signal | Dir (core) | Width | Meaning |
+|---|---|---|---|
+| `c_req` | out | 1 | Request valid; held until `c_ack` |
+| `c_we` | out | 1 | 1 = output (SBO, SBZ, LDCR, external instruction), 0 = input (TB, STCR) |
+| `c_addr` | out | 15 | CRU bit address of the field's first bit: (R12 bits 0–14 >> 1) + signed displacement for SBO/SBZ/TB; R12 bits 0–14 >> 1 for LDCR/STCR. Full 15 bits always (decision 23). |
+| `c_cnt` | out | 5 | Field width 1–16 |
+| `c_wdata` | out | 16 | Output field, bit for the lowest CRU address in bit 15 (LSB, TI numbering) |
+| `c_priv` | out | 1 | Core is in user mode (ST7 = 1) |
+| `c_rdata` | in | 16 | Input field, lowest CRU address in bit 15 |
+| `c_ack` | in | 1 | Completion pulse |
+
+- **Privilege check is in the core, not in crusys:** the core decides whether the access is a violation (§7) and, for a suppressed output, does not issue `c_we` = 1; for a suppressed input it either does not issue the request or ignores `c_rdata`, per §7.2.
+- **External instructions** (IDLE, RSET, CKON, CKOF, LREX) are CRU output transactions to >1EC4–>1ECE as on the 99000 (bits >1EC4 + 2·n, data 0), so crusys sees them as writes; the core also performs their internal effect (§6.6).
+- crusys applies a multi-bit write to an internal device as if the bits arrived one at a time in ascending address order (the device rule in `compatibility-modes.md`), and samples all bits of a read in one cycle.
+
+### 4.3 Interrupt interface
+
+`intctl` presents to the core: `irq_lvl[3:0]` (highest-priority pending enabled-or-not level), `irq_pend` (any level pending), `nmi_pend` (edge-latched NMI). The core compares `irq_lvl` with the mask at instruction boundaries (§6.4). The core returns `irq_ack` with the level when it takes a vector, so `intctl` can clear edge-type sources (the clock tick; level-type device requests stay until the device is serviced).
+
+### 4.4 DMA port (disk)
+
+The disk controller is a second memory master on `memsys` with the same signals as §4.1 (no `m_kind`/`m_map`: DMA addresses are **physical**, as TILINE DMA was). `memsys` arbitrates between core and disk, disk first, one request at a time. No workspace cache in RTL 1, so no coherence logic is needed.
+
+## 5. Programmer's model
+
+### 5.1 Registers
+
+- **PC** (16), **WP** (16), **ST** (16). Bit 15 of PC and WP is forced to 0.
+- Workspace registers R0–R15 are memory words at WP + 2n (RTL 1 has no workspace cache: every register access is a memory cycle with `m_kind` = WS).
+- Map files 0, 1, 2 (§8), metaregister and control block (§10.4).
+
+### 5.2 Status register (990/10A)
+
+| Bit | Name | RTL 1 behaviour |
+|---|---|---|
+| 0 | L> logical greater | per instruction |
+| 1 | A> arithmetic greater | per instruction |
+| 2 | EQ | per instruction |
+| 3 | C carry | per instruction |
+| 4 | OV overflow | per instruction |
+| 5 | OP odd parity | byte instructions, LDCR/STCR with 1–8 bits |
+| 6 | X XOP in progress | set by XOP after the context switch; user-mode LST and RTWP clear it (§6.5) |
+| 7 | PR privileged mode: 0 = privileged, 1 = user | |
+| 8 | MF map file select: 0 = map 0, 1 = map 1 | |
+| 9 | (memory protect; not implemented on the 10A) | stored and loadable, no effect |
+| 10 | OV interrupt enable | arithmetic-fault trap enable (§6.4) |
+| 11 | XOP/Macrostore enable | stored; with ST11 = 1 an XOP is a MID opcode (§6.3) |
+| 12–15 | interrupt mask | |
+
+Flag-setting rules are those of the Asm Ref per instruction, cross-checked with TMS99105A Table 15. ST0–ST2 compare the result with zero for arithmetic results, as the manuals define per instruction.
+
+### 5.3 Reset state
+
+On `rst` (hard reset, decision 18): metaregister = 0 (990/10A, decision 19); ST = 0; error register cleared except CPU ID; map files cleared and map enable off (identity mapping); boot ROM overlay on; then the core performs the **990 cold start: LOAD through >FFFC/>FFFE** (decision 29; `v6-boot-contract.md`: WP = >0080, PC = >FC00 in boot10a). Old WP/PC/ST are stored into the new WR13–WR15 as for any context switch, with ST cleared to 0 first and the mask 0.
+
+## 6. Instruction set
+
+### 6.1 Instructions to implement (processor sets A and B, Asm Ref §3.5.3)
+
+Opcode values are TI's; ranges show the format. Verified against sim990's decoder for the set-B and mapper opcodes.
+
+| Group | Instructions (opcode base) |
+|---|---|
+| Format I, two general operands | SZC >4000, SZCB >5000, S >6000, SB >7000, C >8000, CB >9000, A >A000, AB >B000, MOV >C000, MOVB >D000, SOC >E000, SOCB >F000 |
+| Format III, general source, register destination | COC >2000, CZC >2400, XOR >2800 |
+| Format IX | XOP >2C00 (D = XOP number), MPY >3800, DIV >3C00 |
+| Format IV, CRU multi-bit | LDCR >3000, STCR >3400 (C field 0 = 16) |
+| Format II, jumps | JMP >1000, JLT >1100, JLE >1200, JEQ >1300, JHE >1400, JGT >1500, JNE >1600, JNC >1700, JOC >1800, JNO >1900, JL >1A00, JH >1B00, JOP >1C00 |
+| Format II, CRU single-bit | SBO >1D00, SBZ >1E00, TB >1F00 |
+| Format V, shifts | SRA >0800, SRL >0900, SLA >0A00, SRC >0B00 (count 0 = R0 bits 12–15, and 0 there = 16) |
+| Format VI, one general operand | BLWP >0400, B >0440, X >0480, CLR >04C0, NEG >0500, INV >0540, INC >0580, INCT >05C0, DEC >0600, DECT >0640, BL >0680, SWPB >06C0, SETO >0700, ABS >0740 |
+| Format VI, mapper | **LDS >0780, LDD >07C0** (990 form, general source operand; §8.5) |
+| Format VI, set B | BIND >0140, DIVS >0180, MPYS >01C0 |
+| Format VIII, immediate | LI >0200, AI >0220, ANDI >0240, ORI >0260, CI >0280 (+W) ; LWPI >02E0, LIMI >0300 (second word) |
+| Format VIII, register only | STWP >02A0, STST >02C0 (+W); **LST >0080, LWP >0090** (+W, set B) |
+| Format VII, control | IDLE >0340, RSET >0360, RTWP >0380, CKON >03A0, CKOF >03C0, LREX >03E0 |
+| Format X, mapper | **LMF >0320** + (M << 4) + W (M = map file 0/1) |
+
+Privileged (set A/B tags in the Asm Ref): CKON, CKOF, IDLE, LIMI, LMF, LDS, LDD, LREX, RSET; LST and RTWP partially (§6.5); CRU instructions by address (§7.2).
+
+### 6.2 Addressing
+
+Ts/Td modes 0 register, 1 indirect, 2 symbolic/indexed (index register 0 = symbolic), 3 indirect autoincrement (+1 for byte, +2 for word instructions). Operand address words are fetched with `m_kind` = IOP; instruction words with IAQ; source and destination operands with SOP and DOP; register accesses with WS. Effective-address evaluation, operand reads and the destination write follow Asm Ref §2; byte operands in registers are the left byte.
+
+### 6.3 Undefined opcodes
+
+RTL 1 has no Macrostore (decision 34: empty Macrostore behaves as 99000 **baseline mode**). Every opcode not in §6.1, and XOP with ST11 = 1, takes the **illegal-opcode error**: set ILLOP (error register bit 13) and request level 2 (§6.4). Per the 10A (§1.5.5.3 of the 10A General Description) the illegal-opcode trap is **not gated by the interrupt mask** and does not change it except as a level-2 context switch normally does. Saved PC: the word after the opcode (two-word opcodes are not defined in RTL 1). This also covers the 990/12-only opcodes (set C), which the 10A personality doesn't implement.
+
+### 6.4 Interrupts and traps
+
+At each instruction boundary, in priority order (TMS99000 flowchart, `tms99000-flowchart-decisions.md`):
+
+1. **NMI/LOAD** (edge-latched; external pin or LREX; §6.6): vector >FFFC; mask set to 0.
+2. **Level-2 errors** (privilege violation, illegal opcode, mapping error, arithmetic fault, TILINE timeout): the error flags are in the error register (§10.1); level 2 is requested while any of error bits 4–15 is set. Privilege violation and arithmetic fault are taken only if the mask ≥ 2 (decision 11); illegal opcode regardless of the mask (§6.3); mapping error: **[Open]** mask-gated like other level-2 sources (default) — confirm against the 990/10 HW Ref.
+3. **Maskable levels 1–15** from `intctl`: taken if level ≤ mask.
+
+Taking an interrupt or trap at level n: fetch new WP from >4n and new PC from >4n+2 with INTA status and **map file 0** (vectors are always through map 0; ST8 cleared first); store old WP, PC, ST into new WR13, WR14, WR15 (WS cycles); clear ST7–ST11; set the mask to n−1 (0 for level 0 and NMI); no interrupts are taken before the first instruction of the handler completes. Level 2 vector >0008.
+
+- **Arithmetic fault:** after an instruction sets OV with ST10 = 1, set error bit 4 (AF); taken as level 2 if mask ≥ 2.
+- Interrupts are inhibited after LDS/LDD until the next instruction completes (§8.5), and after any context switch for one instruction.
+- **IDLE:** the core stops fetching until an interrupt it would take (or NMI, or reset) arrives; it then takes it.
+
+### 6.5 Privileged state changes
+
+- **LST and RTWP** in privileged mode load all ST bits. In user mode (ST7 = 1) they load only ST0–ST5 and ST10, and **clear ST6** (99105A §10.5; conflict 5, default 99000). sim990 keeps ST6 on user-mode RTWP: listed in §13.4.
+- **LIMI, RSET, CKON, CKOF, LREX, IDLE, LMF, LDS, LDD** in user mode are privilege violations (§7).
+- **RSET** (privileged): clears the interrupt mask and resets internal devices through the external-instruction output (§6.6); it does not clear the metaregister (decision 19).
+- **LWP** loads WP from a register; **BIND** branches to the address in the operand; **MPYS/DIVS** signed multiply/divide with ST rules of the Asm Ref (DIVS overflow: ST4 set, ST0–2 undefined; RTL 1 leaves ST0–2 unchanged and documents it).
+
+### 6.6 External instructions
+
+| Instruction | CRU bit (99000 encoding) | Internal effect in RTL 1 |
+|---|---|---|
+| IDLE | >1EC4 (tentative) | core waits for an interrupt (§6.4); IDLE status for the panel |
+| RSET | >1EC6 (tentative) | clear mask; reset TMS9902, disk controller, rtclock enable; not the metaregister, not the mapper |
+| CKON | >1EC8 (tentative) | enable the real-time clock interrupt |
+| CKOF | >1ECA (tentative) | disable it and clear a pending tick (V6 re-arms with CKOF/CKON each tick) |
+| LREX | >1ECE (recorded in our notes) | **raise NMI** (990 personality; conflict 10) |
+
+The exact CRU bit for each comes from the 99105A external-instruction table **[Open: confirm offsets; only LREX >1ECE is recorded in our notes]**. The CRU write is also sent to crusys so a platform device on the external CRU sees it (later releases).
+
+## 7. Privilege (decision 11, decision 15)
+
+### 7.1 Privileged instructions in user mode
+
+Per TMS99105A §4.4.4 (decision 11): the instruction completes its **operand fetches and their address side effects** (autoincrement, symbolic/IOP fetches); **I/O writes and privileged state changes are suppressed**; **PRIVOP** (error bit 14) is set; the level-2 trap is taken when the instruction completes, **only if the mask ≥ 2**, with **saved PC = next instruction**. With mask < 2 the flag stays set and the trap is taken once the mask is raised (it is a pending level-2 request).
+
+Per instruction: LIMI fetches its immediate and does not load the mask; LMF reads nothing (its operand is a register number; it does not read the six words) — **[Open]** confirm whether LMF reads the six words before the check (default: does not); LDS/LDD evaluate and fetch their operand address but do not load map file 2 and set no long-distance flag; IDLE, RSET, CKON, CKOF, LREX have no effect and issue no CRU write.
+
+### 7.2 CRU privilege
+
+The privileged CRU range is **CRU address ≥ >1C00** (bit address ≥ >0E00) in the serial half, plus the whole parallel half (address MSB = 1) at ≥ >9C00. Checked once per transaction on the field's first and last bit addresses.
+
+- **Outputs** (SBO, SBZ, LDCR) in user mode to the privileged range: operand fetched (autoincrement happens), write suppressed, PRIVOP, trap as §7.1.
+- **Inputs** (TB, STCR), selected by **metaregister bit `CRUIN990`** (decision 15; §10.4):
+  - `CRUIN990` = 0 in the zero (10A) state **[Open — default chosen to match sim990, our reference]**: TB and STCR to the privileged range in user mode are violations; TB leaves EQ unchanged; STCR leaves its destination unchanged **[Open: sim990 stores 0; default unchanged]**; PRIVOP; trap as §7.1.
+  - `CRUIN990` = 1: 99105A behaviour: TB unprivileged; STCR completes and stores, then PRIVOP and the trap.
+  - Note the polarity: decision 18 makes the all-zero metaregister the 10A personality, so the 10A's behaviour must be the 0 value. Whether the real 10A privileges TB is unconfirmed (its CRU map says only writes above >1C00 are privileged); RTL 1 follows sim990 -m 10A.
+
+## 8. Memory mapping (990 segment mapper)
+
+### 8.1 Map files
+
+Three map files 0, 1, 2, each L1, B1, L2, B2, L3, B3 (16-bit registers), loaded from six memory words in that order (Asm Ref §3.74.1, §3.79).
+
+- A **limit word** holds the one's complement of the 11-bit limit in bits 0–10; bits 11–13 ignored; bits 14–15 protection (990/12 only; stored, ignored in RTL 1).
+- A **bias word** holds the 16 most significant bits of a 21-bit physical bias: physical bias = B << 5.
+
+### 8.2 Translation
+
+With map enable on, for logical byte address LA (16 bits) and the selected map file:
+- Let `P = LA[0:10]` (the 11 most significant bits). Segment 1 if P ≤ ~L1[0:10], else segment 2 if P ≤ ~L2[0:10], else segment 3 if P ≤ ~L3[0:10], else **mapping error**.
+- Physical byte address `PA = LA + (Bs << 5)`, 21 bits, where Bs is the selected segment's bias. (Check: the Asm Ref example maps >1100 with B2 = >188F to >0322E0.)
+- With map enable off, `PA = {5'b0, LA}`.
+- With all map registers zero and mapping on, every limit is >FFFF and B1 = 0: identity mapping (Asm Ref).
+
+### 8.3 Which map file
+
+- Map file 0 when ST8 = 0, map file 1 when ST8 = 1 (`m_map` from the core).
+- **Vector fetches** (INTA) use map file 0.
+- **Map file 2** for an operand selected by LDS/LDD (§8.5).
+- **TPCS window:** under map file 0, logical >F800–>FFFF (i.e. PA in >1FF800–>1FFFFF when mapping is off, or wherever map 0 places it) is the TPCS window. RTL 1 rule **[Open, default]:** the window is decoded on the **physical** address >1FF800–>1FFFFF, which is where the 990 places TILINE peripheral control space; with mapping off, logical >F800 maps there because the mapper forces bits 16–20 to 1 for logical addresses ≥ >F800 under map file 0. This is the 990/10 behaviour described in `compatibility-modes.md` (conflict 2: "TPCS >F800–>FBFF → top of TILINE under map 0"); confirm the exact rule (forced high bits vs. a bias) against the 990/10 HW Ref memory-mapping section before coding.
+
+### 8.4 Map control and errors
+
+- **Map control at CRU >1FA0:** bit 3 = map enable (SBO on, SBZ off; TB reads it); bit 4 = clear mapping error (SBO). This follows sim990 and V6 (`sbo mapon`) and the 10A's ">1FA6 map enable"; the OCR'd Asm Ref text says "bit 4" for enable, which is taken to be an OCR or edition difference **[Open: confirm]**.
+- **Mapping error:** a logical address beyond L3 does not access memory (`m_err`); set error bit 11; level-2 request (§6.4). The faulting instruction is abandoned at that access: **[Open]** precise behaviour (V6, a swapping Unix, treats it as fatal); RTL 1 completes no further writes of that instruction and saves PC = next instruction.
+
+### 8.5 LDS and LDD (990 form, decisions 9 and 12)
+
+- Format VI with a general source operand. Privileged; require map enable.
+- Action: read six words at the operand's effective address (through the current map) into **map file 2** (L1, B1, L2, B2, L3, B3), then set the **LDS** or **LDD** flag for the next instruction.
+- The next instruction's **source** operand (LDS) or **destination** operand (LDD) is mapped through map file 2. Not applied when that operand is register direct (Td/Ts = 0); for LDS, not when the next instruction is B, BL or BLWP (the 10A quirk of mapping BLWP's source is **off**, conflict 7). For single-operand instructions the operand is the source.
+- Only the operand data cycles (SOP/DOP) use map 2; instruction fetches, IOP words and register accesses do not; with indirect modes the register is read through the normal map and only the operand access goes through map 2.
+- Interrupts are inhibited until the next instruction completes. Both flags clear when the next instruction completes or on any context switch.
+- Chaining (LDS then LDD, etc.): the second instruction's own six-word read is mapped through map 2 if the first flag applies to its source (990/12 behaviour; 990 Asm Ref footnotes). RTL 1 implements two independent flags and this rule.
+- Saved PC on a fault inside the prefixed instruction: **[Open]** RTL 1 saves PC = next instruction (no restart support needed for V6).
+
+## 9. External bus (RTL 1 subset)
+
+RTL 1 implements the external bus interface of `external-bus.md` for **memory read and write cycles only**, with the pin-level signals of §1 there (non-multiplexed, 99000 semantics, decision 32):
+
+- Machine-state timing of `external-bus.md` §4 ("The machine state"): CLKOUT = core clock / 4; Q1 ALATCH, address, MEM, BST, R/W, PSEL; Q2–Q3 strobe; READY and read data sampled at the CLKOUT falling edge; wait states while READY is low; no empty external cycles.
+- Address lines: the low 20 word-address lines of the 21-bit physical address (decision 37); EA6–EA8 driven low.
+- Not in RTL 1: external CRU cycles (all RTL 1 CRU devices are internal; an external CRU access reads as 0 and writes are dropped, with no bus cycle), HOLD/HOLDA, snooping, sidecar SRAM, interrupt pins other than as testbench hooks.
+- The testbench provides external RAM as a behavioural model on these pins (§12.2), so the bus interface is exercised by every RAM access.
+
+## 10. CRU devices and the control block
+
+### 10.1 Error status register, CRU >1FC0 (16 bits)
+
+| Bit | Meaning | Set by | Cleared by |
+|---|---|---|---|
+| 0–1 | CPU ID: 10A = bit 1 set (STCR 16 reads >0002 in the low bits) | constant | — |
+| 2–3 | 0 | — | — |
+| 4 | Arithmetic fault (AF) | OV with ST10 = 1 | SBZ 4 |
+| 11 | Mapping error | §8.4 | SBZ 11, or map control bit 4 |
+| 13 | Illegal opcode (ILLOP) | §6.3 | SBZ 13 |
+| 14 | Privilege violation (PRIVOP) | §7 | SBZ 14 |
+| 15 | TILINE timeout | — (no TILINE; never set in RTL 1) | SBZ 15 |
+| others | 0 | — | — |
+
+Level 2 is requested while any of bits 4–15 is set (gating per §6.4). SBZ of bits 0–3 has no effect. Reset clears bits 4–15.
+
+### 10.2 Map control, CRU >1FA0: §8.4.
+
+### 10.3 Front panel stub, CRU >1FE0
+
+Write: bits 0–15 latch the data lights (V6 writes them every clock tick); bit 11 is the fault light. Read: all switches open (0). The latched value is visible to the testbench (`panel_lights`) for debugging. NMI from the panel is the testbench `nmi` input.
+
+### 10.4 Core control block, CRU >7F00–>7FFE (decision 23)
+
+Decoded from the full 15-bit CRU address in every personality, never wrapped. Privileged (user-mode access is a violation per §7.2).
+
+- **>7FC0, core ID, read-only (16 bits):** RTL 1 value **>3C10** **[Open: placeholder]**: bits 2 and 3 set (the signature rule: never set in the 990 error register), plus a version field. Writes ignored.
+- **>7FE0, metaregister (16 bits, read/write, zero on hard reset, kept on warm start):** RTL 1 defines only:
+  - bit 0 `CRUIN990` (§7.2);
+  - all other bits: reserved, read as written, no effect in RTL 1 (so a loader writing a /12 preset sees it stored but gets 10A behaviour; **[Open]** RTL 1 may instead force reserved bits to 0).
+- >7F00–>7FA0: reserved, read 0, writes ignored.
+
+### 10.5 TMS9902 console, CRU >1700 (interrupt 8)
+
+A register-level model of the TMS9902 ACC sufficient for V6's `drv_tty9902.c` and `boot10a` (`v6-boot-contract.md`): reset (SBO 31), control register load (LDCR 8 bits, >8300 by V6), interval register skip (SBZ 13), receive/transmit rate (>002B), RTS (SBO 16), receive and transmit interrupt enables (SBO 18/19), status bits 16 (rx int), 17 (tx int), 21 (receive buffer loaded), 22 (transmit buffer empty), transmit buffer load (LDCR 8 bits at bit 0 with the register-select flags clear), receive buffer read (STCR 8). Multi-bit writes are applied in ascending bit order (the select flags clear when the last bit of a register is written).
+- Interrupt 8 is requested while (rx int enable and receive buffer loaded) or (tx int enable and transmit buffer empty), as V6 expects.
+- **10A control latch at CRU >1740** (bits 32, 38, 39 relative to >1700: DTR, interrupt enable, ACA enable): stored; interrupt enable gates interrupt 8 **[Open: confirm gating]**.
+- Serial side: a byte-wide interface to the testbench (`con_tx_valid`, `con_tx_byte`, `con_rx_valid`, `con_rx_byte`, `con_rx_ready`), with character timing from `UART_DIV` (the rate register value is stored but in simulation the bit time is `UART_DIV`).
+
+## 11. Internal peripherals
+
+### 11.1 Real-time clock (decision 41)
+
+A timer dividing the core clock by `RTC_DIV`, requesting **interrupt level 5** each tick while enabled by CKON; CKOF disables it and clears the pending request. (V6's handler executes CKOF; CKON each tick to acknowledge.) The default rate on hardware is 120 Hz (`tomorrow.md` holds the HZ question); in simulation `RTC_DIV` is set much smaller.
+
+### 11.2 Disk controller, TPCS >F800 (interrupt 13)
+
+A register-compatible model of the TI TILINE disk controller as used by `boot10a`, `uboot` and V6 (`v6-boot-contract.md`), eight words at >F800–>F80E:
+
+| Offset | Register |
+|---|---|
+| +0 | W0 status / attention (cleared by the driver) |
+| +2 | command and head |
+| +4 | sector / format |
+| +6 | cylinder |
+| +8 | byte count |
+| +>A | buffer address (low 16 bits; extended address bits **[Open]**, see below) |
+| +>C | unit select (>0800 = unit 0) |
+| +>E | W7: writing it starts the command; bit 0 (MSB) set = done; error mask >21FF |
+
+Commands: store registers >0000, read data >0200, write data >0300, read unformatted >0400, seek >0600, restore >0700. Geometry presented: one DS-series drive large enough for the V6 image (the geometry the image was built for, from sim990's disk file header **[Open: take from `simdsk.c`/the image]**). Data moves by DMA over the port of §4.4.
+- **Backing store:** in simulation, a Verilog memory or `$fread`-loaded image held by the testbench; the controller reads and writes it through a simple block interface (`blk_rd`, `blk_wr`, `blk_lba`, `blk_data`), so the same controller later fronts an SD card.
+- **Physical buffer address:** V6 transfers into mapped memory beyond 64 KB, so the controller needs the extended address bits the TI controller had **[Open: confirm register layout from `simdsk.c` and V6 `dsk_990.c` before coding]**.
+- Completion: set W7 bit 0 and request interrupt 13 if the command asked for an interrupt (per `simdsk.c`).
+
+## 12. Simulation environment (Icarus Verilog)
+
+### 12.1 Files and build
+
+```
+rtl/           core and system RTL (§3), one module per file
+tb/tb_top.v    testbench top: clock, reset, external RAM model, console, disk image
+tb/models/     behavioural external RAM (ext_ram.v), console bridge, disk image
+sw/            test ROM sources (asm990), boot10a.hex, disk image path
+sim/Makefile   iverilog -g2005 -Wall -o sim.vvp -f files.f; vvp sim.vvp +plusargs
+```
+
+`iverilog -g2005 -Wall -I rtl -o sim.vvp $(cat files.f)`; run with `vvp sim.vvp +rom=... +disk=... +script=... +trace=trace.txt +maxcycles=N`.
+
+### 12.2 Testbench responsibilities
+
+- **Clock and reset:** 100 MHz notional core clock (`always #5 clk = ~clk`), `rst` held for 20 clocks.
+- **External RAM model:** behavioural 1 MB (512K × 16, so V6's ≥ 512 KB fits), attached to the external bus pins of §9; responds per the bus timing; programmable wait states by plusarg to exercise READY. Initial contents zero (or `$readmemh` for M1 tests that load code into RAM).
+- **Boot ROM:** `$readmemh` from `+rom=` (default `boot10a.hex`); for M1 tests, a test ROM in the same 1 KB overlay entered at >FC00, or a larger test image loaded into external RAM with a stub ROM that branches to it.
+- **Console bridge:** transmitted bytes are written with `$write("%c", b)` and logged to a file; receive bytes come from a script file (`+script=`) fed one character at a time when the 9902 is ready, with a configurable delay, as `v6smoke.py` does. Expected-output matching (for M4) is done by a post-processing script on the console log.
+- **Disk image:** loaded with `$fopen`/`$fread` into a testbench memory at time 0 (`+disk=`); written back with `$fwrite` at `$finish` only if `+diskwrite` is given.
+- **Termination:** `$finish` on IDLE with the fault light set, on a trace mismatch (when run in compare mode), or after `+maxcycles`.
+- **Waveforms:** `$dumpfile`/`$dumpvars` only with `+vcd`, limited to a window (`+vcdstart`, `+vcdlen`), since full V6 runs are long.
+- **Speed:** V6 boot is millions of instructions. Expect minutes to tens of minutes in Icarus; `RTC_DIV` and `UART_DIV` small; no per-cycle `$display` except in trace mode.
+
+### 12.3 Trace format (for M1/M2 differential tests)
+
+One line per completed instruction, written by the testbench from core debug outputs (`dbg_retire`, `dbg_pc`, `dbg_opcode`, `dbg_wp`, `dbg_st`, plus a memory-write log):
+
+```
+<n> PC=>XXXX OP=>XXXX WP=>XXXX ST=>XXXX [W >PPPPPP=>XXXX ...] [CRU >AAAA/N W|R =>XXXX] [INT n]
+```
+
+Memory writes are listed with physical addresses. sim990 needs a matching trace output (a small patch to its instruction loop, or its existing debug trace converted by a script) **[Open: choose]**. A comparison script reports the first divergence.
+
+## 13. Verification plan
+
+### 13.1 Test ROMs (M1)
+
+Written in asm990 syntax, assembled with asm990/lnk990 and converted with `boot10a/obj2rom.py`. One ROM per family: Format I word and byte (all addressing modes, byte merging, parity), Format III/IX (COC, CZC, XOR, MPY, DIV with overflow), shifts (all counts including 0 → R0), Format VI single-operand, jumps (all conditions), immediates, STWP/STST/LST/LWP, BLWP/RTWP/X/XOP, BIND/MPYS/DIVS, CRU single and multi-bit against the internal devices, LMF/LDS/LDD with mapping on, interrupts and IDLE (clock), undefined opcodes. Each ends with IDLE and a pass/fail code on the panel lights.
+
+### 13.2 Unit tests
+
+Self-checking module testbenches for `alu`, `muldiv`, `mapper` (translation and limits, including the Asm Ref example), `tms9902` (register load order), `disk` (commands against a small image), and the external bus interface (cycle shapes against `external-bus.md` §4, with wait states).
+
+### 13.3 Comparison against sim990
+
+Run each test ROM in sim990 3.6.0 (`-m 10A`, config as in `sim990-tests/priv.cfg`) and in the RTL; compare traces (§12.3).
+
+### 13.4 Known, accepted differences from sim990
+
+| Area | RTL 1 (spec) | sim990 3.6.0 | Handling |
+|---|---|---|---|
+| Privileged non-CRU instruction in user mode | operand fetches complete; saved PC = next instruction (decision 11) | stops after the opcode word; saved PC = word after opcode | filter in compare; privtest expectations updated |
+| User-mode RTWP | clears ST6 (conflict 5) | keeps ST6 | filter ST6 after user-mode RTWP |
+| LDCR/STCR with count 1 and a memory operand | byte operand (Asm Ref) | word operand | avoid in M1 tests or filter |
+| STCR to privileged CRU in user mode | destination unchanged (default, §7.2) | stores 0 | filter |
+| Instruction timing, bus cycles | not cycle-exact | — | traces compare per instruction, not per cycle |
+
+## 14. Milestones and order of work
+
+1. `alu`, `muldiv`, `mapper` with unit tests.
+2. `core` with memory port to a simple testbench memory (no `memsys` yet); M1 Format I–IX tests.
+3. `memsys`, `ext_bus`, boot ROM overlay; tests re-run through the external bus model.
+4. `crusys`, error register, map control, control block, panel; CRU and privilege tests; M2.
+5. `intctl`, `rtclock`, IDLE; interrupt tests.
+6. `tms9902` and the console bridge; `disk` and the image loader; M3 (boot10a → uboot).
+7. M4: V6 boot and smoke test.
+
+## 15. Out of scope for RTL 1 (interfaces must not preclude them)
+
+99000 personalities and the metaregister presets beyond bit 0; 990/10 and 990/12 personalities; 990/12 extended instructions and floating point (decision 35 parameter groups); Macrostore, MID RAM and its load port (decision 34); workspace cache (Phase 2); prefetch; HOLD/HOLDA and snooping (decisions 39, 45, 46 beyond keeping the ABS pair adjacent); external CRU cycles; sidecar SRAM (decision 49); debug empty-cycle flag; debug unit and breakpoint register; BIOS stages 0/1 and SPI flash (decision 42; RTL 1 uses `boot10a`); USB; SD card (the disk controller's block interface stands in); the 10A map chip registers at parallel CRU >9F80; mapper options (decisions 36–37); the TPCS window in 99000 personalities; watchdog; block-move DMA; 9902 modem control beyond the 10A latch.
+
+## 16. Open items collected
+
+| § | Item | RTL 1 default |
+|---|---|---|
+| 6.4 | Mapping error gated by mask? | gated like other level-2 sources |
+| 6.6 | CRU bit offsets for IDLE, RSET, CKON, CKOF | take from 99105A table before coding |
+| 7.1 | LMF in user mode: reads the six words first? | no |
+| 7.2 | `CRUIN990` polarity and 10A TB rule; STCR destination when suppressed | 0 = sim990 behaviour; destination unchanged |
+| 8.3 | TPCS window decode rule under map 0 | physical >1FF800–>1FFFFF; confirm forced-bits rule in 990/10 HW Ref |
+| 8.4 | Map enable bit 3 vs bit 4 | bit 3 (sim990, V6, 10A table) |
+| 8.4, 8.5 | Fault PC for mapping errors and prefixed instructions | next instruction |
+| 10.4 | Core ID value; reserved metaregister bits stored or forced 0 | >3C10 placeholder; stored |
+| 10.5 | 10A latch gating of interrupt 8 | gates |
+| 11.2 | Disk geometry; extended buffer address bits | from `simdsk.c` and V6 `dsk_990.c` |
+| 12.3 | sim990 trace output | patch or script, to choose |

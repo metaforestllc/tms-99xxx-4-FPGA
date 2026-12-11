@@ -1,0 +1,45 @@
+# TMS99105A in an FPGA
+
+A modern FPGA implementation of the TI TMS99105A **without the multiplexed TMS99000 pinout**, with features that reduce the cost of the memory-to-memory architecture and improve the CRU I/O architecture. The core leans into **990 behaviour and binary compatibility** (990/10A first), with a metaregister for features where the 990 and the 99000 conflict.
+
+This repo was exported on 2026-12-11 from the claude.ai Project "TMS99105A in a FPGA". The design docs in `docs/` are the project's working record; keep them up to date as work proceeds here.
+
+## Where things are
+
+| Path | What |
+|---|---|
+| `docs/design-decision-log.md` | **Read first.** Numbered user decisions (1–49), Claude's unconfirmed proposals, superseded items, open questions. Decisions win over every other doc. |
+| `docs/rtl1-core-spec.md` | **Current work item:** specification for the first RTL (990/10A personality, 990 segment mapper, V6 Unix target, Icarus Verilog). Milestones M1–M4 and order of work in §1 and §14. |
+| `docs/tomorrow.md` | Deferred items. Park things here rather than raising them now. |
+| `docs/external-bus.md` | 64-pin module pinout, bus semantics and timing (99000 rules, non-multiplexed), HOLD/snoop, sidecar SRAM |
+| `docs/compatibility-modes.md` | 990 vs 99000 conflicts, CRU rules, metaregister placement (CRU >7FE0) and reset behaviour |
+| `docs/boot-sequence.md` | BIOS-style boot firmware (stage 0/1, settings, boot order, platform ROMs) |
+| `docs/first-target-platform.md`, `docs/v6-boot-contract.md` | The 990/10A + V6 Unix target and what the boot path must provide |
+| `docs/sim990-reference-model.md` | sim990 3.6.0 as the executable reference, its known differences (privilege violations) |
+| `docs/990-family-reference-findings.md`, `docs/tms99000-flowchart-decisions.md`, `docs/lds-ldd-hardware-design-note.md`, `docs/macrostore.md`, `docs/tms99105a-consolidated-design-plan.md` | Background findings and earlier plans (the decision log overrides them where they conflict) |
+| `boot10a/` | Our 990/10A boot ROM (asm990), ROM converter, V6 patch, sim990 test drivers. See `boot10a/README.md`. |
+| `sim990-tests/` | `privtest.asm` privilege-violation probe and its runner |
+| `reference/` | Scans from the TMS99105A data manual: Figure 4 flowchart pages, timing figures 10–30, privileged-mode textbook pages |
+| `tools/setup-toolchain.sh` | Rebuilds asm990, lnk990, sim990 into `~/ti990/bin` and the boot ROM; `--v6` also builds the V6 Unix 10A disk image |
+
+Not in the repo: the TMS99105A data manual PDF (the user has it), the V6 Unix README (in the V6 source tarball), and the 990 manuals on bitsavers (paths in `docs/990-family-reference-findings.md`).
+
+## Environment
+
+- First time on a machine: `tools/setup-toolchain.sh` (add `--v6` for the V6 disk image), then `export PATH=~/ti990/bin:$PATH`.
+- The setup script checks `boot10a.rom` against SHA-256 `e8371b0f…21ec9`.
+- Test drivers find sim990 through `$SIM990` or `PATH`.
+- RTL: Verilog-2001, Icarus Verilog 12+ (`iverilog -g2005 -Wall`), lint with `verilator --lint-only -Wall`. Rules in `docs/rtl1-core-spec.md` §2: one clock domain, no latches, no internal tri-states, inferred memories, no vendor primitives in the core.
+
+## Conventions
+
+- TI notation: bit 0 = MSB; hex written `>XXXX`; CRU addresses as software writes them in R12 (bit address × 2).
+- Behaviour is ISA-exact; timing is not cycle-exact (decision 47), except on the external bus and the real-time clock.
+- When a doc records something, say whether **the user decided** it (cite the decision number) or it is **Claude's proposal**. Add new user decisions to the decision log with the next number and the date.
+- Authority order for 990 behaviour: decision log, then the 990/10–12 Assembly Language Reference, then the TMS99105A manual, then sim990 3.6.0.
+
+## Working preferences (from the user)
+
+- Don't bring up budgeting, pricing or similar hardware-purchasing matters unless they directly affect the HDL.
+- Items parked for later go in `docs/tomorrow.md`.
+- Plain, direct writing in the docs; no marketing tone.

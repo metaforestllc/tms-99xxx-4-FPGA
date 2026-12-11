@@ -1,0 +1,233 @@
+# External bus: signals, semantics and timing
+
+The module's contract with platforms. Status 2026-12-10. Decisions are cited by number from `design-decision-log.md`; anything not cited as a decision is Claude's proposal.
+
+Decisions this rests on: 16 (non-multiplexed), 17 (no TILINE), 24 (bit-field CRU inside), 25 (ALATCH), 26 (CLKOUT), 32 (99000 bus semantics outside), 33 (bus-status lines), 34 (no external Macrostore), 36–37 (address width, 990 mapping default), 38 (no timeout), 39 (decoupled bus interface, HOLD), 40 (interrupt pass-through), 42 (BIOS boot, no probing), 43 (64-pin module, USB, power; R/W, RD and WE/IOCLK all kept; no /APP; no clock input).
+
+Main source: TMS99105A data manual §3 (local bus), §4 (interrupts), §5 (I/O), Table 2 (bus status codes), Table 13 (pins). Its timing figures don't survive OCR; edge placements marked "to check" need the figures read from the scan.
+
+## 1. Pin allocation (64 pins)
+
+| Group | Signals | Pins | 99105A equivalent |
+|---|---|---|---|
+| Data | D0–D15, bidirectional. **D0 = serial CRU in, D15 = serial CRU out** during serial I/O cycles | 16 | AD0–AD15 in the data phase (A0/D0/IN, PSEL/D15/OUT) |
+| Address | word address lines, TI numbering (MSB first); see §2 | 23 | A0–A14 in the address phase |
+| Cycle control | ALATCH, RD, WE/IOCLK, R/W, MEM, BST1, BST2, BST3 | 8 | same |
+| Handshake | READY (in), HOLD (in) | 2 | same |
+| Paging, clock | PSEL, CLKOUT | 2 | PSEL (on AD15 in the address phase), CLKOUT |
+| Interrupts | INTREQ, IC0–IC3 (in) | 5 | same |
+| Reset, load | RESET, NMI/LOAD (in) | 2 | RESET, NMI |
+| Power | +5 V (jumper to USB VBUS), +3.3 V aux out | 2 | Vcc |
+| Ground | pins 27 (by CLKOUT) and 40 | 2 | Vss |
+| HOLDA | HOLDA (out) | 1 | HOLDA status code only |
+| Spare | pin 1 | 1 | — |
+| **Total** | | **64** | |
+
+Not present (decisions 43, 34): XTAL1/CLKIN, XTAL2, /APP.
+
+**Two corrections to the earlier count** (found while writing this):
+- **HOLDA: status code and a dedicated pin** (user, 2026-12-10, final). On the 99000, hold acknowledge is only the HOLDA *bus status code* (§3.4.3): BST1–3 and R/W driven high, then floated, for external logic to latch; the module does the same. It also has a **HOLDA output pin** (pin 5, as on the 9900), driven for the whole hold, because the platform needs a steady signal to switch its address and control buffers inbound so the module can watch the bus (decision 45); a latched status code from lines that then float is a poor buffer-direction control.
+- **The 99000 bus is word-addressed.** A0–A14 carry a 15-bit word address; bytes are selected inside the processor (byte writes are read-modify-write). So a 24-bit (16 MB) physical byte space needs **23 word-address lines**, and the 990's 21-bit space 20. This frees one more pin for ground.
+
+### Pin numbering: follows the TMS9900 64-pin layout (decision 44; assignment is a proposal)
+
+The user decided the module should broadly keep the TMS9900's 64-pin DIP layout, which was arranged to minimise crosstalk. Rule used: every signal with a 9900 equivalent keeps the 9900's pin; the 9900's central ground pin (40) stays ground and a second ground sits next to CLKOUT; new signals go on the 9900's clock, no-connect and dedicated-CRU pins. 9900 pinout from the TMS9900 data manual, as tabulated on Thierry Nouspikel's TI-99/4A pages.
+
+| Pin | TMS9900 | Module | | Pin | TMS9900 | Module |
+|---|---|---|---|---|---|---|
+| 1 | Vbb (−5 V) | spare (reserved, no connect) | | 33 | IC3 | IC3 |
+| 2 | Vcc | **+5 V** (jumper to USB VBUS) | | 34 | IC2 | IC2 |
+| 3 | WAIT | PSEL | | 35 | IC1 | IC1 |
+| 4 | LOAD* | NMI/LOAD | | 36 | IC0 | IC0 |
+| 5 | HOLDA | **HOLDA** (output, driven for the whole hold) | | 37 | nc | EA3 |
+| 6 | RESET* | RESET | | 38 | nc | EA4 |
+| 7 | IAQ | BST1 | | 39 | nc | EA5 |
+| 8 | PHI1 | BST2 | | 40 | Vss | GND |
+| 9 | PHI2 | BST3 | | 41–56 | D0–D15 | D0–D15 (D0 serial CRU in, D15 serial CRU out) |
+| 10–24 | A14 … A0 | A14 … A0 (low 15 word-address bits, same pins) | | 57 | nc | EA6 |
+| 25 | PHI4 | EA1 | | 58 | nc | EA7 |
+| 26 | Vss | EA8 | | 59 | Vcc | **+3.3 V aux out** |
+| 27 | Vdd (+12 V) | **GND** (next to CLKOUT) | | 60 | CRUCLK | ALATCH |
+| 28 | PHI3 | CLKOUT | | 61 | WE* | WE/IOCLK |
+| 29 | DBIN | RD (active low; DBIN was active high) | | 62 | READY | READY |
+| 30 | CRUOUT | R/W | | 63 | MEMEN* | MEM (low = memory, as MEMEN*) |
+| 31 | CRUIN | EA2 | | 64 | HOLD* | HOLD |
+| 32 | INTREQ* | INTREQ | | | | |
+
+- **EA1–EA8** (pins 25, 31, 37, 38, 39, 57, 58, 26) are the address extension above A0 (EA1 is the next bit up, EA8 the most significant), making 23 word-address lines (16 MB). A build using only the 990's 2 MB space drives EA6–EA8 low.
+- A 64K platform wires D0–D15, A0–A14, MEMEN-style MEM, WE, READY, HOLD, the interrupt pins, LOAD and RESET exactly where a 9900 board did; only the strobe sense changes (RD active low instead of DBIN active high), and CRU data moves from 9900 pins 30–31 to D0/D15 (99000 style).
+- **Options:**
+  - HOLDA pin at 5, its 9900 position (decided, see below).
+  - **Two ground pins** (user, 2026-12-10): pin 27, next to CLKOUT at 28, and pin 40, the 9900's central Vss. EA8 moves to pin 26; pin 1 is a spare, kept for later use.
+  - Dedicated CRUIN/CRUOUT at 31/30 as on the 9900 would cost two pins (R/W and EA2 would need new homes); not proposed, since the 99000 carries CRU data on D0/D15.
+- **Not socket-compatible with a TMS9900:** the supplies differ (pin 1 was −5 V, 27 was +12 V, 59 was +5 V in), so a 9900 board must never be powered with the module in its socket.
+
+## 2. Address lines
+
+- Physical **byte** address width is a build parameter (decision 36); the pins carry the **word** address, bits 0–22 in TI order for 16 MB. Default mapping is the 990 mapper, 21-bit space (decision 37): the top lines stay low unless a mapper option is in use.
+- **CRU cycles** put the 15-bit CRU bit address on the low 15 word-address lines, as A0–A14 did on the 99000 (address MSB = 0: serial half; 1: parallel half). In 990 personalities, external CRU devices see 12-bit addresses (decision 32); the upper bits are driven low.
+- **PSEL** as on the 99000: complement of ST8 on memory cycles (true ST8 while an LDS/LDD is in effect), forced high on vector fetches and I/O cycles. Kept as its own pin so 99000-style banking still works.
+- 990-platform ROM location >1FFC00 is the top of the 21-bit space in every build (decision 37).
+
+## 3. Bus semantics (decision 32)
+
+The external bus always behaves like a 99000 bus, in every personality, with three deliberate departures:
+1. **Not multiplexed** (decision 16): address and data have their own pins and both stay valid for the whole cycle.
+2. **No empty external cycles:** internal work (ALU cycles, Macrostore, WP/ST updates, MID) never appears on the bus. External READY therefore never stretches internal work, which removes the 99000's READY pitfall (§3.3: internal cycles could be wait-stated).
+3. **ALATCH marks only real transactions** (decision 25).
+
+Everything inside a real transaction follows the 99000.
+
+### Cycle types
+
+| Cycle | MEM | Strobe | Data | Minimum length |
+|---|---|---|---|---|
+| Memory read | low | RD | D0–D15 in | 1 machine state |
+| Memory write | low | WE/IOCLK | D0–D15 out | 1 machine state |
+| Serial I/O read (TB, each STCR bit) | high | RD | D0 (IN) | 2 machine states |
+| Serial I/O write (SBO, SBZ, each LDCR bit) | high | WE/IOCLK | D15 (OUT) | 2 machine states |
+| Parallel I/O byte/word | high | RD or WE/IOCLK | D0–D7 or D0–D15 | 2 machine states |
+
+Minimum lengths are the 99000's (§3.1: memory and non-I/O cycles at least one machine state, I/O cycles at least two). One machine state = one CLKOUT period.
+
+- **Serial CRU fields:** the bus interface turns one internal LDCR/STCR transaction into N one-bit I/O cycles at consecutive addresses, lowest bit first, each with its own ALATCH, address and strobe (decisions 24, 32). TMS9901/9902/9903 and 74LS259/251 attach directly.
+- **R/W** is valid from the start of every cycle to its end: high for reads, low for writes, for memory and I/O alike (§3.1); it is the early direction indication for platform data buffers. **RD and WE/IOCLK** are the strobes (decision 43: all three kept; at our bus speed, early direction from R/W gives platform buffers and decoders more time).
+- **Platform ROM, memory and I/O** are all ordinary cycles; nothing on the bus is special to booting (decision 42).
+
+### Bus status codes (decision 33)
+
+MEM and BST1–BST3 are valid from ALATCH to the end of every cycle (§3.4), as on the 99000 (Table 2):
+
+- Memory cycles (MEM low): IAQ (instruction fetch), IOP (immediate/second word/symbolic address), SOP, SOPL (source operand with the MPILCK interlock, for ABS/TSMB/TCMB), DOP, WS (workspace-register access), INTA (vector fetch for interrupts, XOP, NMI and reset), GM (general memory).
+- I/O cycles: IO.
+- Hold: HOLDA (see §1).
+- Reset: RESET code while the RESET input is held (§3.2.5: with HOLD and RESET both low at power-up, RESET is output before HOLDA, allowing DMA loading of memory after power-up).
+- **Internal-only codes** AUMS, AUMSL, WP, ST, MID: never on the bus, except with the debug empty-cycle flag (proposal in the decision log). An empty debug cycle is recognised as on the 99000: one of these codes with RD and WE/IOCLK both inactive.
+- **MPILCK and HOLD (decision 46):** the interlocked read-modify-write of ABS, TSMB and TCMB (SOPL read … write-back) is **never broken by HOLD**. The module defers the hold acknowledge until the write-back (or the decision that no write is needed) is complete, in every personality. Because the internal AUMSL cycle doesn't appear on our bus, the SOP write is the bus cycle right after SOPL, and SOPL's own meaning (lock through the next bus cycle) covers it (see §4, Fig. 17). This matches the 990, where the CPU asserted TLHOLD- for the whole ABS operation so no other master could get at the location (990/10 HW Ref §3, TILINE Hold; Asm Ref: ABS, TSMB and TCMB keep control of memory). It is stricter than the 99000, which does honour HOLD during MPILCK by replacing the code with HOLDA (§3.4.4), so 99000 DMA hardware had to avoid asserting HOLD while it saw MPILCK; such hardware still works unchanged here.
+
+Platforms use the codes to split instruction and data memory, steer vector fetches (INTA), protect workspaces, or watch the bus.
+
+## 4. Timing
+
+Read from the 99105A manual's timing figures (uploaded as project files, 2026-12-11): memory write (Fig. 10), memory read (Fig. 11), DMA hold (Fig. 15), wait states (Figs. 16 and 25), interlock (Fig. 17), interrupt sequence (Fig. 18), reset (Fig. 19), NMI (Fig. 20), I/O input and output (Figs. 23 and 24), attached-processor interface (Fig. 30A/B). Where a statement is ours rather than the 99000's, it says "proposal".
+
+### Clocks
+
+- **No clock input** (decision 43): an oscillator on the module drives the core clock. **CLKOUT** (decision 26) is the bus clock, an integer division of the core clock in the same clock domain (decision 39). Proposal: core clock = 4 × CLKOUT, giving four quarter-phases Q1–Q4 per machine state, the same ratio as the 99000's crystal to CLKOUT (Table 13: CLKOUT is ¼ of the oscillator).
+- CLKOUT is free-running, including idle and reset ("CLKOUT remains the system clock throughout", Fig. 30A note 6). Its frequency is a build and settings choice, much faster than a real 99105A's is expected.
+- **Real-time clock** is divided from the core clock (decision 41), not from CLKOUT, so changing the bus speed doesn't change the line-clock rate.
+
+### The machine state (from Figs. 10, 11, 16)
+
+One machine state is one CLKOUT period. On the 99000 a state begins in the middle of CLKOUT's low phase, so with four quarter-phases:
+
+| Quarter | CLKOUT | What happens |
+|---|---|---|
+| Q1 | low | New cycle starts: address, PSEL, MEM, BST1–3 and R/W change at the start of Q1; **ALATCH high** |
+| (Q1→Q2) | **rising edge** | ALATCH falls |
+| Q2–Q3 | high | Strobe active: **RD low** (read) or **WE/IOCLK low** (write); write data driven from Q2 |
+| (Q3→Q4) | **falling edge** | **READY sampled; read data captured** (read data must be valid at this edge, Fig. 11 note 3); strobe goes inactive here unless a wait state follows |
+| Q4 | low | Strobe inactive; address, control and write data held until the next cycle's Q1 |
+
+- **Wait states (Figs. 10, 11, 16):** READY is sampled at every CLKOUT falling edge of the cycle. If it is low, a whole machine state is added and the strobe stays active through it; the cycle ends at the first falling edge where READY is high. Any number of wait states (decision 38). READY is a synchronous input: the platform must meet setup and hold to the CLKOUT falling edge, as on the 99000 (no synchroniser, which would add a state of latency).
+- **Memory cycles** are one machine state minimum (Fig. 10 write, Fig. 11 read). On the 99000 the A/D bus carried the address in Q1 and data from Q2; on our non-multiplexed bus the address stays on the address pins for the whole cycle, and the data pins carry only data.
+- **I/O cycles** are two machine states minimum (Figs. 23–25):
+  - ALATCH in Q1 of the first state; MEM high; PSEL high; address valid for both states.
+  - **Input:** RD low from Q2 of the first state to the CLKOUT falling edge of the second; the bit (serial half, on D0/IN) or byte/word (parallel half) must be valid at that second falling edge.
+  - **Output:** the bit (D15/OUT) or byte/word is valid from Q2 of the first state; **WE/IOCLK pulses low only in Q2–Q3 of the second state**.
+  - READY is first sampled at the second state's falling edge (Fig. 25); low adds a state.
+  - **Serial fields:** LDCR/STCR of N bits are N back-to-back I/O cycles, each with its own ALATCH, address and strobe, no idle state between (Figs. 23–24, "multiple bits").
+- **R/W** changes at the start of the cycle and holds for the whole cycle, for memory and I/O alike.
+
+Because the module's outputs are registered on core-clock edges, its own skew is small and repeatable; the platform's buffers dominate the timing budget.
+
+### Interlocked read-modify-write (Fig. 17; decision 46)
+
+- On the 99000, ABS, TSMB and TCMB put out SOPL (read), AUMSL (internal ALU cycle), SOP (write); "the SOPL or AUMSL code indicates that the lock is in effect through the next bus cycle". With a register (Ts = 0) source the sequence is WS–AUMS–WS and there is no interlock.
+- **On our bus** the AUMSL cycle is internal and doesn't appear, so the SOP write is the very next bus cycle after SOPL. SOPL's own meaning ("lock through the next bus cycle") then covers the write exactly; nothing extra has to be held on the status lines. Platform interlock logic written for the 99000 works unchanged.
+- The write must be the next external cycle: not posted behind other writes, not reordered, and no HOLD granted between (decision 46).
+
+### HOLD (decisions 39, 43)
+
+- HOLD is sampled once per CLKOUT period (Fig. 15 note 1). Proposal: treat it as asynchronous and synchronise it in the module; the extra latency only delays the start of a hold.
+- Granted only between external transactions, never inside a cycle held by READY, and never inside an MPILCK interlock (decision 46).
+- **What the 99000 does (Fig. 15):** the current cycle finishes; in the first hold state BST1–3 and R/W are driven high (the HOLDA code, with MEM high) and then floated; MEM, RD and WE are driven high and then floated; the data bus is floated as is; **ALATCH is driven high late in that first hold state and then floated**. From then on, pull-ups hold every control and status line high, so the bus keeps showing the HOLDA code, and ALATCH is left high, keeping any shared address latches open for the new master. When HOLD is sampled inactive, all outputs become active again at the start of the next state (Fig. 15 note 4).
+- **What the module adds:** the **HOLDA pin** (pin 5) as a steady direction control for the platform's buffers (decision 45).
+- **Order (rule: the FPGA's lines always switch first,** user, 2026-12-10, so the external buffers never drive a line the FPGA still drives):
+  - **Entering hold:** first hold state as on the 99000 (above). All the FPGA's address, data, status and control outputs, ALATCH included, are floated by the end of that state. **The HOLDA pin then asserts on the CLKOUT rising edge in the following state** (proposal), at least one quarter-state after the last FPGA output has floated. The user's earlier description had HOLDA asserting as ALATCH falls on the CLKOUT rising edge; Fig. 15 shows ALATCH rising and then floating in the hold state rather than falling, so the edge above is the proposal that keeps the FPGA-first rule. To confirm.
+  - **Leaving hold:** the HOLDA pin deasserts first, on a CLKOUT rising edge, turning the platform's buffers back outward; the FPGA re-enables its outputs at least one CLKOUT period later (proposal; could be a setting for slow buffers), at the start of a state.
+  - Platform requirement: its buffers' enable and disable times must fit inside those gaps.
+- **ALATCH and other masters:** because ALATCH ends high and floating, another master (a second module, a 99000, a DMA controller that produces ALATCH) can drive it; the module's first ALATCH pulse after the hold announces that it has the bus back.
+- The core keeps running from internal memory during HOLD (decision 39). Whether an external master can reach internal RAM through the second port is still open.
+- If READY is low when HOLD is released, the hold is extended until READY goes high (§3.2.5).
+
+### Snooping during HOLD (decision 45; mechanism is a proposal)
+
+While the bus is held, the module's address, data and control pins are inputs, and it watches every transaction the external master makes.
+
+**What it reacts to:**
+- **Writes that hit something the module has cached:** the workspace cache (decision 39 notes; 990/12-style, write-back), any instruction cache or prefetch queue, and posted writes. A snooped write to a cached address **invalidates** (or updates) that entry.
+- **Accesses to the module's own resources:** if the address falls in the slave window (decision 39 open item: internal RAM, MID RAM, block-move registers), the module **responds**: drives the data bus on a read, takes the data on a write, and drives READY to stretch the cycle while it does. Off after hard reset; enabled by setting.
+
+**Keeping it simple (proposal):**
+- **Flush before granting HOLDA:** write back dirty workspace registers and drain the posted-write buffer before the HOLDA code goes out. Then memory is always current while the bus is held, and the external master's reads never need data from the module's cache. Snooping only has to invalidate on writes; the module never has to step in on a read of memory (which would fight the memory device for the data bus).
+- **Physical tags:** snooped addresses are physical, so cache tags are physical addresses (after the mapper), not logical ones.
+- **What to watch:** MEM, the address lines, and the RD and WE/IOCLK strobes, sampled on the strobe's rising edge. A master that drives ALATCH and the status lines (another 99000-style master) gives extra information, but a simple DMA device may drive neither, so the snoop doesn't depend on them.
+- **Address width:** a DMA device may drive only some address lines; the undriven ones float to the platform's pull-up/pull-down level. The platform has to tell the module (setting) which lines its masters drive, or the snoop compares only those.
+
+**Platform requirement:** the platform's bus drivers (decision 43) must turn around during hold so the module can see the bus, using the **HOLDA pin** as the direction control for the address and control buffers: address, MEM and the strobes inbound to the module, data in whichever direction the external transaction runs. With one-way address and control buffers, snooping and the slave window can't work, and the module must instead flush and invalidate its caches completely around each hold (proposed as a setting for such platforms).
+
+### Interrupts, NMI and reset (Figs. 18–20)
+
+All three are sampled on the **CLKOUT falling edge** on the 99000. Proposal: synchronise them in the module (they are asynchronous to the platform's logic in practice); the extra latency is a state or two.
+
+- **INTREQ and IC0–IC3 (Fig. 18):** first sampled during the IAQ (instruction fetch) cycle; if the following cycle has wait states, sampling continues until one clock before its end, and only the last sample counts. INTREQ is not sampled during the first instruction fetch after an interrupt context switch. The level code must be held with INTREQ until the processor has taken the interrupt; devices keep requesting until software clears them (level-sensitive). **Proposal for our core:** sample INTREQ and IC0–IC3 together at each instruction boundary; require the platform to hold them stable for at least two CLKOUT periods; merge with internal sources by priority (decision 40). The 99000's bus sequence for taking the interrupt (ST, INTA for WP, INTA for PC, WP, WS for the saves) appears on our bus only as its real memory cycles: the two INTA vector fetches and the WS stores.
+- **NMI/LOAD (Fig. 20):** always sampled, but acknowledged only after the IAQ cycle; the prefetched instruction is discarded. **Edge-like:** once an NMI context switch has started, NMI can stay low indefinitely without causing another; it must go high and be sampled high at least once before it can trigger again. The trap vector is at >FFFC and the interrupt mask is cleared. Same rule for us.
+- **RESET (Fig. 19):** sampled at every CLKOUT falling edge; must be low for **at least three samples**. The processor stops at the end of the current bus cycle; WE/IOCLK, RD and MEM are forced high and R/W low (bus floating); the RESET status code is output; the reset context switch starts **two CLKOUT cycles after RESET is sampled high**. **Our module:** the same minimum width and the same two-clock delay; drive the RESET code steadily on the status lines with ALATCH low (no empty cycles; proposal: one ALATCH pulse on entering reset so a platform can latch the code, as for HOLDA); RESET takes the module to the 990/10A personality and boot stage 0 (decisions 19, 42). With HOLD also low during reset, the RESET code is output before the HOLDA code, letting a platform DMA-load memory after power-up (§3.2.5); the module keeps that.
+
+### Attached-processor interface (Fig. 30A/B), for reference
+
+Not implemented (decision 34, no /APP). On the 99000: on a MID opcode the processor outputs MID, samples /APP while READY holds the state; if an attached processor is present, the processor stores the old PC, WP and ST into a new workspace (ST, INTA, WP, WS cycles), then enters hold; the attached processor drives the bus and can change the stored WP, PC and ST in memory; to hand back it asserts HOLD and releases /APP, and the processor leaves hold and fetches the updated WP, PC and ST. An attached processor that fetches instructions for chained operations can also use /APP as a **breakpoint request** (Fig. 30B note 4).
+
+Possible reuse (ideas only, not proposals yet):
+- **Debug unit as an internal attached processor:** halting the core by this protocol leaves the context in memory where the debugger (or the laptop front panel over USB) can read and change it, then resume. The same handshake, entirely inside the FPGA.
+- **Spare pin 1 as an external breakpoint/halt request,** in the spirit of /APP's breakpoint use, for platform debug hardware.
+
+## 4a. Sidecar SRAM (decision 49)
+
+An optional SRAM on the module board, on the FPGA side of the external bus pins.
+
+- **Wiring:** the SRAM's address and data pins are the external bus's own address and data lines; its output and write enables are the bus's RD and WE/IOCLK; **its chip select is the one extra FPGA pin**. The 99000 bus is word-wide with no byte enables (byte writes are read-modify-write inside the core), so a ×16 SRAM needs no byte-select pins. A 256K × 16 (512 KB) part uses the low 18 word-address lines.
+- **Chip-select decode:** a combinational block in the FPGA compares the address pins with the sidecar's address range and drives CS. It reads the pins whether the FPGA is driving them or they are inputs, so:
+  - when the module is bus master, its own cycles in the range select the SRAM;
+  - **during HOLD, an external master's cycles in the range select it too,** with no core involvement: a direct DMA path into module RAM (part of the slave window, decision 39).
+  - **CS is gated with MEM** (user, 2026-12-11: required, to put the SRAM in the correct address domain), so I/O and other non-memory cycles never select it.
+- **Its cycles are ordinary external bus cycles** (ALATCH, status, strobes, READY), in an address range the platform must leave undecoded.
+- **The address select is a metaregister setting** (user, 2026-12-11): it defaults to where 990 software expects RAM (proposal: physical >000000 upward, so a platform with no RAM of its own still runs 990 software) and can be remapped to suit the user's platform. The BIOS settings record (decision 42) can store the user's choice.
+- **Timing:** zero wait states are expected for a fast SRAM close to the FPGA; the module can insert its own wait states for the sidecar range (setting) without platform READY logic. The SRAM sees the loading of the connector and the platform's buffer inputs.
+- **Given up:** the core can't run from the sidecar SRAM during a HOLD, since the bus belongs to the external master. Code that must keep running then lives in internal block RAM.
+- **Optional:** a build or board without the SRAM leaves the CS pin unused. On larger FPGA packages the SRAM is preferred on its own dedicated bus for performance (build parameter); the decode and settings stay the same, only the pins differ.
+- **Snoop:** cache tags already cover physical addresses (decision 45), so an external master's writes into the sidecar SRAM invalidate cached copies like any other memory.
+
+## 5. Memory map seen from the bus
+
+- Low memory from physical >000000 is platform RAM (990 software keeps its vectors and kernel there). V6 needs at least 512 KB.
+- **990 personalities:** logical >F800–>FFFF under map 0 (physical >1FF800–>1FFFFF) is internal: the TPCS device window, the resident 990-style loader/panel block at >FC00–>FFFF (decision 42); no bus cycles there, unless a platform ROM at the top is the boot entry and the overlay is off.
+- **99000 personalities:** a clean 64K plus mapper options; the TPCS window isn't decoded (decision 30's clean 64K stands); a platform ROM at >000000 if the boot order names it.
+- **Internal disk controller:** memory or CRU placement, privileged or not, by setting (decision 31). Reset default: TPCS >F800 in 990 personalities. As an internal device it takes whole CRU fields in one transaction; it never appears on the bus.
+- Everything else is platform-defined.
+
+## 6. Background findings kept for reference
+
+- **The 99000 puts empty cycles on its bus** (§3.1–3.3, §7.2.4.1, Table 19): every machine cycle starts with ALATCH and a status code, including internal ALU cycles, on-chip Macrostore accesses (AUMS/AUMSL with RD and WE inactive), WP, ST and MID cycles. ALATCH on a 99000 therefore says nothing about whether data moves; on our bus it does.
+- **9900-style CRU on the 99000:** the serial half of I/O space (address MSB = 0) is bit-serial, one cycle per bit, two machine states minimum; the parallel half (MSB = 1) moves a byte or word per cycle (§5.2–5.4). Software never depended on the bit sequencing; hardware like the 9901/9902/74LS259 does.
+- **R/W on the 99000** is an early predictor of whether the data buffers will float, for both memory and non-memory cycles (§3.1).
+
+## 7. Open
+
+- Electrical numbers (setup and hold to CLKOUT, output delays) per build, once CLKOUT rates are known; the figures give the edges, not nanoseconds.
+- HOLDA pin assertion edge (proposal above vs the earlier "as ALATCH falls").
+- External-master access to internal memory: targets, window address, reset default (decision 39 open item); snoop details: which caches exist, invalidate vs update, how a platform declares its masters' address width (decision 45).
+- CLKOUT range per build; core-clock ratio (4 proposed).
+- Debug empty-cycle flag: stall vs best effort (decision log).
+- Interrupt level-code polarity and encoding per the 99105A §4 (to check).

@@ -1,0 +1,9 @@
+# build products (tools/setup-toolchain.sh regenerates them)
+*.obj
+*.rom
+*.lst
+boot10a/boot10a.hex
+*.vvp
+*.vcd
+*.log
+__pycache__/
