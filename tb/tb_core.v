@@ -241,7 +241,8 @@ module tb_core #(
     integer    txbusy, rxwait, txclks, rxgap, conin_at, conin_n, conin_i, cof, cif, ch, ncon_out;
     reg [127:0] con_tail;                   // last 16 characters transmitted
     reg [127:0] stopstr, stopmask;          // +stopstr=: stop when the output ends with it
-    integer     progress, k;                // +progress=N: a status line every N cycles
+    reg [63:0]  progress;                   // +progress=N: a status line every N cycles
+    integer     k;
     reg [15:0]  pcring [0:15];              // last 16 instruction addresses
     reg [3:0]   pcr_i;
     reg [7:0]  conin [0:65535];
@@ -303,7 +304,8 @@ module tb_core #(
 
     // ---------------- run ----------------
     reg [1023:0] fname;
-    integer cycles, maxcycles, insts, dumplo, dumpwords, df, stoppc, nmi_at;
+    reg [63:0] cycles, maxcycles, insts;    // 64 bits: V6 runs pass 2^31 clocks
+    integer dumplo, dumpwords, df, stoppc, nmi_at;
     reg [1:0] stopped;                      // 1 stoppc, 2 stopstr
     reg [15:0] ramimg [0:262143];
 
@@ -367,7 +369,7 @@ module tb_core #(
             @(posedge clk);
             cycles = cycles + 1;
             if (dbg_retire) insts = insts + 1;
-            nmi_in = (cycles == nmi_at);
+            nmi_in = (nmi_at >= 0 && cycles == nmi_at);
             if (dbg_start && dbg_pc == stoppc[15:0]) stopped = 1;
             if (dbg_start) begin
                 pcring[pcr_i] = dbg_pc;

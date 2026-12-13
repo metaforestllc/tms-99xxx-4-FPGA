@@ -82,6 +82,8 @@ def main():
         result = "INTERRUPTED"
     elif seen:
         result = "PASS (saw %r)" % a.stop
+    elif summary and summary[0].split(",")[1].strip().startswith("0 cycles"):
+        result = "FAIL: the testbench ran 0 clocks (check --maxcycles and the build)"
     elif summary:
         result = "FAIL: " + summary[0].split(",")[2].strip()
     else:
