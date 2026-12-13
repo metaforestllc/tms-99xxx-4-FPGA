@@ -375,7 +375,8 @@ A register-compatible model of the TI TILINE disk controller as used by `boot10a
 | +>E | W7: writing it starts the command; bit 0 (MSB) set = done; error mask >21FF |
 
 Commands: store registers >0000, read data >0200, write data >0300, read unformatted >0400, seek >0600, restore >0700. Geometry presented: one DS-series drive large enough for the V6 image (the geometry the image was built for, from sim990's disk file header **[Open: take from `simdsk.c`/the image]**). Data moves by DMA over the port of §4.4.
-- **Backing store:** an **SD card on Pmod JA in SPI mode** (decision 50), reached through a block interface (`blk_rd`, `blk_wr`, `blk_lba`, `blk_data`) so the register model doesn't depend on the card. In simulation the block interface is served by the testbench from a `$fread`-loaded image (fast path); a behavioural SD-card model on the SPI pins is used for the `sdspi` unit test. **[Open]** How the 990 disk geometry (DS50 image: 815 cylinders, 5 heads, 38 sectors of 288 bytes) maps onto 512-byte SD blocks.
+- **Backing store:** an **SD card on Pmod JA in SPI mode** (decision 50), reached through a block interface (`blk_rd`, `blk_wr`, `blk_lba`, `blk_data`) so the register model doesn't depend on the card. In simulation the block interface is served by the testbench from a `$fread`-loaded image (fast path); a behavioural SD-card model on the SPI pins is used for the `sdspi` unit test.
+- **Sectors on the SD card (decision 52):** one 288-byte 990 sector per 512-byte SD block, in bytes 0–287; bytes 288–511 are unused (written as zero). Sector numbers are flat: block = (cylinder × heads + head) × sectors per track + sector. For the DS50 image (815 cylinders, 5 heads, 38 sectors) that is 154,850 blocks, about 76 MB. A host tool (to write) copies a sim990 disk image onto a raw SD card in this layout. **[Open]** Where the geometry is recorded for the controller (a header block written by the tool, or build parameters), and the block where the image starts (default 0).
 - **Physical buffer address:** V6 transfers into mapped memory beyond 64 KB, so the controller needs the extended address bits the TI controller had **[Open: confirm register layout from `simdsk.c` and V6 `dsk_990.c` before coding]**.
 - Completion: set W7 bit 0 and request interrupt 13 if the command asked for an interrupt (per `simdsk.c`).
 
@@ -456,7 +457,7 @@ Run each test ROM in sim990 3.6.0 (`-m 10A`, config as in `sim990-tests/priv.cfg
 3. `sram16` (with the SRAM model and a unit test), `memsys`, boot ROM overlay; the M1 tests re-run through them (decision 50).
 4. `crusys`, error register, map control, control block, panel; CRU and privilege tests; M2.
 5. `intctl`, `rtclock`, IDLE; interrupt tests.
-6. `tms9902` and the console bridge (USB-UART on the board); `disk` with the image loader in simulation and `sdspi` for the card; M3 (boot10a → uboot).
+6. `tms9902` and the console bridge (USB-UART on the board); `disk` with the image loader in simulation and `sdspi` for the card; the host tool that writes a disk image onto a raw SD card (decision 52); M3 (boot10a → uboot).
 8. Board wrapper for the Cmod A7: clock, pins, and a first run on hardware.
 7. M4: V6 boot and smoke test.
 
@@ -478,7 +479,8 @@ The external bus of `external-bus.md` (decision 50: not on the RTL 1 platform); 
 | 10.4 | Core ID version field; reserved metaregister bits stored or forced 0 | >3C1C, version bits placeholder; stored |
 | 10.5 | 10A latch gating of interrupt 8 | gates |
 | 11.2 | Disk geometry; extended buffer address bits | from `simdsk.c` and V6 `dsk_990.c` |
-| 11.2 | Disk geometry onto 512-byte SD blocks | to decide with the `disk` controller |
+| 11.2 | Disk geometry onto 512-byte SD blocks | settled by decision 52: one sector per block, flat numbering |
+| 11.2 | Where the SD card records the geometry; start block | header block from the tool, or build parameters; start block 0 |
 | 9 | Physical addresses outside SRAM and TPCS | settled 2026-12-13: TILINE timeout, instruction abandoned (§9) |
 | 9 | SRAM timing (`SRAM_WAIT`) | from the SRAM data sheet once the part is confirmed |
 | 12.3 | sim990 trace output | script: sim990's own register trace (`tr`), converted by `sim/core_diff.py` (2026-12-13) |
