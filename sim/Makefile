@@ -3,7 +3,10 @@
 #   make unit     build and run every unit test; fails if any does not PASS
 #   make lint     Verilator --lint-only -Wall on every RTL module
 #   make check    lint + unit
-#   make tb_alu   one unit test (also tb_muldiv, tb_mapper)
+#   make tb_alu   one unit test (also tb_muldiv, tb_mapper, tb_sram16)
+#   make core     sw/core tests on sim990 and the RTL, compared (core-waits: slow SRAM)
+#   make m2       privtest on the RTL, checked against the spec (M2)
+#   make rtl-tests  sw/rtl tests, RTL only, checked against their EXPECT lines
 #   make clean
 
 RTL   := ../rtl
@@ -22,14 +25,15 @@ tb_mapper_SRC := $(RTL)/mapper.v
 tb_sram16_SRC := $(RTL)/sram16.v ../tb/models/sram8.v
 
 # RTL modules linted on their own (top = file name), and the core with its submodules.
-LINT_MODULES := alu jcond muldiv mapper sram16
+LINT_MODULES := alu jcond muldiv mapper sram16 crusys
 MEM_RTL      := $(RTL)/memsys.v $(RTL)/sram16.v
 CORE_RTL     := $(RTL)/core.v $(RTL)/alu.v $(RTL)/jcond.v $(RTL)/muldiv.v
 
 # Core tests against sim990 (asm990 sources).
 CORE_TESTS   := $(sort $(wildcard ../sw/core/t_*.asm))
+RTL_TESTS    := $(sort $(wildcard ../sw/rtl/t_*.asm))
 
-.PHONY: all check unit lint core core-waits clean $(UNITS)
+.PHONY: all check unit lint core core-waits m2 rtl-tests clean $(UNITS)
 
 all: check
 
@@ -57,7 +61,7 @@ lint:
 	@$(VERILATOR) --top-module memsys $(MEM_RTL) && echo "lint memsys: clean"
 
 # Core testbench with the simple test memory and the mapper.
-TB_CORE_SRC := ../tb/tb_core.v ../tb/models/sram8.v $(CORE_RTL) $(RTL)/mapper.v $(MEM_RTL)
+TB_CORE_SRC := ../tb/tb_core.v ../tb/models/sram8.v $(CORE_RTL) $(RTL)/mapper.v $(MEM_RTL) $(RTL)/crusys.v
 
 $(BUILD)/tb_core.vvp: $(TB_CORE_SRC) $(wildcard $(RTL)/*.vh) | $(BUILD)
 	$(IVERILOG) -s tb_core -o $@ $(TB_CORE_SRC)
@@ -73,6 +77,13 @@ core: $(BUILD)/tb_core.vvp
 # The same with random memory wait states.
 core-waits: $(BUILD)/tb_core_w3.vvp
 	python3 core_diff.py --waits $(CORE_TESTS)
+
+m2: $(BUILD)/tb_core.vvp
+	python3 privtest_rtl.py
+
+rtl-tests: $(BUILD)/tb_core.vvp $(BUILD)/tb_core_w3.vvp
+	python3 rtl_expect.py $(RTL_TESTS)
+	python3 rtl_expect.py --waits $(RTL_TESTS)
 
 clean:
 	rm -rf $(BUILD)

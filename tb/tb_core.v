@@ -7,9 +7,9 @@
 // device window (reads 0), and TILINE timeout for physical addresses with no
 // memory. SRAM_WAIT (parameter, -P on the iverilog line) sets the clocks per
 // SRAM byte cycle; the clock is 100 MHz.
-// A small CRU model stands in for crusys: error register >1FC0 (with the
-// level-2 request), map control >1FA0, front panel >1FE0, the control block
-// metaregister >7FE0. Everything else reads 0 and ignores writes.
+// CRU: crusys (error register >1FC0, map control >1FA0, front panel >1FE0,
+// core ID >7FC0, metaregister >7FE0, external instructions). No devices
+// outside crusys yet: everything else reads 0.
 //
 // Plusargs:
 //   +rom=FILE      $readmemh image (one word per line) for the boot ROM (>1FFC00)
@@ -17,6 +17,7 @@
 //   +trace=FILE    per-instruction trace: PC WP ST IR R0-R15 before each instruction
 //   +dump=FILE     memory dump at the end: +dumplo=ADDR +dumpwords=N (logical = physical)
 //   +maxcycles=N   stop after N clocks (default 2,000,000)
+//   +stoppc=ADDR   also stop when an instruction at ADDR (hex) starts
 // The run ends when the core is idle with interrupt mask 0 (as sim990 stops).
 
 module tb_core #(
@@ -38,8 +39,8 @@ module tb_core #(
     wire [14:0] c_addr;
     wire [4:0]  c_cnt;
     wire [15:0] c_wdata;
-    reg  [15:0] c_rdata;
-    reg         c_ack;
+    wire [15:0] c_rdata;
+    wire        c_ack;
     wire        irq_ack, nmi_ack;
     wire [3:0]  irq_ack_lvl;
     wire        err_privop, err_illop, err_map, err_af;
@@ -51,9 +52,9 @@ module tb_core #(
     wire        dbg_start, dbg_retire;
     wire [15:0] dbg_pc, dbg_ir, dbg_wp, dbg_st;
 
-    reg  [15:0] errbits;                // error register, value bit n = CRU bit >1FC0 + 2n
-    reg  [15:0] metareg;
-    wire        err_irq = |errbits[15:4];
+    wire [15:0] errbits;                // error register, value bit n = CRU bit >1FC0 + 2n
+    wire [15:0] metareg, lights;
+    wire        err_irq;
 
     core u_core (
         .clk(clk), .rst(rst),
@@ -73,7 +74,7 @@ module tb_core #(
     // ---------------- mapper ----------------
     wire [20:0] pa;
     wire        perr, tpcs;
-    reg         men_we, men_d;
+    wire        men_we, men_d;
     wire        map_en;
     wire [15:0] map_rd;
 
@@ -135,61 +136,22 @@ module tb_core #(
         end
     endfunction
 
-    // ---------------- CRU model ----------------
-    reg [15:0] lights;
-    integer    k;
-    reg [14:0] ba;
+    // ---------------- CRU ----------------
+    wire xi_idle, xi_rset, xi_ckon, xi_ckof, xi_lrex;
+    wire wb_we, wb_d;
+    wire [14:0] wb_addr;
 
-    function cru_rd_bit;
-        input [14:0] a;
-        begin
-            cru_rd_bit = 1'b0;
-            if (a >= 15'h0FE0 && a <= 15'h0FEF)          // error register >1FC0
-                cru_rd_bit = errbits[a - 15'h0FE0];
-            else if (a == 15'h0FD3)                      // map enable >1FA0 bit 3
-                cru_rd_bit = map_en;
-            else if (a >= 15'h3FF0 && a <= 15'h3FFF)     // metaregister >7FE0
-                cru_rd_bit = metareg[a - 15'h3FF0];
-        end
-    endfunction
-
-    always @(posedge clk) begin
-        c_ack  <= 1'b0;
-        men_we <= 1'b0;
-        if (rst) begin
-            errbits <= 16'h0002;                         // 10A CPU ID
-            metareg <= 16'h0000;
-            lights  <= 16'h0000;
-        end else begin
-            if (err_privop) errbits[14] <= 1'b1;
-            if (err_illop)  errbits[13] <= 1'b1;
-            if (err_map)    errbits[11] <= 1'b1;
-            if (err_af)     errbits[4]  <= 1'b1;
-            if (tl_timeout) errbits[15] <= 1'b1;
-            if (c_req && !c_ack) begin
-                c_ack <= 1'b1;
-                c_rdata = 16'h0000;
-                for (k = 0; k < 16; k = k + 1) begin
-                    if (k < c_cnt) begin
-                        ba = c_addr + k;
-                        if (c_we) begin
-                            if (ba >= 15'h0FE4 && ba <= 15'h0FEF && !c_wdata[k])
-                                errbits[ba - 15'h0FE0] <= 1'b0;          // SBZ clears an error bit
-                            else if (ba == 15'h0FD3) begin
-                                men_we <= 1'b1; men_d <= c_wdata[k];     // map enable
-                            end else if (ba == 15'h0FD4 && c_wdata[k])
-                                errbits[11] <= 1'b0;                     // clear mapping error
-                            else if (ba >= 15'h0FF0 && ba <= 15'h0FFF)
-                                lights[ba - 15'h0FF0] <= c_wdata[k];     // panel
-                            else if (ba >= 15'h3FF0 && ba <= 15'h3FFF)
-                                metareg[ba - 15'h3FF0] <= c_wdata[k];
-                        end else
-                            c_rdata[k] = cru_rd_bit(ba);
-                    end
-                end
-            end
-        end
-    end
+    crusys u_cru (
+        .clk(clk), .rst(rst),
+        .c_req(c_req), .c_we(c_we), .c_addr(c_addr), .c_cnt(c_cnt), .c_wdata(c_wdata),
+        .c_priv(c_priv), .c_rdata(c_rdata), .c_ack(c_ack),
+        .err_privop(err_privop), .err_illop(err_illop), .err_map(err_map), .err_af(err_af),
+        .err_tlto(tl_timeout), .err_irq(err_irq), .errbits(errbits),
+        .men_we(men_we), .men_d(men_d), .map_en(map_en),
+        .panel_lights(lights), .meta(metareg),
+        .xi_idle(xi_idle), .xi_rset(xi_rset), .xi_ckon(xi_ckon), .xi_ckof(xi_ckof),
+        .xi_lrex(xi_lrex),
+        .wb_we(wb_we), .wb_addr(wb_addr), .wb_d(wb_d), .x_rdata(16'h0000));
 
     // ---------------- trace ----------------
     integer tf, i;
@@ -211,7 +173,8 @@ module tb_core #(
 
     // ---------------- run ----------------
     reg [1023:0] fname;
-    integer cycles, maxcycles, insts, dumplo, dumpwords, df;
+    integer cycles, maxcycles, insts, dumplo, dumpwords, df, stoppc;
+    reg     stopped;
     reg [15:0] ramimg [0:262143];
 
     initial begin
@@ -234,19 +197,19 @@ module tb_core #(
         end
         if (!$value$plusargs("maxcycles=%d", maxcycles)) maxcycles = 2000000;
         if (!$value$plusargs("dumplo=%h", dumplo)) dumplo = 0;
+        if (!$value$plusargs("stoppc=%h", stoppc)) stoppc = -1;
+        stopped = 0;
         if (!$value$plusargs("dumpwords=%d", dumpwords)) dumpwords = 0;
-        men_d = 0;
         sh_la = 0;
-        c_rdata = 0;
-        c_ack = 0;
         cycles = 0;
         insts = 0;
         repeat (5) @(posedge clk);
         rst = 0;
-        while (cycles < maxcycles && !(idle && u_core.st[3:0] == 4'd0)) begin
+        while (cycles < maxcycles && !stopped && !(idle && u_core.st[3:0] == 4'd0)) begin
             @(posedge clk);
             cycles = cycles + 1;
             if (dbg_retire) insts = insts + 1;
+            if (dbg_start && dbg_pc == stoppc[15:0]) stopped = 1;
         end
         if (trace_on) $fclose(tf);
         if (dumpwords > 0 && $value$plusargs("dump=%s", fname)) begin
@@ -256,7 +219,7 @@ module tb_core #(
             $fclose(df);
         end
         $display("tb_core: %0d instructions, %0d cycles, %s, PC=%04X WP=%04X ST=%04X lights=%04X err=%04X",
-                 insts, cycles, (cycles >= maxcycles) ? "TIMEOUT" : "IDLE",
+                 insts, cycles, stopped ? "STOPPC" : (cycles >= maxcycles) ? "TIMEOUT" : "IDLE",
                  u_core.pc, u_core.wp, u_core.st, lights, errbits);
         if (u_ram.violations != 0)
             $display("tb_core: %0d SRAM timing violations", u_ram.violations);

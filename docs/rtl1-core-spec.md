@@ -214,7 +214,7 @@ Taking an interrupt or trap at level n: fetch new WP from >4n and new PC from >4
 | Instruction | CRU bit (99000 encoding) | Internal effect in RTL 1 |
 |---|---|---|
 | IDLE | >1EC4 (tentative) | core waits for an interrupt (§6.4); IDLE status for the panel |
-| RSET | >1EC6 (tentative) | clear mask; reset TMS9902, disk controller, rtclock enable; not the metaregister, not the mapper |
+| RSET | >1EC6 (tentative) | clear mask; clear error register bits 4–15 (as sim990; Claude's choice, 2026-12-13); reset TMS9902, disk controller, rtclock enable; not the metaregister, not the mapper, not the panel |
 | CKON | >1EC8 (tentative) | enable the real-time clock interrupt |
 | CKOF | >1ECA (tentative) | disable it and clear a pending tick (V6 re-arms with CKOF/CKON each tick) |
 | LREX | >1ECE (recorded in our notes) | **raise NMI** (990 personality; conflict 10) |
@@ -307,7 +307,7 @@ The external bus of `external-bus.md` is out of scope for RTL 1 (§15); it remai
 | 15 | TILINE timeout | access to physical memory that isn't there (§9) | SBZ 15 |
 | others | 0 | — | — |
 
-Level 2 is requested while any of bits 4–15 is set (gating per §6.4). SBZ of bits 0–3 has no effect. Reset clears bits 4–15.
+Level 2 is requested while any of bits 4–15 is set (gating per §6.4). Bit *n* is CRU bit >1FC0 + 2*n*, so STCR 16 returns bit *n* as value bit 2^*n* (>0002 on a 10A with no errors). Writing bits 0–3 has no effect. A written bit 4–15 takes the written value: SBZ clears, SBO or a 1 in an LDCR field sets (Claude's choice, as sim990; lets software test the trap path). Reset and RSET clear bits 4–15 (RSET: Claude's choice, as sim990, §6.6).
 
 ### 10.2 Map control, CRU >1FA0: §8.4.
 
@@ -418,6 +418,13 @@ Run each test ROM in sim990 3.6.0 (`-m 10A`, config as in `sim990-tests/priv.cfg
 | Illegal opcode with mask < 2 | level-2 trap regardless of the mask (§6.3) | trap only if mask ≥ 2 | M1 tests run illegal opcodes with mask 15 |
 | DIVS of >8000 0000 by −1 | OV, nothing written | sim990 crashes (SIGFPE in its C division) | left out of M1 tests; covered by `tb_muldiv` |
 | STCR to privileged CRU in user mode | destination unchanged (default, §7.2) | stores 0 | filter |
+| Error interrupt request | level: any error bit 4–15 set requests level 2 while it stays set (§6.4) | requested once, when the error is recorded and only if mask ≥ 2; an error recorded at a lower mask never traps | `t_meta` (RTL only) checks the level behaviour; differential tests don't raise the mask with error bits set |
+| Arithmetic fault at mask < 2 | error bit 4 set (§6.4) | not recorded | differential tests set bit 4 with SBO instead |
+| Read that hits a mapping error | instruction abandoned, ST unchanged | write dropped but ST set from >FFFF | differential tests fault on a write |
+| LDCR shorter than 16 at >1FC0 | only the written bits change | also clears the error bits outside the field | `t_meta` (RTL only) |
+| CRU decode | per bit address; a field may span devices (§4.2) | by the R12 base address of the instruction | `t_meta` (RTL only) |
+| STCR where no device answers | 0 | >FFFF (TB reads 0) | avoided |
+| RSET | clears mask and error bits 4–15; mapper kept | also turns mapping off when ST8 = 0, and writes >FFFF, >F800, >0800 to >0080–>0084 | differential tests RSET with mapping off and don't dump >0080 |
 | Instruction timing, bus cycles | not cycle-exact | — | traces compare per instruction, not per cycle |
 
 ## 14. Milestones and order of work
@@ -453,7 +460,8 @@ The external bus of `external-bus.md` (decision 50: not on the RTL 1 platform); 
 | 9 | Physical addresses outside SRAM and TPCS | settled 2026-12-13: TILINE timeout, instruction abandoned (§9) |
 | 9 | SRAM timing (`SRAM_WAIT`) | from the SRAM data sheet once the part is confirmed |
 | 12.3 | sim990 trace output | script: sim990's own register trace (`tr`), converted by `sim/core_diff.py` (2026-12-13) |
-| 6.5 | RSET side effects beyond the mask | sim990 also clears error register bits 4–15 and, with ST8 = 0, turns mapping off; decide when crusys is built (step 4) |
+| 6.5 | RSET side effects beyond the mask | settled 2026-12-13 (Claude's choice): clears error bits 4–15 as sim990; does not turn mapping off (§6.6 keeps the mapper; sim990 does with ST8 = 0, §13.4) |
+| 10.4 | Core ID >3C10 vs the signature rule | the rule wants bits 2 and 3 set, but numbered as the error register is (CRU bit order, §10.1) those are value >000C, which >3C10 does not have; it has them only in TI MSB-first numbering. To decide with the core ID's final value |
 
 ## 17. Implementation status
 
@@ -523,4 +531,18 @@ Not yet exercised against sim990 (need devices or are known differences): NMI an
 The core testbench now runs every access through the mapper, memsys, `sram16` and the SRAM model. `make core` uses `SRAM_WAIT` = 1 at 100 MHz (10 ns per byte cycle against the model's 8 ns), `make core-waits` uses 3. sim990 runs with `-s 512K`, so both sides have the same memory. All twelve tests match at both settings, with no SRAM timing violations. The unit test catches a slow SRAM, a short write pulse, bus contention and swapped byte lanes (each planted on purpose and caught).
 
 Not yet: the board's real SRAM timing (needs the data sheet, §16); the TPCS window has no device behind it until the disk controller (step 6).
+
+### 17.4 Step 4 of §14: `crusys`, CRU and privilege tests, M2 (2026-12-13)
+
+| File | What |
+|---|---|
+| `rtl/crusys.v` | CRU dispatch and the internal devices: error register >1FC0, map control >1FA0, panel >1FE0, core ID >7FC0, metaregister >7FE0, external-instruction decode (>1EC4–>1ECE) with `xi_*` pulses. Reads sample the whole field in one cycle; writes go one bit per cycle in ascending order and also appear on `wb_*` for devices outside crusys, which return read fields on `x_rdata` |
+| `sim/privtest_rtl.py` | M2: runs `sim990-tests/privtest.asm` on the RTL and checks T1–T6 against decisions 11 and 15 (`make m2`) |
+| `sim/rtl_expect.py` | RTL-only tests with `* EXPECT >addr value` lines (`make rtl-tests`, both SRAM speeds) |
+| `sw/core/t_crusys.asm` | Error register, map control and RSET against sim990 |
+| `sw/rtl/t_meta.asm` | Core ID, metaregister, a field across two devices, a short LDCR, an AF recorded at mask 0 then trapped, CRUIN990 = 1 in user mode |
+
+Results: **M2 passes** (T1–T6 as the spec requires). All 13 differential tests match sim990 at both SRAM speeds; `t_meta` passes; lint and the unit tests are clean. `t_meta` catches a wrong core ID and a wrong map-control read (planted on purpose).
+
+Still to come: `intctl`, `rtclock` (CKON/CKOF via `xi_ckon`/`xi_ckof`) and the TMS9902 attach to `wb_*`, `x_rdata` and `xi_rset` (steps 5 and 6). LREX's NMI is in the core; `xi_lrex` is for a platform device.
 

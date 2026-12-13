@@ -1,0 +1,213 @@
+`timescale 1ns / 1ps
+`default_nettype none
+// crusys.v - CRU dispatch and the internal CRU devices
+// (docs/rtl1-core-spec.md §4.2, §6.6, §8.4, §10).
+//
+// Bit addresses below are CRU bit addresses (software R12 value / 2).
+//
+//   >0F62->0F67  external instructions (§6.6, offsets tentative): a write
+//                pulses xi_idle, xi_rset, xi_ckon, xi_ckof or xi_lrex
+//   >0FD0->0FDF  map control, CRU >1FA0 (§8.4): bit 3 map enable
+//                (read/write, held in the mapper), bit 4 SBO clears the
+//                mapping error (error bit 11)
+//   >0FE0->0FEF  error register, CRU >1FC0 (§10.1): bit 1 the 10A CPU ID;
+//                bits 4-15 set by the error pulses; a written bit takes the
+//                written value (SBZ clears, SBO sets, as sim990)
+//   >0FF0->0FFF  front panel, CRU >1FE0 (§10.3): writes latch the lights;
+//                reads 0 (switches open)
+//   >3FE0->3FEF  core ID, CRU >7FC0 (§10.4): read-only CORE_ID
+//   >3FF0->3FFF  metaregister, CRU >7FE0 (§10.4): read/write
+//   other        x_rdata (devices outside crusys) or 0
+//
+// Privilege is decided in the core (§4.2); c_priv is not used here.
+// A read samples all bits of the field in one cycle. A write is applied one
+// bit per cycle in ascending address order (the device rule of
+// compatibility-modes.md); every written bit also appears on the wb_*
+// strobe for devices outside crusys.
+// Field bit k (LSB = bit 0 here, TI bit 15) is CRU bit c_addr + k.
+//
+// Error register value bit k is CRU bit >0FE0 + k, so STCR 16 at >1FC0
+// returns it unchanged (>0002 on a 10A with no errors).
+// err_irq follows an err_* pulse by one cycle (core requirement, §6.4).
+//
+// RSET (§6.5, §6.6): clears error bits 4-15, as sim990 does (Claude's
+// choice); the metaregister, the mapper and the panel are kept. Devices
+// outside crusys reset themselves from xi_rset.
+
+module crusys #(
+    parameter [15:0] CORE_ID = 16'h3C10
+) (
+    input  wire        clk,
+    input  wire        rst,
+    // core CRU port (§4.2)
+    input  wire        c_req,
+    input  wire        c_we,
+    input  wire [14:0] c_addr,
+    input  wire [4:0]  c_cnt,
+    input  wire [15:0] c_wdata,
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  wire        c_priv,
+    /* verilator lint_on UNUSEDSIGNAL */
+    output reg  [15:0] c_rdata,
+    output wire        c_ack,
+    // error sources (one-cycle pulses)
+    input  wire        err_privop,
+    input  wire        err_illop,
+    input  wire        err_map,
+    input  wire        err_af,
+    input  wire        err_tlto,
+    output wire        err_irq,
+    output wire [15:0] errbits,
+    // mapper control
+    output reg         men_we,
+    output reg         men_d,
+    input  wire        map_en,
+    // panel and control block
+    output reg  [15:0] panel_lights,
+    output reg  [15:0] meta,
+    // external instructions (one-cycle pulses)
+    output reg         xi_idle,
+    output reg         xi_rset,
+    output reg         xi_ckon,
+    output reg         xi_ckof,
+    output reg         xi_lrex,
+    // devices outside crusys
+    output reg         wb_we,
+    output reg  [14:0] wb_addr,
+    output reg         wb_d,
+    input  wire [15:0] x_rdata      // field read by c_addr/c_cnt, OR-ed in
+);
+
+    localparam [14:0] A_XI   = 15'h0F60,   // external instructions >0F62->0F67
+                      A_MAP  = 15'h0FD0,
+                      A_ERR  = 15'h0FE0,
+                      A_PAN  = 15'h0FF0,
+                      A_ID   = 15'h3FE0,
+                      A_META = 15'h3FF0;
+
+    reg [15:4] eb;                          // error bits 4-15
+    assign errbits = {eb, 4'b0010};         // bits 0-3: CPU ID, 10A
+    assign err_irq = |eb;
+
+    // ---------------- read: every bit of the field in parallel ----------------
+    function rbit;
+        input [14:0] a;
+        input [15:0] e;
+        input        men;
+        input [15:0] m;
+        begin
+            case (a[14:4])
+                A_ERR[14:4]:  rbit = e[a[3:0]];
+                A_MAP[14:4]:  rbit = (a[3:0] == 4'd3) ? men : 1'b0;
+                A_ID[14:4]:   rbit = CORE_ID[a[3:0]];
+                A_META[14:4]: rbit = m[a[3:0]];
+                default:      rbit = 1'b0;
+            endcase
+        end
+    endfunction
+
+    wire [15:0] ifield;
+    genvar g;
+    generate
+        for (g = 0; g < 16; g = g + 1) begin : rd
+            assign ifield[g] = rbit(c_addr + g, errbits, map_en, meta);
+        end
+    endgenerate
+
+    // ---------------- transaction ----------------
+    localparam [1:0] C_IDLE = 2'd0, C_WR = 2'd1, C_ACK = 2'd2;
+    reg [1:0]  state;
+    reg [14:0] wa;
+    reg [15:0] wd;
+    reg [4:0]  wn;                          // bits still to write
+
+    assign c_ack = (state == C_ACK);
+
+    always @(posedge clk) begin
+        men_we  <= 1'b0;
+        wb_we   <= 1'b0;
+        xi_idle <= 1'b0;
+        xi_rset <= 1'b0;
+        xi_ckon <= 1'b0;
+        xi_ckof <= 1'b0;
+        xi_lrex <= 1'b0;
+        if (rst) begin
+            state        <= C_IDLE;
+            c_rdata      <= 16'h0000;
+            eb           <= 12'h000;
+            men_d        <= 1'b0;
+            panel_lights <= 16'h0000;
+            meta         <= 16'h0000;
+            wa           <= 15'd0;
+            wd           <= 16'h0000;
+            wn           <= 5'd0;
+            wb_addr      <= 15'd0;
+            wb_d         <= 1'b0;
+        end else begin
+            case (state)
+                C_IDLE: if (c_req) begin
+                    if (c_we) begin
+                        wa    <= c_addr;
+                        wd    <= c_wdata;
+                        wn    <= (c_cnt == 5'd0) ? 5'd16 : c_cnt;
+                        state <= C_WR;
+                    end else begin
+                        c_rdata <= ifield | x_rdata;
+                        state   <= C_ACK;
+                    end
+                end
+
+                C_WR: begin
+                    // one bit: CRU address wa, value wd[0]
+                    wb_we   <= 1'b1;
+                    wb_addr <= wa;
+                    wb_d    <= wd[0];
+                    case (wa[14:4])
+                        A_ERR[14:4]:
+                            if (wa[3:2] != 2'b00) eb[wa[3:0]] <= wd[0];
+                        A_MAP[14:4]:
+                            if (wa[3:0] == 4'd3) begin
+                                men_we <= 1'b1;
+                                men_d  <= wd[0];
+                            end else if (wa[3:0] == 4'd4 && wd[0])
+                                eb[11] <= 1'b0;
+                        A_PAN[14:4]:
+                            panel_lights[wa[3:0]] <= wd[0];
+                        A_META[14:4]:
+                            meta[wa[3:0]] <= wd[0];
+                        A_XI[14:4]:
+                            case (wa[3:0])
+                                4'h2: xi_idle <= 1'b1;
+                                4'h3: begin
+                                    xi_rset <= 1'b1;
+                                    eb      <= 12'h000;
+                                end
+                                4'h4: xi_ckon <= 1'b1;
+                                4'h5: xi_ckof <= 1'b1;
+                                4'h7: xi_lrex <= 1'b1;
+                                default: ;
+                            endcase
+                        default: ;
+                    endcase
+                    wa <= wa + 15'd1;
+                    wd <= {1'b0, wd[15:1]};
+                    wn <= wn - 5'd1;
+                    if (wn == 5'd1) state <= C_ACK;
+                end
+
+                C_ACK:   state <= C_IDLE;
+                default: state <= C_IDLE;
+            endcase
+
+            // error sources win over a clear in the same cycle
+            if (err_af)     eb[4]  <= 1'b1;
+            if (err_map)    eb[11] <= 1'b1;
+            if (err_illop)  eb[13] <= 1'b1;
+            if (err_privop) eb[14] <= 1'b1;
+            if (err_tlto)   eb[15] <= 1'b1;
+        end
+    end
+
+endmodule
+
+`default_nettype wire
