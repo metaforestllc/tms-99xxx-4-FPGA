@@ -35,7 +35,7 @@
 // outside crusys reset themselves from xi_rset.
 
 module crusys #(
-    parameter [15:0] CORE_ID = 16'h3C10
+    parameter [15:0] CORE_ID = 16'h3C1C   // §10.4, decision 51
 ) (
     input  wire        clk,
     input  wire        rst,

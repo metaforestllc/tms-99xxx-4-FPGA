@@ -319,7 +319,7 @@ Write: bits 0–15 latch the data lights (V6 writes them every clock tick); bit 
 
 Decoded from the full 15-bit CRU address in every personality, never wrapped. Privileged (user-mode access is a violation per §7.2).
 
-- **>7FC0, core ID, read-only (16 bits):** RTL 1 value **>3C10** **[Open: placeholder]**: bits 2 and 3 set (the signature rule: never set in the 990 error register), plus a version field. Writes ignored.
+- **>7FC0, core ID, read-only (16 bits):** RTL 1 value **>3C1C**. Bits are numbered as the 990/10A numbers the error register (decision 51): CRU bit >7FC0 + 2*n* is value bit 2^*n* in an STCR 16, as the 10A's CPU ID reads >0002. Signature: bits 2 and 3 set (value >000C), which no 10A error-register read produces. The other bits (>3C10) are a version placeholder **[Open: version field layout]**. Writes ignored.
 - **>7FE0, metaregister (16 bits, read/write, zero on hard reset, kept on warm start):** RTL 1 defines only:
   - bit 0 `CRUIN990` (§7.2);
   - all other bits: reserved, read as written, no effect in RTL 1 (so a loader writing a /12 preset sees it stored but gets 10A behaviour; **[Open]** RTL 1 may instead force reserved bits to 0).
@@ -453,7 +453,7 @@ The external bus of `external-bus.md` (decision 50: not on the RTL 1 platform); 
 | 8.3 | TPCS window decode rule under map 0 | forced bits (mapping off or map 0, LA ≥ >F800 → >1F0000 + LA), per sim990; HW Ref not yet checked |
 | 8.4 | Map enable bit 3 vs bit 4 | bit 3 (sim990, V6, 10A table) |
 | 8.4, 8.5 | Fault PC for mapping errors and prefixed instructions | next instruction |
-| 10.4 | Core ID value; reserved metaregister bits stored or forced 0 | >3C10 placeholder; stored |
+| 10.4 | Core ID version field; reserved metaregister bits stored or forced 0 | >3C1C, version bits placeholder; stored |
 | 10.5 | 10A latch gating of interrupt 8 | gates |
 | 11.2 | Disk geometry; extended buffer address bits | from `simdsk.c` and V6 `dsk_990.c` |
 | 11.2 | Disk geometry onto 512-byte SD blocks | to decide with the `disk` controller |
@@ -461,7 +461,7 @@ The external bus of `external-bus.md` (decision 50: not on the RTL 1 platform); 
 | 9 | SRAM timing (`SRAM_WAIT`) | from the SRAM data sheet once the part is confirmed |
 | 12.3 | sim990 trace output | script: sim990's own register trace (`tr`), converted by `sim/core_diff.py` (2026-12-13) |
 | 6.5 | RSET side effects beyond the mask | settled 2026-12-13 (Claude's choice): clears error bits 4–15 as sim990; does not turn mapping off (§6.6 keeps the mapper; sim990 does with ST8 = 0, §13.4) |
-| 10.4 | Core ID >3C10 vs the signature rule | the rule wants bits 2 and 3 set, but numbered as the error register is (CRU bit order, §10.1) those are value >000C, which >3C10 does not have; it has them only in TI MSB-first numbering. To decide with the core ID's final value |
+| 10.4 | Core ID numbering and signature | settled 2026-12-13 by decision 51: the 990/10A error-register numbering; value >3C1C (signature >000C) |
 
 ## 17. Implementation status
 

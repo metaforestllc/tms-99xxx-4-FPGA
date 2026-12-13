@@ -8,6 +8,10 @@ Things parked on purpose, to pick up when they start to matter. Newest at the bo
   - Check: boot V6 in sim990, compare `date` before and after a timed `sleep` against the wall clock.
   - If it is double speed, the fix is in the port's configuration (HZ = 120), not the core. The result also decides the default rate of our 990 real-time clock timer (decision 41: 100 or 120 Hz, divided from the master clock).
   - Context: tick rate doesn't limit V6 interactive response (wakeups preempt at the end of the waking interrupt); it only paces once-a-second rescheduling of CPU-bound processes. The user doesn't plan to change kernel timing; a faster-tick or real-time OS is left to others.
+- **99105A ID code** (parked 2026-12-13). The 99105A is the other personality we mimic, at least as far as software sees. We don't know of an ID code for it: none is recorded in our docs, and as far as Claude knows the 99000 parts have no CPU ID register (the 990's CPU ID is in bits 0–1 of the error register at >1FC0, a CPU-board feature). Software usually tells a 99105A from a 99110A by trying a 99110A-only instruction.
+  - Check in the TMS99105A data manual: what bits 0–3 of >1FC0 read in a 99105A system, and whether bits 2–3 are ever set there (the core ID signature >000C, decision 51, assumes not).
+  - If the manual gives no ID, choose the code the 99105A personality shows in >1FC0 bits 0–1, distinct from the 990's 00 (/10), 10 (/10A) and 01 (/12), with decision 51's numbering. Our core ID (>7FC0) and metaregister (>7FE0) already let software tell personalities apart; a real 99105A has neither.
+  - Affects: spec §10.1, `compatibility-modes.md` conflict 6, and the 99105A preset of the metaregister.
 
 ## Waiting on the user
 
