@@ -1,0 +1,76 @@
+	IDT	'TFMT6'
+* Single-operand instructions over a value table, register and memory
+* operands; B, BL, BIND, SETO, CLR in every mode.
+* DUMP >0200 400
+	COPY	regs.inc
+	AORG	>FC00
+START	LI	R5,>0200
+	LI	R7,TNEG
+OPL	MOV	*R7+,R8
+	JEQ	MEMOPS
+	LI	R4,VALS
+VL	MOV	*R4+,R1
+	X	R8
+	STST	R3
+	MOV	R1,*R5+
+	MOV	R3,*R5+
+	CI	R4,VEND
+	JL	VL
+	JMP	OPL
+* memory operands: *R, *R+, @sym, @sym(R)
+MEMOPS	LI	R9,>0380
+	LI	R1,>8000
+	MOV	R1,*R9
+	NEG	*R9
+	ABS	*R9+
+	INC	*R9
+	INCT	@>0382
+	DEC	@>0380(R10)
+	LI	R10,2
+	DECT	@>0380(R10)
+	INV	@>0384
+	SWPB	@>0384
+	SETO	@>0386
+	CLR	*R9+
+	MOV	@>0380,*R5+
+	MOV	@>0382,*R5+
+	MOV	@>0384,*R5+
+	MOV	@>0386,*R5+
+* branches
+	LI	R1,TGT1
+	B	*R1
+	DATA	0
+TGT1	BL	@SUB1
+	LI	R1,SUBTAB
+	BL	@2(R1)			indexed: SUBTAB+2 holds nothing, branch to it
+	LI	R2,TGT2
+	MOV	R2,@>0388
+	BIND	@>0388
+	DATA	0
+TGT2	LI	R2,TGT3
+	BIND	R2
+	DATA	0
+TGT3	LIMI	0
+	IDLE
+SUB1	MOV	R11,*R5+
+	B	*R11
+SUBTAB	DATA	0
+	MOV	R11,*R5+
+	B	*R11
+*
+TNEG	NEG	R1
+	INV	R1
+	INC	R1
+	INCT	R1
+	DEC	R1
+	DECT	R1
+	SWPB	R1
+	ABS	R1
+	CLR	R1
+	SETO	R1
+	DATA	0
+VALS	DATA	>0000,>0001,>0002,>7FFF,>8000,>8001,>FFFF,>FFFE,>1234,>00FF
+VEND
+	AORG	>FFFC
+	DATA	>0100,START
+	END

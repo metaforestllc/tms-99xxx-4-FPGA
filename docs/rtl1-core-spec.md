@@ -403,7 +403,9 @@ Run each test ROM in sim990 3.6.0 (`-m 10A`, config as in `sim990-tests/priv.cfg
 |---|---|---|---|
 | Privileged non-CRU instruction in user mode | operand fetches complete; saved PC = next instruction (decision 11) | stops after the opcode word; saved PC = word after opcode | filter in compare; privtest expectations updated |
 | User-mode RTWP | clears ST6 (conflict 5) | keeps ST6 | filter ST6 after user-mode RTWP |
-| LDCR/STCR with count 1 and a memory operand | byte operand (Asm Ref) | word operand | avoid in M1 tests or filter |
+| LDCR/STCR with count 1 | byte operand (Asm Ref) | word operand, for register operands too (STCR R4,1 from >1FC0 gives >0002 and L> A>) | avoided in M1 tests |
+| Illegal opcode with mask < 2 | level-2 trap regardless of the mask (§6.3) | trap only if mask ≥ 2 | M1 tests run illegal opcodes with mask 15 |
+| DIVS of >8000 0000 by −1 | OV, nothing written | sim990 crashes (SIGFPE in its C division) | left out of M1 tests; covered by `tb_muldiv` |
 | STCR to privileged CRU in user mode | destination unchanged (default, §7.2) | stores 0 | filter |
 | Instruction timing, bus cycles | not cycle-exact | — | traces compare per instruction, not per cycle |
 
@@ -435,7 +437,8 @@ Run each test ROM in sim990 3.6.0 (`-m 10A`, config as in `sim990-tests/priv.cfg
 | 10.4 | Core ID value; reserved metaregister bits stored or forced 0 | >3C10 placeholder; stored |
 | 10.5 | 10A latch gating of interrupt 8 | gates |
 | 11.2 | Disk geometry; extended buffer address bits | from `simdsk.c` and V6 `dsk_990.c` |
-| 12.3 | sim990 trace output | patch or script, to choose |
+| 12.3 | sim990 trace output | script: sim990's own register trace (`tr`), converted by `sim/core_diff.py` (2026-12-13) |
+| 6.5 | RSET side effects beyond the mask | sim990 also clears error register bits 4–15 and, with ST8 = 0, turns mapping off; decide when crusys is built (step 4) |
 
 ## 17. Implementation status
 
@@ -463,4 +466,32 @@ Behaviour fixed in this step, from sim990 3.6.0 where the spec left it open (Cla
 - **Map file loads are atomic** (Claude's design choice): LMF, LDS and LDD write six words into a staging buffer and commit them in one cycle, so all six reads go through the map as it was before the instruction, and a read that faults leaves the map file unchanged. sim990's LMF instead translates the first address once and reads the six words from consecutive physical addresses; the two differ only if the six words cross a segment boundary.
 - **Limit registers** keep bits 0–10 only (read back with bits 11–15 = 0), as sim990 does for the 10A.
 - **Not modelled:** the 990/10 mapper latch registers (sim990 STCR >1FA0, selections 6 and 7). V6 doesn't read the map registers back at all.
+
+### 17.2 Step 2 of §14: the core with a simple test memory (2026-12-13)
+
+| File | What |
+|---|---|
+| `rtl/core.v`, `rtl/core_kinds.vh` | The core: every instruction in §6.1, addressing modes, byte read-modify-write, interrupts and traps, privilege checks, LMF/LDS/LDD, CRU transactions, external instructions |
+| `tb/tb_core.v` | Testbench: core, mapper, a flat 2 MB memory on the mapper's physical address (optional random 0–3 wait states), a small CRU model (error register >1FC0, map enable >1FA0, panel >1FE0, metaregister >7FE0), per-instruction trace |
+| `sim/core_diff.py` | Runs a test ROM on sim990 (register trace) and on the RTL, and compares PC, WP, ST, opcode and R0–R15 before every instruction, then a memory region |
+| `sw/core/t_*.asm` | Eleven test ROMs: smoke, Format I (all modes, byte merges), Format III/IX with MPY/DIV/MPYS/DIVS, shifts (all counts), jumps (all 64 flag combinations), Format VI, immediates and ST/WP loads, BLWP/RTWP/XOP/X, CRU, mapping (LMF, LDS, LDD, chained LDS→LDD), level-2 traps |
+
+`make core` (and `make core-waits`, with random wait states) in `sim/`: all eleven match sim990 instruction for instruction, about 9,400 instructions in all, and their memory regions match. Lint is clean.
+
+The core runs about 15–20 clocks per instruction: every memory access, including each register, is a separate request with a set-up cycle. Speed is not a goal of RTL 1.
+
+Behaviour taken from sim990 3.6.0 where the spec was silent (Claude's choices, to confirm against the Asm Ref when convenient):
+
+- **Interrupt and trap entry** clears ST6, ST7, ST8, ST10 and ST11 and keeps ST9 (the spec said ST7–ST11). XOP sets ST6 and clears ST7 and ST8 only. Vectors are read through map file 0.
+- **Interrupts are deferred** for one instruction after BLWP, XOP, LDS, LDD, ABS, and after any trap (the handler's first instruction runs first).
+- **Arithmetic fault** is raised only by the add and subtract operations (A, AB, S, SB, INC, INCT, DEC, DECT, AI) with ST10 set, as in sim990; NEG, ABS and SLA set OV without it.
+- **Autoincrement** is written back before the operand is read.
+- **MOV (word), CLR and SETO do not read their destination**; MOVB does, since the byte merge needs it.
+- **B, BL and BIND** clear bit 0 of the target address.
+- **Format VIII** ignores opcode bit 11 (TI numbering): >0210 is LI, as in sim990.
+- **Illegal opcodes** (§6.3): a one-shot level-2 trap regardless of the mask, plus the ILLOP flag, whose level-2 request is then gated by the mask like the others. A purely level-sensitive ungated request would re-enter the handler before it could clear the flag.
+- **Error timing:** the core waits one cycle after an instruction that raised PRIVOP or AF, so the error register's level-2 request is seen at the very next boundary (as in sim990). The error register must raise `err_irq` within one cycle of the pulse.
+- **Mapping errors** abandon the instruction at the faulting access; no later writes happen.
+
+Not yet exercised against sim990 (need devices or are known differences): NMI and LREX, maskable interrupts and IDLE wake-up (no interrupt sources until `intctl`), mapping errors, privileged instructions with operand words in user mode, illegal opcodes with mask < 2, XOP with ST11 set, X of an instruction after LDS.
 

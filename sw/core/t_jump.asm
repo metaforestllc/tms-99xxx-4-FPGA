@@ -1,0 +1,60 @@
+	IDT	'TJUMP'
+* Every jump under every combination of ST0-ST5 (loaded with LST), plus
+* backward and forward displacements.
+* DUMP >0200 16
+	COPY	regs.inc
+	AORG	>FC00
+START	CLR	R1
+LOOP	MOV	R1,R2
+	SLA	R2,10			flags into ST0-ST5
+	LST	R2
+	JMP	J1
+	NOP
+J1	JLT	J2
+	NOP
+J2	LST	R2
+	JLE	J3
+	NOP
+J3	LST	R2
+	JEQ	J4
+	NOP
+J4	LST	R2
+	JHE	J5
+	NOP
+J5	LST	R2
+	JGT	J6
+	NOP
+J6	LST	R2
+	JNE	J7
+	NOP
+J7	LST	R2
+	JNC	J8
+	NOP
+J8	LST	R2
+	JOC	J9
+	NOP
+J9	LST	R2
+	JNO	J10
+	NOP
+J10	LST	R2
+	JL	J11
+	NOP
+J11	LST	R2
+	JH	J12
+	NOP
+J12	LST	R2
+	JOP	J13
+	NOP
+J13	INC	R1
+	CI	R1,64
+	JL	LOOP
+* backward jump over a small loop
+	LI	R3,3
+BK	DEC	R3
+	JNE	BK
+	MOV	R3,@>0200
+	LIMI	0
+	IDLE
+	AORG	>FFFC
+	DATA	>0100,START
+	END
