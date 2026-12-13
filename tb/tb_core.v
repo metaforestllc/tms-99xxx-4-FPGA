@@ -111,23 +111,32 @@ module tb_core #(
         .ld_commit(ml_commit), .ld_file(ml_file),
         .rd_file(2'd0), .rd_idx(3'd0), .rd_data(sh_rd));
 
+    wire xi_idle, xi_rset, xi_ckon, xi_ckof, xi_lrex;   // crusys external instructions
+
     // ---------------- memsys, SRAM ----------------
     wire        tl_timeout;
     wire        d_req, d_we;
     wire [8:0]  d_wa;
     wire [15:0] d_wdata;
-    reg         d_ack;
+    wire [15:0] d_rdata;
+    wire        d_ack, d_nodev;
+    wire        dma_req, dma_we, dma_ack, dma_tlto;
+    wire [20:0] dma_pa;
+    wire [15:0] dma_wdata, dma_rdata;
     wire [18:0] sram_a;
     wire [7:0]  sram_d_o, sram_dq;
     wire        sram_d_oe, sram_ce_n, sram_oe_n, sram_we_n;
 
     memsys #(.SRAM_WAIT(SRAM_WAIT)) u_ms (
         .clk(clk), .rst(rst),
-        .m_req(m_req), .m_we(m_we), .m_wdata(m_wdata), .pa(pa), .perr(perr),
+        .m_req(m_req), .m_we(m_we), .m_lock(m_kind == 4'd3), .m_wdata(m_wdata),
+        .pa(pa), .perr(perr),
         .m_rdata(m_rdata), .m_ack(m_ack), .m_err(m_err), .m_tlto(m_tlto),
         .tl_timeout(tl_timeout),
+        .x_req(dma_req), .x_we(dma_we), .x_pa(dma_pa), .x_wdata(dma_wdata),
+        .x_rdata(dma_rdata), .x_ack(dma_ack), .x_tlto(dma_tlto),
         .d_req(d_req), .d_we(d_we), .d_wa(d_wa), .d_wdata(d_wdata),
-        .d_rdata(16'h0000), .d_ack(d_ack),
+        .d_rdata(d_rdata), .d_ack(d_ack), .d_nodev(d_nodev),
         .sram_a(sram_a), .sram_d_o(sram_d_o), .sram_d_i(sram_dq), .sram_d_oe(sram_d_oe),
         .sram_ce_n(sram_ce_n), .sram_oe_n(sram_oe_n), .sram_we_n(sram_we_n));
 
@@ -135,7 +144,31 @@ module tb_core #(
     sram8 u_ram (.a(sram_a), .dq(sram_dq), .ce_n(sram_ce_n), .oe_n(sram_oe_n),
                  .we_n(sram_we_n), .bus_ext(sram_d_oe));
 
-    always @(posedge clk) d_ack <= d_req && !d_ack;     // empty device window
+    // ---------------- disk controller and image ----------------
+    wire        g_ok;
+    wire [10:0] g_cyls;
+    wire [4:0]  g_heads;
+    wire [7:0]  g_spt;
+    wire [9:0]  g_ovh;
+    wire        b_req, b_we, b_rvalid, b_rready, b_wvalid, b_wready, b_done, b_err;
+    wire [31:0] b_lba;
+    wire [15:0] b_rdata, b_wdata;
+    wire        dsk_irq;
+    disk u_dsk (
+        .clk(clk), .rst(rst), .rst_io(xi_rset),
+        .g_ok(g_ok), .g_cyls(g_cyls), .g_heads(g_heads), .g_spt(g_spt), .g_ovh(g_ovh),
+        .d_req(d_req), .d_we(d_we), .d_wa(d_wa), .d_wdata(d_wdata),
+        .d_rdata(d_rdata), .d_ack(d_ack), .d_nodev(d_nodev),
+        .x_req(dma_req), .x_we(dma_we), .x_pa(dma_pa), .x_wdata(dma_wdata),
+        .x_rdata(dma_rdata), .x_ack(dma_ack),
+        .b_req(b_req), .b_we(b_we), .b_lba(b_lba), .b_rvalid(b_rvalid), .b_rdata(b_rdata),
+        .b_rready(b_rready), .b_wvalid(b_wvalid), .b_wdata(b_wdata), .b_wready(b_wready),
+        .b_done(b_done), .b_err(b_err), .irq(dsk_irq));
+    blkimg u_img (
+        .clk(clk), .g_ok(g_ok), .g_cyls(g_cyls), .g_heads(g_heads), .g_spt(g_spt), .g_ovh(g_ovh),
+        .b_req(b_req), .b_we(b_we), .b_lba(b_lba), .b_rvalid(b_rvalid), .b_rdata(b_rdata),
+        .b_rready(b_rready), .b_wvalid(b_wvalid), .b_wdata(b_wdata), .b_wready(b_wready),
+        .b_done(b_done), .b_err(b_err));
 
     // Physical word read for the trace and the dump (no side effects).
     function [15:0] pread;
@@ -151,7 +184,6 @@ module tb_core #(
     endfunction
 
     // ---------------- CRU ----------------
-    wire xi_idle, xi_rset, xi_ckon, xi_ckof, xi_lrex;
     wire wb_we, wb_d;
     wire [14:0] wb_addr;
 
@@ -236,7 +268,8 @@ module tb_core #(
     end
 
     wire [15:1] ireq = testreq | ({14'd0, rtc_req} << 4)     // rtc_req on level 5
-                     | ({14'd0, con_irq} << 7);             // console on level 8
+                     | ({14'd0, con_irq} << 7)              // console on level 8
+                     | ({14'd0, dsk_irq} << 12);            // disk on level 13
     intctl u_ic (
         .clk(clk), .rst(rst), .req(ireq), .nmi_in(nmi_in), .nmi_ack(nmi_ack),
         .irq_lvl(irq_lvl), .irq_pend(irq_pend), .nmi_pend(nmi_pend));
@@ -290,6 +323,7 @@ module tb_core #(
         if (!$value$plusargs("txclks=%d", txclks)) txclks = 200;
         if (!$value$plusargs("rxgap=%d", rxgap)) rxgap = 300;
         if (!$value$plusargs("conin_at=%d", conin_at)) conin_at = 0;
+        if ($value$plusargs("disk=%s", fname)) u_img.open(fname);
         cof = 0;
         if ($value$plusargs("conout=%s", fname)) cof = $fopen(fname, "wb");
         conin_n = 0; conin_i = 0; ncon_out = 0;
@@ -331,6 +365,8 @@ module tb_core #(
                  u_core.pc, u_core.wp, u_core.st, lights, errbits);
         if (conin_n > 0 || ncon_out > 0)
             $display("tb_core: console: %0d characters out, %0d of %0d in", ncon_out, conin_i, conin_n);
+        if (u_img.g_ok)
+            $display("tb_core: disk: %0d sectors read, %0d written", u_img.reads, u_img.writes);
         if (u_ram.violations != 0)
             $display("tb_core: %0d SRAM timing violations", u_ram.violations);
         $finish;

@@ -6,6 +6,7 @@
 #   make tb_alu   one unit test (also tb_muldiv, tb_mapper, tb_sram16)
 #   make core     sw/core tests on sim990 and the RTL, compared (core-waits: slow SRAM)
 #   make m2       privtest on the RTL, checked against the spec (M2)
+#   make m3       boot10a loads uboot from the V6 disk image on the RTL (M3)
 #   make rtl-tests  sw/rtl tests, RTL only, checked against their EXPECT lines
 #   make clean
 
@@ -26,7 +27,7 @@ tb_sram16_SRC := $(RTL)/sram16.v ../tb/models/sram8.v
 tb_con_uart_SRC := $(RTL)/con_uart.v
 
 # RTL modules linted on their own (top = file name), and the core with its submodules.
-LINT_MODULES := alu jcond muldiv mapper sram16 crusys intctl rtclock tms9902 con_uart
+LINT_MODULES := alu jcond muldiv mapper sram16 crusys intctl rtclock tms9902 con_uart disk
 MEM_RTL      := $(RTL)/memsys.v $(RTL)/sram16.v
 CORE_RTL     := $(RTL)/core.v $(RTL)/alu.v $(RTL)/jcond.v $(RTL)/muldiv.v
 
@@ -34,7 +35,7 @@ CORE_RTL     := $(RTL)/core.v $(RTL)/alu.v $(RTL)/jcond.v $(RTL)/muldiv.v
 CORE_TESTS   := $(sort $(wildcard ../sw/core/t_*.asm))
 RTL_TESTS    := $(sort $(wildcard ../sw/rtl/t_*.asm))
 
-.PHONY: all check unit lint core core-waits m2 rtl-tests clean $(UNITS)
+.PHONY: all check unit lint core core-waits m2 m3 rtl-tests clean $(UNITS)
 
 all: check
 
@@ -62,7 +63,7 @@ lint:
 	@$(VERILATOR) --top-module memsys $(MEM_RTL) && echo "lint memsys: clean"
 
 # Core testbench with the simple test memory and the mapper.
-TB_CORE_SRC := ../tb/tb_core.v ../tb/models/sram8.v $(CORE_RTL) $(RTL)/mapper.v $(MEM_RTL) $(RTL)/crusys.v $(RTL)/intctl.v $(RTL)/rtclock.v $(RTL)/tms9902.v
+TB_CORE_SRC := ../tb/tb_core.v ../tb/models/sram8.v $(CORE_RTL) $(RTL)/mapper.v $(MEM_RTL) $(RTL)/crusys.v $(RTL)/intctl.v $(RTL)/rtclock.v $(RTL)/tms9902.v $(RTL)/disk.v ../tb/models/blkimg.v
 
 $(BUILD)/tb_core.vvp: $(TB_CORE_SRC) $(wildcard $(RTL)/*.vh) | $(BUILD)
 	$(IVERILOG) -s tb_core -o $@ $(TB_CORE_SRC)
@@ -81,6 +82,9 @@ core-waits: $(BUILD)/tb_core_w3.vvp
 
 m2: $(BUILD)/tb_core.vvp
 	python3 privtest_rtl.py
+
+m3: $(BUILD)/tb_core.vvp
+	python3 m3_rtl.py
 
 rtl-tests: $(BUILD)/tb_core.vvp $(BUILD)/tb_core_w3.vvp
 	python3 rtl_expect.py $(RTL_TESTS)

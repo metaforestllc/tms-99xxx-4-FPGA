@@ -15,6 +15,12 @@ For each test (asm990 source, ROM at >FC00 with its LOAD vector at >FFFC):
 
 A test can name the memory to compare with a comment line
     * DUMP >0200 64        (start address, number of words; default >0100 64)
+and can ask for a disk and leave out the trace comparison:
+    * DISK DS31            a patterned image (sim/mkdisk.py) on the disk at
+                           TPCS >F800, level 13, one copy per side; the two
+                           copies must be the same afterwards
+    * NOTRACE              compare memory (and disk) only: for tests whose
+                           instruction stream depends on device timing
 Known, accepted differences from sim990 (spec §13.4) are not filtered yet:
 tests avoid them.
 
@@ -51,6 +57,17 @@ def build_rom(asm, out):
     return rom, hexf, wp, pc
 
 
+def directives(asm):
+    disk, notrace = None, False
+    for line in open(asm):
+        m = re.match(r"\*\s*DISK\s+(\S+)", line)
+        if m:
+            disk = m.group(1)
+        if re.match(r"\*\s*NOTRACE\b", line):
+            notrace = True
+    return disk, notrace
+
+
 def dump_spec(asm):
     for line in open(asm):
         m = re.match(r"\*\s*DUMP\s+>([0-9A-Fa-f]+)\s+(\d+)", line)
@@ -59,13 +76,16 @@ def dump_spec(asm):
     return 0x0100, 64
 
 
-def run_sim990(rom, wp, pc, out, lo, words):
+def run_sim990(rom, wp, pc, out, lo, words, disk=None):
     trace = os.path.join(out, "sim990.trace")
     if os.path.exists(trace):
         os.remove(trace)
     s = Sim([SIM990, "-m", "10A", "-s", "512K", "-r", rom], log=os.path.join(out, "sim990.log"))
     s.expect(r"\n: ")
-    for cmd in ("w >%04X" % wp, "p >%04X" % pc, "tr 0 %s" % trace):
+    cmds = ["w >%04X" % wp, "p >%04X" % pc, "tr 0 %s" % trace]
+    if disk:
+        cmds.insert(0, "a d0 >F800 13 %s" % os.path.relpath(disk))   # sim990 truncates long names
+    for cmd in cmds:
         s.send(cmd + "\r")
         s.expect(r"\n: ")
     s.send("g\r")
@@ -101,11 +121,13 @@ def parse_sim990_trace(path):
     return rows
 
 
-def run_rtl(vvp, hexf, out, lo, words):
+def run_rtl(vvp, hexf, out, lo, words, disk=None):
     trace = os.path.join(out, "rtl.trace")
     dumpf = os.path.join(out, "rtl.dump")
     args = ["vvp", "-n", vvp, "+rom=" + hexf, "+trace=" + trace, "+dump=" + dumpf,
             "+dumplo=%04X" % lo, "+dumpwords=%d" % words]
+    if disk:
+        args.append("+disk=" + disk)
     r = subprocess.run(args, capture_output=True, text=True)
     open(os.path.join(out, "rtl.log"), "w").write(r.stdout + r.stderr)
     rows = []
@@ -127,8 +149,21 @@ def fmt(row):
         pc, wp, st, op, " ".join("%04X" % r if r is not None else "XXXX" for r in regs))
 
 
-def compare(name, a, b, da, db):
+def compare_disks(name, fa, fb):
+    a, b = open(fa, "rb").read(), open(fb, "rb").read()
+    if a == b:
+        return True
+    i = next((i for i in range(min(len(a), len(b))) if a[i] != b[i]), min(len(a), len(b)))
+    blk = (i - 16) // 288 if i >= 16 else -1
+    print("  %s: disk images differ at byte %d (block %d): sim990 %s, RTL %s" % (
+        name, i, blk, a[i:i + 4].hex(), b[i:i + 4].hex()))
+    return False
+
+
+def compare(name, a, b, da, db, notrace=False):
     """a = sim990, b = RTL"""
+    if notrace:
+        a = b = []
     n = min(len(a), len(b))
     for i in range(n):
         if a[i] != b[i]:
@@ -166,10 +201,21 @@ def main():
         out = os.path.join(HERE, "build", "core", name)
         os.makedirs(out, exist_ok=True)
         lo, words = dump_spec(asm)
+        disk, notrace = directives(asm)
+        da_img = db_img = None
+        if disk:
+            sys.path.insert(0, HERE)
+            import mkdisk
+            da_img = os.path.join(out, "sim990.dsk")
+            db_img = os.path.join(out, "rtl.dsk")
+            mkdisk.make(disk, da_img)
+            mkdisk.make(disk, db_img)
         rom, hexf, wp, pc = build_rom(asm, out)
-        a, da = run_sim990(rom, wp, pc, out, lo, words)
-        b, db, summary = run_rtl(vvp, hexf, out, lo, words)
-        ok = compare(name, a, b, da, db) and "violations" not in summary
+        a, da = run_sim990(rom, wp, pc, out, lo, words, da_img)
+        b, db, summary = run_rtl(vvp, hexf, out, lo, words, db_img)
+        ok = compare(name, a, b, da, db, notrace) and "violations" not in summary
+        if disk:
+            ok = compare_disks(name, da_img, db_img) and ok
         print("%s: %s (%d instructions; rtl: %s)" % (name, "MATCH" if ok else "DIFFER", len(a), summary))
         ok_all &= ok
     sys.exit(0 if ok_all else 1)

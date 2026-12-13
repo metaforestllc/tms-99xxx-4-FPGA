@@ -126,6 +126,8 @@ As built (2026-12-13, Claude's choices): `intctl` takes 15 level-sensitive reque
 
 The disk controller is a second memory master on `memsys` with the same signals as §4.1 (no `m_kind`/`m_map`: DMA addresses are **physical**, as TILINE DMA was). `memsys` arbitrates between core and disk, disk first, one request at a time. No workspace cache in RTL 1, so no coherence logic is needed.
 
+As built (2026-12-13, Claude's design): the port is `x_req`, `x_we`, `x_pa` (21-bit byte address), `x_wdata`, `x_rdata`, `x_ack`, `x_tlto`. The disk goes first when both masters wait, except between the core's interlocked read (`m_lock`, the SOPL read of ABS) and the core's next access, which stay adjacent (decision 46). A DMA access to an address with no memory completes with `x_tlto` and does not touch the error register; the controller ignores it, as sim990 does. The TPCS window also has a `d_nodev` input: a device that does not decode an address in the window answers with it, and the access counts as a TILINE timeout.
+
 ## 5. Programmer's model
 
 ### 5.1 Registers
@@ -361,24 +363,39 @@ As built (`rtl/rtclock.v`, Claude's choices where the spec was silent): the divi
 
 ### 11.2 Disk controller, TPCS >F800 (interrupt 13)
 
-A register-compatible model of the TI TILINE disk controller as used by `boot10a`, `uboot` and V6 (`v6-boot-contract.md`), eight words at >F800–>F80E:
+A register-compatible model of the TI TILINE disk controller as used by `boot10a`, `uboot` and V6 (`v6-boot-contract.md`), eight words at >F800–>F80E. As built in `rtl/disk.v` (2026-12-13). The behaviour follows sim990 3.6.0 `simdsk.c` (Claude's reading), except where §13.4 says otherwise:
 
 | Offset | Register |
 |---|---|
-| +0 | W0 status / attention (cleared by the driver) |
-| +2 | command and head |
-| +4 | sector / format |
-| +6 | cylinder |
-| +8 | byte count |
-| +>A | buffer address (low 16 bits; extended address bits **[Open]**, see below) |
-| +>C | unit select (>0800 = unit 0) |
-| +>E | W7: writing it starts the command; bit 0 (MSB) set = done; error mask >21FF |
+| +0 | W0: status (high byte: >8000 off line, >0800 end of cylinder, >0400 seek incomplete, >0020 sector out of range as sim990 uses it); attention bits 7–4 (unit 0 = >0080), attention mask bits 3–0 (unit 0 = >0008) |
+| +2 | W1: command (bits 10–8), transfer inhibit >0800, head (bits 5–0) |
+| +4 | W2: sector (low byte) |
+| +6 | W3: cylinder (bits 10–0) |
+| +8 | W4: byte count |
+| +>A | W5: buffer address, bits 15–0 |
+| +>C | W6: unit select (>0800 = unit 0, >0400, >0200, >0100), buffer address bits 20–16 in bits 4–0 (V6's `dskslot`) |
+| +>E | W7: >8000 idle, >4000 complete, >2000 error, >1000 interrupt enable, >0100 abnormal completion, >0040 data error, >0001 unit error |
 
-Commands: store registers >0000, read data >0200, write data >0300, read unformatted >0400, seek >0600, restore >0700. Geometry presented: one DS-series drive large enough for the V6 image (the geometry the image was built for, from sim990's disk file header **[Open: take from `simdsk.c`/the image]**). Data moves by DMA over the port of §4.4.
-- **Backing store:** an **SD card on Pmod JA in SPI mode** (decision 50), reached through a block interface (`blk_rd`, `blk_wr`, `blk_lba`, `blk_data`) so the register model doesn't depend on the card. In simulation the block interface is served by the testbench from a `$fread`-loaded image (fast path); a behavioural SD-card model on the SPI pins is used for the `sdspi` unit test.
-- **Sectors on the SD card (decision 52):** one 288-byte 990 sector per 512-byte SD block, in bytes 0–287; bytes 288–511 are unused (written as zero). Sector numbers are flat: block = (cylinder × heads + head) × sectors per track + sector. For the DS50 image (815 cylinders, 5 heads, 38 sectors) that is 154,850 blocks, about 76 MB. A host tool (to write) copies a sim990 disk image onto a raw SD card in this layout. **[Open]** Where the geometry is recorded for the controller (a header block written by the tool, or build parameters), and the block where the image starts (default 0).
-- **Physical buffer address:** V6 transfers into mapped memory beyond 64 KB, so the controller needs the extended address bits the TI controller had **[Open: confirm register layout from `simdsk.c` and V6 `dsk_990.c` before coding]**.
-- Completion: set W7 bit 0 and request interrupt 13 if the command asked for an interrupt (per `simdsk.c`).
+- **Starting a command:** a CPU write to W7 with bit 0 (MSB) clear, while no command is running. A CPU write to W1–W6 clears W0 (sim990 does this for DNOS). The CPU reads and writes the registers as plain memory at any time.
+- **Commands:**
+
+  | Command | What it does |
+  |---|---|
+  | store registers >0000 | up to 3 words: words per track; sectors per track << 8 \| overhead/2; heads << 11 \| cylinders |
+  | read data >0200, write data >0300 | DMA, continuing over sector, head and cylinder boundaries; a short last sector is zero filled on write; transfer inhibit reads without storing |
+  | read unformatted >0400 | up to 3 words: head << 11 \| cylinder; >0100 \| sector; words per sector |
+  | seek >0600, restore >0700 | no motion; set the unit's attention bit in W0 |
+  | write format >0100, write unformatted >0500 | complete with no effect |
+
+  The buffer address and the byte count are rounded up to even, as sim990 does.
+- **Units:** only unit 0 exists. Any other unit, or no volume, gives W0 off line, W7 idle | error | unit error.
+- **Completion:** a parameter check that fails (unit, cylinder, head or sector) posts its bits and leaves W7's interrupt enable as written. A command that runs posts W7 | complete | idle with the interrupt enable cleared. Either way, if the interrupt enable was set, the completion request is raised. A block-device error adds error and data error and ends the transfer.
+- **Interrupt 13** is a level (Claude's choice): the completion request, or any attention bit whose mask bit is set. The completion request clears on any CPU write to W7; V6's handler writes >80 to the high byte. The handler clears its attention mask to drop the attention request. This is how V6's `bkintr` works, and it differs from sim990's one-shot requests (§13.4).
+- **Reset and RSET:** W0 = 0, W7 = >A100 (as sim990's `dskreset`).
+- **Data path:** DMA over the port of §4.4, one word at a time. A block interface (`b_req`, `b_we`, `b_lba`, a ready/valid word stream each way, `b_done`, `b_err`) keeps the register model independent of the card. It moves the first 144 words of a block, left byte first.
+- **Geometry** comes in on inputs (`g_ok`, `g_cyls`, `g_heads`, `g_spt`, `g_ovh`) from whatever serves the block interface. In simulation that is the image model, from the sim990 image header. On the board it comes from the card layer (§16).
+- **Backing store:** an **SD card on Pmod JA in SPI mode** (decision 50), behind the block interface. In simulation, `tb/models/blkimg.v` serves it straight from a sim990 disk image file: block *n* is the sector at byte 16 + *n* × (288 + overhead). This is sim990's own order, so images need no conversion. The model writes to the file, so tests give it a copy. A behavioural SD-card model on the SPI pins will be used for the `sdspi` unit test.
+- **Sectors on the SD card (decision 52):** one 288-byte 990 sector per 512-byte SD block, in bytes 0–287; bytes 288–511 are unused (written as zero). Sector numbers are flat: block = (cylinder × heads + head) × sectors per track + sector. For the DS50 image (815 cylinders, 5 heads, 38 sectors) that is 154,850 blocks, about 76 MB. A host tool (to write) copies a sim990 disk image onto a raw SD card in this layout. **[Open]** Where the geometry is recorded on the card (a header block written by the tool, or set by the board), and the block where the image starts (default 0).
 
 ## 12. Simulation environment (Icarus Verilog)
 
@@ -400,7 +417,7 @@ sim/Makefile   iverilog -g2005 -Wall -o sim.vvp -f files.f; vvp sim.vvp +plusarg
 - **SRAM model:** behavioural async 512K × 8 on the wrapper's pins (§9), checking the control-signal timing (address stable while `RamWEn` is low, no driving the data bus while `RamOEn` is low). Initial contents zero (or `$readmemh` for tests that load code into RAM).
 - **Boot ROM:** `$readmemh` from `+rom=` (default `boot10a.hex`); for M1 tests, a test ROM in the same 1 KB overlay entered at >FC00, or a larger test image loaded into SRAM with a stub ROM that branches to it.
 - **Console bridge:** transmitted bytes are written with `$write("%c", b)` and logged to a file; receive bytes come from a script file (`+script=`) fed one character at a time when the 9902 is ready, with a configurable delay, as `v6smoke.py` does. Expected-output matching (for M4) is done by a post-processing script on the console log.
-- **Disk image:** loaded with `$fopen`/`$fread` into a testbench memory at time 0 (`+disk=`); written back with `$fwrite` at `$finish` only if `+diskwrite` is given.
+- **Disk image:** `+disk=` names a sim990 disk image that `tb/models/blkimg.v` reads and writes in place, one sector at a time, behind the controller's block interface (§11.2). Tests pass a copy.
 - **Termination:** `$finish` on IDLE with the fault light set, on a trace mismatch (when run in compare mode), or after `+maxcycles`.
 - **Waveforms:** `$dumpfile`/`$dumpvars` only with `+vcd`, limited to a window (`+vcdstart`, `+vcdlen`), since full V6 runs are long.
 - **Speed:** V6 boot is millions of instructions. Expect minutes to tens of minutes in Icarus; `RTC_DIV` and `UART_DIV` small; no per-cycle `$display` except in trace mode.
@@ -448,6 +465,10 @@ Run each test ROM in sim990 3.6.0 (`-m 10A`, config as in `sim990-tests/priv.cfg
 | Real-time clock | ticks every `RTC_DIV` core clocks | 120 Hz of host wall-clock time | clock tests are RTL only (`sw/rtl/t_rtc.asm`) |
 | STCR where no device answers | 0 | >FFFF (TB reads 0) | avoided |
 | RSET | clears mask and error bits 4–15; mapper kept | also turns mapping off when ST8 = 0, and writes >FFFF, >F800, >0800 to >0080–>0084 | differential tests RSET with mapping off and don't dump >0080 |
+| Disk command timing | takes time; the program polls W7 or waits for interrupt 13 | finishes inside the write to W7; the interrupt follows a fixed number of instructions later | disk tests compare memory and the disk image, not the trace (`* NOTRACE`) |
+| Disk interrupt | a level: the completion request until a CPU write to W7; attention bit and mask bit both set (§11.2) | one-shot requests; any write to W0 with a mask bit set requests an interrupt, even with no attention bit up | `t_disk` sets the mask only with the attention bit up |
+| Disk W7 before the first command | >A100 (reset value, as sim990's `dskreset`) | >C000 after `a d0` | `t_disk` doesn't log it |
+| Byte write to W7's low byte | a word write to W7 (the core merges bytes); no start while W7 bit 0 stays set | also clears W0 (only a write to byte 14 counts as a start) | not used by boot10a, uboot or V6 |
 | Instruction timing, bus cycles | not cycle-exact | — | traces compare per instruction, not per cycle |
 
 ## 14. Milestones and order of work
@@ -478,9 +499,9 @@ The external bus of `external-bus.md` (decision 50: not on the RTL 1 platform); 
 | 8.4, 8.5 | Fault PC for mapping errors and prefixed instructions | next instruction |
 | 10.4 | Core ID version field; reserved metaregister bits stored or forced 0 | >3C1C, version bits placeholder; stored |
 | 10.5 | 10A latch gating of interrupt 8 | gates |
-| 11.2 | Disk geometry; extended buffer address bits | from `simdsk.c` and V6 `dsk_990.c` |
+| 11.2 | Disk geometry; extended buffer address bits | settled 2026-12-13: geometry on controller inputs, from the image header in simulation; W6 bits 4–0 are buffer address bits 20–16 (`simdsk.c`, V6 `dskslot`) |
 | 11.2 | Disk geometry onto 512-byte SD blocks | settled by decision 52: one sector per block, flat numbering |
-| 11.2 | Where the SD card records the geometry; start block | header block from the tool, or build parameters; start block 0 |
+| 11.2 | Where the SD card records the geometry; start block | header block from the tool, or set by the board; start block 0. The controller takes the geometry on inputs either way |
 | 9 | Physical addresses outside SRAM and TPCS | settled 2026-12-13: TILINE timeout, instruction abandoned (§9) |
 | 9 | SRAM timing (`SRAM_WAIT`) | from the SRAM data sheet once the part is confirmed |
 | 12.3 | sim990 trace output | script: sim990's own register trace (`tr`), converted by `sim/core_diff.py` (2026-12-13) |
@@ -602,4 +623,27 @@ Results: `t_tty` passes at both SRAM speeds; `tb_con_uart` passes. It catches th
 Not compared with sim990: its 9902 transmits instantly and reads host input; the console is checked end to end when V6 runs (M4).
 
 Still to come in step 6: the disk controller, the image loader and `sdspi`; then M3.
+
+### 17.7 Step 6 of §14, second part: the disk controller and M3 (2026-12-13)
+
+| File | What |
+|---|---|
+| `rtl/disk.v` | TILINE disk controller at TPCS >F800, level 13 (§11.2 as built): register file, the eight commands, DMA master, block interface, geometry on inputs |
+| `rtl/memsys.v` | Second (DMA) master `x_*` with arbitration and the `m_lock` exception; `d_nodev` for TPCS addresses no device decodes (§4.4) |
+| `tb/models/blkimg.v` | Block device for simulation: serves the block interface straight from a sim990 disk image file (reads and writes in place), with the geometry from its header |
+| `tb/tb_core.v` | disk and blkimg on level 13; `+disk=` |
+| `sim/mkdisk.py` | Makes a patterned sim990 image (word *i* of block *n* = (*n* & >FF) << 8 \| *i*) for the 288-byte-sector models |
+| `sim/core_diff.py` | `* DISK model` (a patterned image on each side, attached in sim990 as `a d0 >F800 13`; the two images must match afterwards) and `* NOTRACE` (compare memory and disk only) |
+| `sw/core/t_disk.asm` | Store registers, read unformatted, a read across a head and cylinder boundary, a write across a head boundary with zero fill, odd address and count, transfer inhibit, extended address bits, the four parameter errors, seek with interrupt, attention mask, an error with interrupt enable, restore, W0 cleared by a register write, RSET |
+| `sim/m3_rtl.py` | M3 (`make m3`): boot10a on the RTL with a copy of the V6 image |
+
+Results:
+- **M3 passes:** boot10a hands over to uboot at >00A8 with WP >0080, R0 >ABC0, R1 >F800, R2 >0800 and R15 >00A8. uboot then loads the Unix loader and enters it at >8000, 807 instructions from reset.
+- `t_disk` matches sim990 on memory and on the disk image at both SRAM speeds.
+- Eight planted faults in the controller were each caught: no head step, interrupt enable not cleared, W0 not cleared by a register write, transfer inhibit ignored, extended address bits dropped, no zero fill, no attention bit, attention mask ignored. The test needed a write across a head boundary to catch the first; before that it only crossed a cylinder boundary.
+- Everything earlier still passes: 13 differential tests, M2, the RTL-only tests, lint and the unit tests.
+
+Not yet exercised: the DMA arbitration against ABS's interlocked pair (no test runs ABS while a transfer is going); a block-device error (`b_err`).
+
+Still to come in step 6: `sdspi` with an SD-card model, and the host tool that writes a sim990 image onto a raw card (decision 52). The geometry source on the card is still open (§16).
 
