@@ -393,9 +393,27 @@ A register-compatible model of the TI TILINE disk controller as used by `boot10a
 - **Interrupt 13** is a level (Claude's choice): the completion request, or any attention bit whose mask bit is set. The completion request clears on any CPU write to W7; V6's handler writes >80 to the high byte. The handler clears its attention mask to drop the attention request. This is how V6's `bkintr` works, and it differs from sim990's one-shot requests (§13.4).
 - **Reset and RSET:** W0 = 0, W7 = >A100 (as sim990's `dskreset`).
 - **Data path:** DMA over the port of §4.4, one word at a time. A block interface (`b_req`, `b_we`, `b_lba`, a ready/valid word stream each way, `b_done`, `b_err`) keeps the register model independent of the card. It moves the first 144 words of a block, left byte first.
-- **Geometry** comes in on inputs (`g_ok`, `g_cyls`, `g_heads`, `g_spt`, `g_ovh`) from whatever serves the block interface. In simulation that is the image model, from the sim990 image header. On the board it comes from the card layer (§16).
+- **Geometry** comes in on inputs (`g_ok`, `g_cyls`, `g_heads`, `g_spt`, `g_ovh`) from whatever serves the block interface. In simulation that is the image model, from the sim990 image header. On the board it comes from `sdspi`, from the volume header on the card (decision 53).
 - **Backing store:** an **SD card on Pmod JA in SPI mode** (decision 50), behind the block interface. In simulation, `tb/models/blkimg.v` serves it straight from a sim990 disk image file: block *n* is the sector at byte 16 + *n* × (288 + overhead). This is sim990's own order, so images need no conversion. The model writes to the file, so tests give it a copy. A behavioural SD-card model on the SPI pins will be used for the `sdspi` unit test.
-- **Sectors on the SD card (decision 52):** one 288-byte 990 sector per 512-byte SD block, in bytes 0–287; bytes 288–511 are unused (written as zero). Sector numbers are flat: block = (cylinder × heads + head) × sectors per track + sector. For the DS50 image (815 cylinders, 5 heads, 38 sectors) that is 154,850 blocks, about 76 MB. A host tool (to write) copies a sim990 disk image onto a raw SD card in this layout. **[Open]** Where the geometry is recorded on the card (a header block written by the tool, or set by the board), and the block where the image starts (default 0).
+- **SD card interface (`rtl/sdspi.v`, as built 2026-12-13, Claude's design):** serves the block interface from a card in SPI mode 0.
+  - **Initialisation:** a power-up wait, then 80 clocks with CS high, CMD0, CMD8 (to tell version 2 cards from version 1), CMD55 + ACMD41 until ready (HCS set on version 2), CMD58 (CCS: block or byte addressing), and CMD16 512 on byte-addressed cards. It all runs at the slow clock (at most 400 kHz); the fast clock follows.
+  - **Clock rates:** `SLOW_HALF` and `FAST_HALF` set them; at the board's 12 MHz the defaults give 400 kHz and 6 MHz.
+  - **Volume header:** after start-up, at the fast clock, `sdspi` reads card block `base` and sets the `g_*` outputs from it. `g_ok` is low if the header is missing or invalid; blocks are still served.
+  - **Addressing:** card block = `base` + 1 + block number. `base` is an input, so the volume can start anywhere on the card.
+  - **Read (CMD17):** passes on bytes 0–287 as 144 words and drops the rest.
+  - **Write (CMD24):** sends 288 bytes from the port and 224 zero bytes, checks the data response, and waits out busy.
+  - **Errors:** a command error, a read error token, a token timeout, a rejected write or a busy timeout ends the request with `b_err`. If the card never answers or refuses initialisation, `failed` is set and every request ends with `b_err`.
+  - **CRC7** is sent on every command. Data CRCs are not checked (CRC is off in SPI mode).
+- **Sectors on the SD card (decision 52):** one 288-byte 990 sector per 512-byte SD block, in bytes 0–287; bytes 288–511 are unused (written as zero). Sector numbers are flat: block = (cylinder × heads + head) × sectors per track + sector. For the DS50 image (815 cylinders, 5 heads, 38 sectors) that is 154,850 blocks, about 76 MB. A host tool (to write) copies a sim990 disk image onto a raw SD card in this layout.
+- **Volume header (decision 53: the geometry is stored with the image on the card).** Layout (Claude's proposal): the volume's first block, card block `base`, holds:
+
+  | Bytes | Contents |
+  |---|---|
+  | 0–7 | the marker `TI990DSK` in ASCII |
+  | 8–23 | sim990's image header, four 4-byte fields, MSB first: cylinders; heads; overhead << 8 \| sectors per track; sector length |
+  | 24–511 | zero |
+
+  Sector *n* of the volume is at card block `base` + 1 + *n*. The header is valid if the marker matches, the sector length is 288, and cylinders < 2048, heads < 32 and sectors per track < 256, none of them 0. `base` defaults to 0 (the board sets it).
 
 ## 12. Simulation environment (Icarus Verilog)
 
@@ -501,7 +519,7 @@ The external bus of `external-bus.md` (decision 50: not on the RTL 1 platform); 
 | 10.5 | 10A latch gating of interrupt 8 | gates |
 | 11.2 | Disk geometry; extended buffer address bits | settled 2026-12-13: geometry on controller inputs, from the image header in simulation; W6 bits 4–0 are buffer address bits 20–16 (`simdsk.c`, V6 `dskslot`) |
 | 11.2 | Disk geometry onto 512-byte SD blocks | settled by decision 52: one sector per block, flat numbering |
-| 11.2 | Where the SD card records the geometry; start block | header block from the tool, or set by the board; start block 0. The controller takes the geometry on inputs either way |
+| 11.2 | Where the SD card records the geometry; start block | settled 2026-12-13 by decision 53: on the card with the image, in a header block at `base` (layout Claude's proposal, §11.2); `base` 0 unless the board sets it |
 | 9 | Physical addresses outside SRAM and TPCS | settled 2026-12-13: TILINE timeout, instruction abandoned (§9) |
 | 9 | SRAM timing (`SRAM_WAIT`) | from the SRAM data sheet once the part is confirmed |
 | 12.3 | sim990 trace output | script: sim990's own register trace (`tr`), converted by `sim/core_diff.py` (2026-12-13) |
@@ -648,4 +666,32 @@ Beyond M3: `sim/v6_to_date.py` boots V6 on the RTL until the console shows `Year
 Not yet exercised: the DMA arbitration against ABS's interlocked pair (no test runs ABS while a transfer is going); a block-device error (`b_err`).
 
 Still to come in step 6: `sdspi` with an SD-card model, and the host tool that writes a sim990 image onto a raw card (decision 52). The geometry source on the card is still open (§16).
+
+### 17.8 Step 6 of §14, third part: `sdspi` and the SD card model (2026-12-13)
+
+| File | What |
+|---|---|
+| `rtl/sdspi.v` | SD card in SPI mode behind the block port, and the volume header that sets the geometry (§11.2 as built; decision 53) |
+| `tb/models/sdcard.v` | Behavioural SD card in SPI mode. Card kinds: SDHC, SDSC version 2, SDSC version 1 (CMD8 illegal), no card. The testbench can set NCR, read-token wait, write busy, ACMD41 idle count, a block that gives a read error token and one that rejects writes. MISO is unknown for 14 ns after each falling SCLK edge. It counts violations: SCLK above 400 kHz before initialisation or above 25 MHz after, a wrong CRC7, written bytes 288–511 not zero, a command while busy, a bad write start token. An SDHC card never leaves idle for an ACMD41 without HCS |
+| `tb/unit/tb_sdspi.v` | Four controllers on four card kinds: initialisation and addressing mode, the volume header (two valid geometries, one bad marker), 40 random reads and writes each with random handshake delays and card timing, checked against a reference copy; a block past the end, a read error token, a rejected write (contents unchanged), a missing card |
+
+Results: `tb_sdspi` passes: 12,567 checks, no card-model violations, about a minute in Icarus. Twelve planted faults in the controller were each caught:
+- ACMD41 without HCS;
+- a wrong CRC7 polynomial;
+- byte addresses not shifted on SDSC;
+- no zero fill;
+- no busy wait;
+- the fast clock during initialisation;
+- any non->FF byte taken as the read token;
+- the write data response ignored;
+- `base` not added;
+- the sectors not moved past the header block;
+- the header marker not checked;
+- the overhead field taken from the wrong bits.
+
+A tenth, sampling MISO at the falling edge, behaves the same and isn't a fault: the controller takes the value just before SCLK falls. Running the fast clock at 50 MHz is caught by the card model's speed check and its MISO settling window.
+
+Not yet: `sdspi` is not connected to `disk` in a system testbench. System simulations use `blkimg`, and the two meet in the board wrapper (step 8). There is no file-backed card model for a full V6 run over SPI.
+
+Still to come in step 6: the host tool that writes a sim990 image onto a raw card in this layout (decisions 52 and 53).
 

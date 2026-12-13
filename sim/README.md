@@ -22,7 +22,7 @@ Run everything below from `sim/`. Outputs go to `sim/build/`, which `make clean`
 | `make check` | lint and the unit tests | Icarus, Verilator |
 | `make lint` | `verilator --lint-only -Wall` on every RTL module; each must print `clean` | Verilator |
 | `make unit` | every unit test in `tb/unit/` must print `PASS` | Icarus |
-| `make tb_alu` | one unit test (also `tb_muldiv`, `tb_mapper`, `tb_sram16`, `tb_con_uart`) | Icarus |
+| `make tb_alu` | one unit test (also `tb_muldiv`, `tb_mapper`, `tb_sram16`, `tb_con_uart`, `tb_sdspi`) | Icarus |
 | `make core` | each `sw/core/t_*.asm` on sim990 and on the RTL; must print `MATCH` | asm990, sim990 |
 | `make core-waits` | the same with slow SRAM (`SRAM_WAIT` = 3) | asm990, sim990 |
 | `make rtl-tests` | each `sw/rtl/t_*.asm` on the RTL at both SRAM speeds, checked against its own expected values; must print `PASS` | asm990 |
@@ -42,7 +42,7 @@ This takes a few minutes. A failing make target stops the run, so read the outpu
 
 ### Unit tests (`tb/unit/`)
 
-Self-checking testbenches for single modules. Each prints `PASS` or `FAIL` with a check count. Most compare against reference models written from sim990's C code, using random and directed cases.
+Self-checking testbenches for single modules. Each prints `PASS` or `FAIL` with a check count. Most compare against reference models written from sim990's C code, using random and directed cases. `tb_sdspi` runs the SD controller against the card model `tb/models/sdcard.v`, which also counts protocol violations; it takes about a minute.
 
 ### Differential tests (`sw/core/`, `core_diff.py`)
 

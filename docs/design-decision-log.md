@@ -89,6 +89,7 @@ Recovered on 2026-12-09 from the two earlier chats in this project. This log sep
 51. **Core ID bit numbering follows the 990/10A** (2026-12-13). For now the core ID word at CRU >7FC0 is numbered the way the 990/10A expects, as its error register at >1FC0: CRU bit >7FC0 + 2*n* is value bit 2^*n* in an STCR 16 (the 10A's CPU ID reads >0002). The signature bits 2 and 3 are therefore value >000C; RTL 1's core ID is >3C1C. Consequences in `rtl1-core-spec.md` §10.4 and `compatibility-modes.md` (signature rule).
 
 52. **One 990 disk sector per SD block** (2026-12-13). Each 288-byte 990 sector goes in its own 512-byte SD block. 990 disk volumes are small enough that the wasted space doesn't matter, and it keeps the hardware simple (no sectors split across blocks). A tool will map a disk image onto a raw SD card. Details in `rtl1-core-spec.md` §11.2: bytes 0–287 of the block, flat sector numbering.
+53. **Disk geometry is stored with the disk image on the card** (2026-12-13). The SD card carries the volume's geometry next to its sectors, so one board build serves any disk model; it is not a build parameter. Layout (Claude's proposal, `rtl1-core-spec.md` §11.2): the volume's first block is a header (marker `TI990DSK`, then sim990's 16-byte image header), and sectors start at the block after it.
 
 ## Proposals by Claude (not explicitly confirmed by the user)
 
