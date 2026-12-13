@@ -15,13 +15,15 @@ VVP      := vvp -n
 VERILATOR := verilator --lint-only -Wall -I$(RTL)
 
 # Unit test -> RTL files it needs.
-UNITS        := tb_alu tb_muldiv tb_mapper
+UNITS        := tb_alu tb_muldiv tb_mapper tb_sram16
 tb_alu_SRC    := $(RTL)/alu.v $(RTL)/jcond.v
 tb_muldiv_SRC := $(RTL)/muldiv.v
 tb_mapper_SRC := $(RTL)/mapper.v
+tb_sram16_SRC := $(RTL)/sram16.v ../tb/models/sram8.v
 
 # RTL modules linted on their own (top = file name), and the core with its submodules.
-LINT_MODULES := alu jcond muldiv mapper
+LINT_MODULES := alu jcond muldiv mapper sram16
+MEM_RTL      := $(RTL)/memsys.v $(RTL)/sram16.v
 CORE_RTL     := $(RTL)/core.v $(RTL)/alu.v $(RTL)/jcond.v $(RTL)/muldiv.v
 
 # Core tests against sim990 (asm990 sources).
@@ -38,7 +40,7 @@ unit: $(UNITS)
 $(BUILD):
 	mkdir -p $@
 
-$(BUILD)/%.vvp: $(TBU)/%.v $(wildcard $(RTL)/*.v $(RTL)/*.vh) | $(BUILD)
+$(BUILD)/%.vvp: $(TBU)/%.v $(wildcard $(RTL)/*.v $(RTL)/*.vh ../tb/models/*.v) | $(BUILD)
 	$(IVERILOG) -s $* -o $@ $< $($*_SRC)
 
 $(UNITS): %: $(BUILD)/%.vvp
@@ -52,17 +54,24 @@ lint:
 	  echo "lint $$m: clean"; \
 	done
 	@$(VERILATOR) --top-module core $(CORE_RTL) && echo "lint core: clean"
+	@$(VERILATOR) --top-module memsys $(MEM_RTL) && echo "lint memsys: clean"
 
 # Core testbench with the simple test memory and the mapper.
-$(BUILD)/tb_core.vvp: ../tb/tb_core.v $(CORE_RTL) $(RTL)/mapper.v $(wildcard $(RTL)/*.vh) | $(BUILD)
-	$(IVERILOG) -s tb_core -o $@ ../tb/tb_core.v $(CORE_RTL) $(RTL)/mapper.v
+TB_CORE_SRC := ../tb/tb_core.v ../tb/models/sram8.v $(CORE_RTL) $(RTL)/mapper.v $(MEM_RTL)
+
+$(BUILD)/tb_core.vvp: $(TB_CORE_SRC) $(wildcard $(RTL)/*.vh) | $(BUILD)
+	$(IVERILOG) -s tb_core -o $@ $(TB_CORE_SRC)
+
+# The same with a slower SRAM: 3 clocks per byte cycle.
+$(BUILD)/tb_core_w3.vvp: $(TB_CORE_SRC) $(wildcard $(RTL)/*.vh) | $(BUILD)
+	$(IVERILOG) -s tb_core -Ptb_core.SRAM_WAIT=3 -o $@ $(TB_CORE_SRC)
 
 # Run every core test on sim990 and the RTL and compare (needs asm990, sim990).
 core: $(BUILD)/tb_core.vvp
 	python3 core_diff.py $(CORE_TESTS)
 
 # The same with random memory wait states.
-core-waits: $(BUILD)/tb_core.vvp
+core-waits: $(BUILD)/tb_core_w3.vvp
 	python3 core_diff.py --waits $(CORE_TESTS)
 
 clean:

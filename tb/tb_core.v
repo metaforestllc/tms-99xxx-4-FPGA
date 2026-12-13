@@ -1,24 +1,27 @@
 `timescale 1ns / 1ps
 `default_nettype none
-// tb_core.v - core testbench with a simple test memory (rtl1-core-spec §14 step 2).
+// tb_core.v - core testbench (rtl1-core-spec §14 steps 2 and 3).
 //
-// The core, the 990 segment mapper and a flat 2 MB memory addressed by the
-// mapper's 21-bit physical address. No memsys or external bus yet: the core's
-// memory port is answered directly, with optional random wait states.
+// The core, the 990 segment mapper and memsys: 512 KB SRAM through sram16 on
+// a behavioural 512K x 8 SRAM model (sram8), the boot ROM, an empty TPCS
+// device window (reads 0), and TILINE timeout for physical addresses with no
+// memory. SRAM_WAIT (parameter, -P on the iverilog line) sets the clocks per
+// SRAM byte cycle; the clock is 100 MHz.
 // A small CRU model stands in for crusys: error register >1FC0 (with the
 // level-2 request), map control >1FA0, front panel >1FE0, the control block
 // metaregister >7FE0. Everything else reads 0 and ignores writes.
 //
 // Plusargs:
-//   +rom=FILE      $readmemh image (one word per line) loaded at physical >1FFC00
-//   +ram=FILE      optional $readmemh image loaded at physical >000000
+//   +rom=FILE      $readmemh image (one word per line) for the boot ROM (>1FFC00)
+//   +ram=FILE      optional $readmemh image (words) loaded into SRAM at >000000
 //   +trace=FILE    per-instruction trace: PC WP ST IR R0-R15 before each instruction
 //   +dump=FILE     memory dump at the end: +dumplo=ADDR +dumpwords=N (logical = physical)
-//   +waits         random 0-3 wait states on every memory access
 //   +maxcycles=N   stop after N clocks (default 2,000,000)
 // The run ends when the core is idle with interrupt mask 0 (as sim990 stops).
 
-module tb_core;
+module tb_core #(
+    parameter integer SRAM_WAIT = 1
+);
 
     reg clk = 0;
     reg rst = 1;
@@ -30,7 +33,7 @@ module tb_core;
     wire [3:0]  m_kind;
     wire [1:0]  m_map;
     wire [15:0] m_rdata;
-    wire        m_ack, m_err;
+    wire        m_ack, m_err, m_tlto;
     wire        c_req, c_we, c_priv;
     wire [14:0] c_addr;
     wire [4:0]  c_cnt;
@@ -56,7 +59,7 @@ module tb_core;
         .clk(clk), .rst(rst),
         .m_req(m_req), .m_we(m_we), .m_byte(m_byte), .m_la(m_la), .m_wdata(m_wdata),
         .m_kind(m_kind), .m_map(m_map), .m_rdata(m_rdata), .m_ack(m_ack), .m_err(m_err),
-        .c_req(c_req), .c_we(c_we), .c_addr(c_addr), .c_cnt(c_cnt), .c_wdata(c_wdata),
+        .m_tlto(m_tlto), .c_req(c_req), .c_we(c_we), .c_addr(c_addr), .c_cnt(c_cnt), .c_wdata(c_wdata),
         .c_priv(c_priv), .c_rdata(c_rdata), .c_ack(c_ack),
         .irq_lvl(4'd0), .irq_pend(1'b0), .nmi_pend(1'b0),
         .irq_ack(irq_ack), .irq_ack_lvl(irq_ack_lvl), .nmi_ack(nmi_ack), .err_irq(err_irq),
@@ -93,27 +96,44 @@ module tb_core;
         .ld_commit(ml_commit), .ld_file(ml_file),
         .rd_file(2'd0), .rd_idx(3'd0), .rd_data(sh_rd));
 
-    // ---------------- memory: 1M words, physical word address pa[20:1] ----------------
-    reg [15:0] mem [0:1048575];
-    reg        waits_on;
-    integer    wcnt;
-    reg        req_d;
+    // ---------------- memsys, SRAM ----------------
+    wire        tl_timeout;
+    wire        d_req, d_we;
+    wire [8:0]  d_wa;
+    wire [15:0] d_wdata;
+    reg         d_ack;
+    wire [18:0] sram_a;
+    wire [7:0]  sram_d_o, sram_dq;
+    wire        sram_d_oe, sram_ce_n, sram_oe_n, sram_we_n;
 
-    assign m_rdata = mem[pa[20:1]];
-    assign m_err   = perr;
-    assign m_ack   = m_req && req_d && (wcnt == 0);   // at least one cycle per access
+    memsys #(.SRAM_WAIT(SRAM_WAIT)) u_ms (
+        .clk(clk), .rst(rst),
+        .m_req(m_req), .m_we(m_we), .m_wdata(m_wdata), .pa(pa), .perr(perr),
+        .m_rdata(m_rdata), .m_ack(m_ack), .m_err(m_err), .m_tlto(m_tlto),
+        .tl_timeout(tl_timeout),
+        .d_req(d_req), .d_we(d_we), .d_wa(d_wa), .d_wdata(d_wdata),
+        .d_rdata(16'h0000), .d_ack(d_ack),
+        .sram_a(sram_a), .sram_d_o(sram_d_o), .sram_d_i(sram_dq), .sram_d_oe(sram_d_oe),
+        .sram_ce_n(sram_ce_n), .sram_oe_n(sram_oe_n), .sram_we_n(sram_we_n));
 
-    always @(posedge clk) begin
-        req_d <= m_req;
-        if (m_req && !req_d)
-            wcnt <= waits_on ? ($random & 3) : 0;   // new request
-        else if (m_req && wcnt > 0)
-            wcnt <= wcnt - 1;
-        if (m_req && m_ack && m_we && !perr)
-            mem[pa[20:1]] <= m_wdata;
-    end
-    // first-cycle wait count: taken when the request appears
-    initial wcnt = 0;
+    assign sram_dq = sram_d_oe ? sram_d_o : 8'hzz;
+    sram8 u_ram (.a(sram_a), .dq(sram_dq), .ce_n(sram_ce_n), .oe_n(sram_oe_n),
+                 .we_n(sram_we_n), .bus_ext(sram_d_oe));
+
+    always @(posedge clk) d_ack <= d_req && !d_ack;     // empty device window
+
+    // Physical word read for the trace and the dump (no side effects).
+    function [15:0] pread;
+        input [20:0] p;
+        begin
+            if (p[20:19] == 2'b00)
+                pread = {u_ram.mem[{p[18:1], 1'b0}], u_ram.mem[{p[18:1], 1'b1}]};
+            else if (p[20:10] == 11'h7FF)
+                pread = u_ms.rom[p[9:1]];
+            else
+                pread = 16'h0000;
+        end
+    endfunction
 
     // ---------------- CRU model ----------------
     reg [15:0] lights;
@@ -145,6 +165,7 @@ module tb_core;
             if (err_illop)  errbits[13] <= 1'b1;
             if (err_map)    errbits[11] <= 1'b1;
             if (err_af)     errbits[4]  <= 1'b1;
+            if (tl_timeout) errbits[15] <= 1'b1;
             if (c_req && !c_ack) begin
                 c_ack <= 1'b1;
                 c_rdata = 16'h0000;
@@ -181,7 +202,7 @@ module tb_core;
             for (i = 0; i < 16; i = i + 1) begin
                 sh_la = dbg_wp + 2 * i;
                 #0.1;
-                rv = sh_err ? 16'hXXXX : mem[sh_pa[20:1]];
+                rv = sh_err ? 16'hXXXX : pread(sh_pa);
                 $fwrite(tf, " %04X", rv);
             end
             $fwrite(tf, "\n");
@@ -191,14 +212,21 @@ module tb_core;
     // ---------------- run ----------------
     reg [1023:0] fname;
     integer cycles, maxcycles, insts, dumplo, dumpwords, df;
+    reg [15:0] ramimg [0:262143];
 
     initial begin
-        for (i = 0; i < 1048576; i = i + 1) mem[i] = 16'h0000;
+        #1;                                     // after the models' own initial blocks
         if ($value$plusargs("rom=%s", fname))
-            $readmemh(fname, mem, 21'h1FFC00 >> 1, (21'h1FFFFF >> 1));
-        if ($value$plusargs("ram=%s", fname))
-            $readmemh(fname, mem, 0);
-        waits_on = $test$plusargs("waits");
+            $readmemh(fname, u_ms.rom);
+        if ($value$plusargs("ram=%s", fname)) begin
+            for (i = 0; i < 262144; i = i + 1) ramimg[i] = 16'hxxxx;
+            $readmemh(fname, ramimg);
+            for (i = 0; i < 262144; i = i + 1)
+                if (^ramimg[i] !== 1'bx) begin
+                    u_ram.mem[2 * i]     = ramimg[i][15:8];
+                    u_ram.mem[2 * i + 1] = ramimg[i][7:0];
+                end
+        end
         trace_on = 0;
         if ($value$plusargs("trace=%s", fname)) begin
             tf = $fopen(fname, "w");
@@ -209,7 +237,6 @@ module tb_core;
         if (!$value$plusargs("dumpwords=%d", dumpwords)) dumpwords = 0;
         men_d = 0;
         sh_la = 0;
-        req_d = 0;
         c_rdata = 0;
         c_ack = 0;
         cycles = 0;
@@ -225,12 +252,14 @@ module tb_core;
         if (dumpwords > 0 && $value$plusargs("dump=%s", fname)) begin
             df = $fopen(fname, "w");
             for (i = 0; i < dumpwords; i = i + 1)
-                $fwrite(df, "%04X %04X\n", dumplo + 2 * i, mem[(dumplo >> 1) + i]);
+                $fwrite(df, "%04X %04X\n", dumplo + 2 * i, pread(dumplo + 2 * i));
             $fclose(df);
         end
         $display("tb_core: %0d instructions, %0d cycles, %s, PC=%04X WP=%04X ST=%04X lights=%04X err=%04X",
                  insts, cycles, (cycles >= maxcycles) ? "TIMEOUT" : "IDLE",
                  u_core.pc, u_core.wp, u_core.st, lights, errbits);
+        if (u_ram.violations != 0)
+            $display("tb_core: %0d SRAM timing violations", u_ram.violations);
         $finish;
     end
 

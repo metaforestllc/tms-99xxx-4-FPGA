@@ -34,6 +34,7 @@ module core (
     input  wire [15:0] m_rdata,
     input  wire        m_ack,
     input  wire        m_err,
+    input  wire        m_tlto,      // with m_ack: no memory (TILINE timeout); data invalid
     // CRU port (§4.2)
     output reg         c_req,
     output reg         c_we,
@@ -537,11 +538,13 @@ module core (
             S_MEM: if (m_ack) begin
                 m_req <= 1'b0;
                 mdr   <= m_rdata;
-                if (m_err) begin
-                    // Mapping error (§8.4): flag it and abandon the instruction.
-                    err_map <= 1'b1;
-                    abort   <= 1'b1;
-                    state   <= S_END;
+                if (m_err || m_tlto) begin
+                    // Mapping error (§8.4) or no memory (§9): abandon the
+                    // instruction; no later writes. memsys flags the TILINE
+                    // timeout in the error register itself.
+                    if (m_err) err_map <= 1'b1;
+                    abort <= 1'b1;
+                    state <= S_END;
                 end else
                     state <= mret;
             end

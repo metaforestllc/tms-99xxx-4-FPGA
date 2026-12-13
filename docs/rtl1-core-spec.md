@@ -91,6 +91,7 @@ The core issues one memory request at a time and waits for completion (Phase 1 m
 | `m_rdata` | in | 16 | Read data, valid with `m_ack` |
 | `m_ack` | in | 1 | One-cycle completion pulse |
 | `m_err` | in | 1 | With `m_ack`: mapping error (§8.4); data invalid, write not performed |
+| `m_tlto` | in | 1 | With `m_ack`: no memory at this physical address (§9, TILINE timeout); data invalid, write not performed. The core abandons the instruction as for `m_err` but does not raise the mapping error; memsys sets error bit 15 itself. Added 2026-12-13 (Claude's proposal, from sim990). |
 
 - The 990/99000 bus is word-wide with no byte enables. **Byte writes are read-modify-write inside the core:** the core reads the word, merges the byte (even address = left byte, bits 0–7), and writes the word back. `m_byte` is informational only (for the trace).
 - `m_kind` = SOPL marks the interlocked read of ABS (and TSMB/TCMB later); the matching write must be the next request and must not be separated by a HOLD (decision 46). RTL 1 has no HOLD, but the core must still keep the pair adjacent.
@@ -285,7 +286,8 @@ RTL 1 has **no external bus** (decision 50). Main memory is the Cmod A7's on-boa
 - **Byte order:** the 990 is big-endian: the byte at the even address is the left byte (TI bits 0–7). Word *n* occupies SRAM bytes 2*n* (left byte, data bits 15:8) and 2*n*+1 (right byte, bits 7:0).
 - **Cycles:** each word access is two byte cycles of `SRAM_WAIT` core clocks each, plus set-up and turnaround. Write cycles are controlled by `RamWEn` with address and data stable around the pulse; the data pins are driven only while writing. Exact timing comes from the SRAM data sheet once the part is confirmed (the 8 ns access time is from a third-party copy of the reference manual, not verified).
 - **Pins:** the data bus is bidirectional; inside the core tree it is an `_o`/`_i`/`_oe` triple, resolved in the board wrapper (§2).
-- **Address map:** physical >000000–>07FFFF is SRAM (512 KB, the V6 minimum, decision 13). The TPCS window >1FF800–>1FFFFF is internal (devices, boot ROM). **[Open]** What other physical addresses do: on a 990, memory that doesn't exist gives a TILINE timeout (error bit 15), and V6's memory sizing may rely on it (`v6/mmu_990.s`); RTL 1 default: reads return 0, writes are dropped, and the TILINE timeout bit is set. To check against V6 before M4.
+- **Address map:** physical >000000–>07FFFF is SRAM (512 KB, the V6 minimum, decision 13). >1FF800–>1FFBFF is the TPCS device window (disk), >1FFC00–>1FFFFF the boot ROM (writes dropped, as in sim990).
+- **Missing memory** (any other physical address): **TILINE timeout**. The access completes with `m_tlto`, the core abandons the instruction (no later writes, no status update, as sim990's `inhibitwrite`), and error register bit 15 is set, so level 2 is requested. V6 depends on this: `clearimg` in `v6/mmu_990.s` sizes memory by writing each page through LDD and polling bit 15 with STCR. Claude's proposal, matching sim990 (`simops.c` `mapaddr`); checked by `sw/core/t_tilto.asm`. sim990 differs in one case: a *read* of missing memory with mask < 2 returns the word at the logical address (§13.4).
 - **Simulation:** a behavioural model of the async 512K × 8 SRAM on the wrapper's pins (§12.2), so every RAM access goes through the wrapper.
 
 The external bus of `external-bus.md` is out of scope for RTL 1 (§15); it remains the design for the 64-pin module.
@@ -302,7 +304,7 @@ The external bus of `external-bus.md` is out of scope for RTL 1 (§15); it remai
 | 11 | Mapping error | §8.4 | SBZ 11, or map control bit 4 |
 | 13 | Illegal opcode (ILLOP) | §6.3 | SBZ 13 |
 | 14 | Privilege violation (PRIVOP) | §7 | SBZ 14 |
-| 15 | TILINE timeout | — (no TILINE; never set in RTL 1) | SBZ 15 |
+| 15 | TILINE timeout | access to physical memory that isn't there (§9) | SBZ 15 |
 | others | 0 | — | — |
 
 Level 2 is requested while any of bits 4–15 is set (gating per §6.4). SBZ of bits 0–3 has no effect. Reset clears bits 4–15.
@@ -412,6 +414,7 @@ Run each test ROM in sim990 3.6.0 (`-m 10A`, config as in `sim990-tests/priv.cfg
 | Privileged non-CRU instruction in user mode | operand fetches complete; saved PC = next instruction (decision 11) | stops after the opcode word; saved PC = word after opcode | filter in compare; privtest expectations updated |
 | User-mode RTWP | clears ST6 (conflict 5) | keeps ST6 | filter ST6 after user-mode RTWP |
 | LDCR/STCR with count 1 | byte operand (Asm Ref) | word operand, for register operands too (STCR R4,1 from >1FC0 gives >0002 and L> A>) | avoided in M1 tests |
+| Read of missing memory with mask < 2 | TILINE timeout, instruction abandoned (§9) | reads the word at the *logical* address (`simops.c`: `ma = pa`) | `t_tilto` reads missing memory only with mask 15 |
 | Illegal opcode with mask < 2 | level-2 trap regardless of the mask (§6.3) | trap only if mask ≥ 2 | M1 tests run illegal opcodes with mask 15 |
 | DIVS of >8000 0000 by −1 | OV, nothing written | sim990 crashes (SIGFPE in its C division) | left out of M1 tests; covered by `tb_muldiv` |
 | STCR to privileged CRU in user mode | destination unchanged (default, §7.2) | stores 0 | filter |
@@ -447,7 +450,7 @@ The external bus of `external-bus.md` (decision 50: not on the RTL 1 platform); 
 | 10.5 | 10A latch gating of interrupt 8 | gates |
 | 11.2 | Disk geometry; extended buffer address bits | from `simdsk.c` and V6 `dsk_990.c` |
 | 11.2 | Disk geometry onto 512-byte SD blocks | to decide with the `disk` controller |
-| 9 | Physical addresses outside SRAM and TPCS | read 0, write dropped, TILINE timeout bit set; check V6's memory sizing |
+| 9 | Physical addresses outside SRAM and TPCS | settled 2026-12-13: TILINE timeout, instruction abandoned (§9) |
 | 9 | SRAM timing (`SRAM_WAIT`) | from the SRAM data sheet once the part is confirmed |
 | 12.3 | sim990 trace output | script: sim990's own register trace (`tr`), converted by `sim/core_diff.py` (2026-12-13) |
 | 6.5 | RSET side effects beyond the mask | sim990 also clears error register bits 4–15 and, with ST8 = 0, turns mapping off; decide when crusys is built (step 4) |
@@ -506,4 +509,18 @@ Behaviour taken from sim990 3.6.0 where the spec was silent (Claude's choices, t
 - **Mapping errors** abandon the instruction at the faulting access; no later writes happen.
 
 Not yet exercised against sim990 (need devices or are known differences): NMI and LREX, maskable interrupts and IDLE wake-up (no interrupt sources until `intctl`), mapping errors, privileged instructions with operand words in user mode, illegal opcodes with mask < 2, XOP with ST11 set, X of an instruction after LDS.
+
+### 17.3 Step 3 of §14: `sram16`, `memsys`, boot ROM (2026-12-13)
+
+| File | What |
+|---|---|
+| `rtl/sram16.v` | 16-bit word wrapper over the 512K × 8 SRAM (decision 50): two byte cycles per word, left byte at the even address, byte enables, `WAIT` clocks per byte cycle. Writes: one cycle with OE high before the data bus is driven, WE low for `WAIT` clocks, one hold cycle |
+| `rtl/memsys.v` | Physical address decode (§9): SRAM, TPCS device window (`d_*` port), boot ROM (512 words, block RAM, `BOOTROM_FILE`), TILINE timeout elsewhere |
+| `tb/models/sram8.v` | Behavioural 512K × 8 async SRAM: read data unknown until `T_AA` after the last change, write on the rising edge of WE; checks write pulse width, address stable during a write, data stable at the end of a write, bus contention |
+| `tb/unit/tb_sram16.v` | Two wrappers (`WAIT` 1 and 3) on their own models: byte order, top of memory, 40,000 random reads and writes with random byte enables and gaps; no timing violations allowed |
+| `sw/core/t_tilto.asm` | TILINE timeout: V6's `clearimg` pattern at mask 0, and a trapped read at mask 15 |
+
+The core testbench now runs every access through the mapper, memsys, `sram16` and the SRAM model. `make core` uses `SRAM_WAIT` = 1 at 100 MHz (10 ns per byte cycle against the model's 8 ns), `make core-waits` uses 3. sim990 runs with `-s 512K`, so both sides have the same memory. All twelve tests match at both settings, with no SRAM timing violations. The unit test catches a slow SRAM, a short write pulse, bus contention and swapped byte lanes (each planted on purpose and caught).
+
+Not yet: the board's real SRAM timing (needs the data sheet, §16); the TPCS window has no device behind it until the disk controller (step 6).
 

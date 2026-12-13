@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """core_diff.py - run a core test ROM on sim990 and on the RTL, compare traces.
 
-Usage: core_diff.py [--waits] [--vvp FILE] TEST.asm [TEST.asm ...]
+Usage: core_diff.py [--waits] [--vvp FILE]
+  --waits uses build/tb_core_w3.vvp (SRAM_WAIT = 3) instead of build/tb_core.vvp.
+  TEST.asm [TEST.asm ...]
 
 For each test (asm990 source, ROM at >FC00 with its LOAD vector at >FFFC):
   1. assemble with asm990 -m 10A and convert to a ROM image and a hex image;
@@ -61,7 +63,7 @@ def run_sim990(rom, wp, pc, out, lo, words):
     trace = os.path.join(out, "sim990.trace")
     if os.path.exists(trace):
         os.remove(trace)
-    s = Sim([SIM990, "-m", "10A", "-r", rom], log=os.path.join(out, "sim990.log"))
+    s = Sim([SIM990, "-m", "10A", "-s", "512K", "-r", rom], log=os.path.join(out, "sim990.log"))
     s.expect(r"\n: ")
     for cmd in ("w >%04X" % wp, "p >%04X" % pc, "tr 0 %s" % trace):
         s.send(cmd + "\r")
@@ -99,13 +101,11 @@ def parse_sim990_trace(path):
     return rows
 
 
-def run_rtl(vvp, hexf, out, lo, words, waits):
+def run_rtl(vvp, hexf, out, lo, words):
     trace = os.path.join(out, "rtl.trace")
     dumpf = os.path.join(out, "rtl.dump")
     args = ["vvp", "-n", vvp, "+rom=" + hexf, "+trace=" + trace, "+dump=" + dumpf,
             "+dumplo=%04X" % lo, "+dumpwords=%d" % words]
-    if waits:
-        args.append("+waits")
     r = subprocess.run(args, capture_output=True, text=True)
     open(os.path.join(out, "rtl.log"), "w").write(r.stdout + r.stderr)
     rows = []
@@ -117,8 +117,8 @@ def run_rtl(vvp, hexf, out, lo, words, waits):
     for line in open(dumpf):
         a, w = line.split()
         dump[int(a, 16)] = int(w, 16)
-    summary = [l for l in r.stdout.splitlines() if l.startswith("tb_core:")]
-    return rows, dump, summary[0][len("tb_core: "):] if summary else "(no summary)"
+    summary = [l[len("tb_core: "):] for l in r.stdout.splitlines() if l.startswith("tb_core:")]
+    return rows, dump, "; ".join(summary) if summary else "(no summary)"
 
 
 def fmt(row):
@@ -155,7 +155,7 @@ def main():
     args = sys.argv[1:]
     waits = "--waits" in args
     args = [a for a in args if a != "--waits"]
-    vvp = os.path.join(HERE, "build", "tb_core.vvp")
+    vvp = os.path.join(HERE, "build", "tb_core_w3.vvp" if waits else "tb_core.vvp")
     if "--vvp" in args:
         i = args.index("--vvp")
         vvp = args[i + 1]
@@ -168,8 +168,8 @@ def main():
         lo, words = dump_spec(asm)
         rom, hexf, wp, pc = build_rom(asm, out)
         a, da = run_sim990(rom, wp, pc, out, lo, words)
-        b, db, summary = run_rtl(vvp, hexf, out, lo, words, waits)
-        ok = compare(name, a, b, da, db)
+        b, db, summary = run_rtl(vvp, hexf, out, lo, words)
+        ok = compare(name, a, b, da, db) and "violations" not in summary
         print("%s: %s (%d instructions; rtl: %s)" % (name, "MATCH" if ok else "DIFFER", len(a), summary))
         ok_all &= ok
     sys.exit(0 if ok_all else 1)
