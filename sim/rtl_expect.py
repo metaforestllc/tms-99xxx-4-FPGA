@@ -9,6 +9,8 @@ Each test ends with IDLE at mask 0 and carries comment lines:
   * DUMP >addr words        memory range to dump at the end
   * EXPECT >addr value      value is >hex or a label of the test
   * PLUSARGS +arg ...       extra testbench plusargs (optional)
+  * CONIN text              console input (C escapes such as \r \n)
+  * CONOUT text             expected console output, all of it
 Labels resolve from the assembler listing's symbol table.
 --waits uses build/tb_core_w3.vvp (SRAM_WAIT = 3).
 """
@@ -31,6 +33,10 @@ def symbols(lst):
     return syms
 
 
+def unescape(s):
+    return s.encode("latin-1").decode("unicode_escape").encode("latin-1")
+
+
 def expects(asm, syms):
     out = []
     for line in open(asm):
@@ -51,10 +57,23 @@ def run(asm, vvp):
     syms = symbols(os.path.join(out, name + ".lst"))
     dumpf = os.path.join(out, "rtl.dump")
     extra = []
+    conout_want = None
+    conout = os.path.join(out, "conout.txt")
     for line in open(asm):
         m = re.match(r"\*\s*PLUSARGS\s+(.*)", line)
         if m:
             extra += m.group(1).split()
+        m = re.match(r"\*\s*CONIN\s+(.*?)\s*$", line)
+        if m:
+            conin = os.path.join(out, "conin.txt")
+            open(conin, "wb").write(unescape(m.group(1)))
+            extra.append("+conin=" + conin)
+        m = re.match(r"\*\s*CONOUT\s+(.*?)\s*$", line)
+        if m:
+            conout_want = unescape(m.group(1))
+    if os.path.exists(conout):
+        os.remove(conout)
+    extra.append("+conout=" + conout)
     r = subprocess.run(["vvp", "-n", vvp, "+rom=" + hexf, "+dump=" + dumpf,
                         "+dumplo=%04X" % lo, "+dumpwords=%d" % words,
                         "+trace=" + os.path.join(out, "rtl.trace")] + extra,
@@ -69,6 +88,11 @@ def run(asm, vvp):
     ok = " IDLE," in summary and "violations" not in summary
     if not ok:
         print("  %s: did not end in IDLE cleanly: %s" % (name, summary))
+    if conout_want is not None:
+        got = open(conout, "rb").read() if os.path.exists(conout) else b""
+        if got != conout_want:
+            ok = False
+            print("  %s: console output %r, expected %r" % (name, got, conout_want))
     for addr, val, text in expects(asm, syms):
         got = mem.get(addr)
         if got != val:

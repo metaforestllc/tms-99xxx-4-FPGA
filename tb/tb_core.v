@@ -11,7 +11,11 @@
 // core ID >7FC0, metaregister >7FE0, external instructions). Interrupts:
 // intctl, rtclock on level 5 (RTC_DIV clocks per tick), and a test device
 // (simulation only) at CRU >0C00: writing bit n (1-15) sets or clears a
-// held request on level n; reading returns the requests.
+// held request on level n; reading returns the requests. Console: tms9902
+// at CRU >1700 (10A latch >1740) on level 8, with a byte-level stand-in for
+// the UART bridge: each transmitted character takes TX_CLKS clocks and is
+// written to +conout; characters from +conin are offered whenever the 9902's
+// receive buffer is free, RX_GAP clocks apart.
 //
 // Plusargs:
 //   +rom=FILE      $readmemh image (one word per line) for the boot ROM (>1FFC00)
@@ -21,6 +25,10 @@
 //   +maxcycles=N   stop after N clocks (default 2,000,000)
 //   +stoppc=ADDR   also stop when an instruction at ADDR (hex) starts
 //   +nmi_at=N      pulse the NMI input for one clock at cycle N
+//   +conin=FILE    console input bytes; +conin_at=N first offered at cycle N
+//   +conout=FILE   console output bytes
+//   +txclks=N      clocks per transmitted character (default 200)
+//   +rxgap=N       clocks between received characters (default 300)
 // The run ends when the core is idle with interrupt mask 0 (as sim990 stops).
 
 module tb_core #(
@@ -163,14 +171,15 @@ module tb_core #(
     reg  [15:1] testreq;                // test device, CRU >0C00 (bits >0600->060F)
     wire        rtc_req, rtc_en;
     reg         nmi_in;
-    wire [15:0] x_rdata;
+    wire [15:0] x_rdata, x_rdata_t, x_rdata_c;
+    assign x_rdata = x_rdata_t | x_rdata_c;
 
     // read: the field from c_addr, bit k = CRU bit c_addr + k
     genvar g;
     generate
         for (g = 0; g < 16; g = g + 1) begin : xr
             wire [14:0] ba = c_addr + g;
-            assign x_rdata[g] = (ba[14:4] == 11'h060 && ba[3:0] != 4'd0) ? testreq[ba[3:0]] : 1'b0;
+            assign x_rdata_t[g] = (ba[14:4] == 11'h060 && ba[3:0] != 4'd0) ? testreq[ba[3:0]] : 1'b0;
         end
     endgenerate
 
@@ -184,7 +193,50 @@ module tb_core #(
         .clk(clk), .rst(rst), .ckon(xi_ckon), .ckof(xi_ckof), .rset(xi_rset),
         .irq_ack(irq_ack), .irq_ack_lvl(irq_ack_lvl), .req(rtc_req), .enabled(rtc_en));
 
-    wire [15:1] ireq = testreq | ({14'd0, rtc_req} << 4);    // rtc_req on level 5
+    // ---------------- console: tms9902 and a byte-level bridge ----------------
+    wire       con_irq, con_tx_valid, con_rx_ready;
+    wire [7:0] con_tx_byte;
+    reg        con_tx_ready, con_rx_valid;
+    reg  [7:0] con_rx_byte;
+
+    tms9902 #(.BASE(15'h0B80), .TIM_UNIT(64)) u_con (
+        .clk(clk), .rst(rst), .rst_io(xi_rset),
+        .wb_we(wb_we), .wb_addr(wb_addr), .wb_d(wb_d), .c_addr(c_addr), .x_rdata(x_rdata_c),
+        .irq(con_irq),
+        .tx_valid(con_tx_valid), .tx_byte(con_tx_byte), .tx_ready(con_tx_ready),
+        .rx_valid(con_rx_valid), .rx_byte(con_rx_byte), .rx_ready(con_rx_ready));
+
+    integer    txbusy, rxwait, txclks, rxgap, conin_at, conin_n, conin_i, cof, cif, ch, ncon_out;
+    reg [7:0]  conin [0:65535];
+    always @(posedge clk) begin
+        con_rx_valid <= 1'b0;
+        if (rst) begin
+            con_tx_ready <= 1'b1;
+            txbusy = 0;
+            rxwait = 0;
+        end else begin
+            if (con_tx_valid && con_tx_ready) begin
+                if (cof != 0) $fwrite(cof, "%c", con_tx_byte);
+                ncon_out = ncon_out + 1;
+                con_tx_ready <= 1'b0;
+                txbusy = txclks;
+            end else if (txbusy > 0) begin
+                txbusy = txbusy - 1;
+                if (txbusy == 0) con_tx_ready <= 1'b1;
+            end
+            if (rxwait > 0)
+                rxwait = rxwait - 1;
+            else if (conin_i < conin_n && cycles >= conin_at && con_rx_ready && !con_rx_valid) begin
+                con_rx_valid <= 1'b1;
+                con_rx_byte  <= conin[conin_i];
+                conin_i = conin_i + 1;
+                rxwait = rxgap;
+            end
+        end
+    end
+
+    wire [15:1] ireq = testreq | ({14'd0, rtc_req} << 4)     // rtc_req on level 5
+                     | ({14'd0, con_irq} << 7);             // console on level 8
     intctl u_ic (
         .clk(clk), .rst(rst), .req(ireq), .nmi_in(nmi_in), .nmi_ack(nmi_ack),
         .irq_lvl(irq_lvl), .irq_pend(irq_pend), .nmi_pend(nmi_pend));
@@ -235,6 +287,22 @@ module tb_core #(
         if (!$value$plusargs("dumplo=%h", dumplo)) dumplo = 0;
         if (!$value$plusargs("stoppc=%h", stoppc)) stoppc = -1;
         if (!$value$plusargs("nmi_at=%d", nmi_at)) nmi_at = -1;
+        if (!$value$plusargs("txclks=%d", txclks)) txclks = 200;
+        if (!$value$plusargs("rxgap=%d", rxgap)) rxgap = 300;
+        if (!$value$plusargs("conin_at=%d", conin_at)) conin_at = 0;
+        cof = 0;
+        if ($value$plusargs("conout=%s", fname)) cof = $fopen(fname, "wb");
+        conin_n = 0; conin_i = 0; ncon_out = 0;
+        if ($value$plusargs("conin=%s", fname)) begin
+            cif = $fopen(fname, "rb");
+            ch = $fgetc(cif);
+            while (ch >= 0 && conin_n < 65536) begin
+                conin[conin_n] = ch;
+                conin_n = conin_n + 1;
+                ch = $fgetc(cif);
+            end
+            $fclose(cif);
+        end
         nmi_in = 0;
         stopped = 0;
         if (!$value$plusargs("dumpwords=%d", dumpwords)) dumpwords = 0;
@@ -251,6 +319,7 @@ module tb_core #(
             if (dbg_start && dbg_pc == stoppc[15:0]) stopped = 1;
         end
         if (trace_on) $fclose(tf);
+        if (cof != 0) $fclose(cof);
         if (dumpwords > 0 && $value$plusargs("dump=%s", fname)) begin
             df = $fopen(fname, "w");
             for (i = 0; i < dumpwords; i = i + 1)
@@ -260,6 +329,8 @@ module tb_core #(
         $display("tb_core: %0d instructions, %0d cycles, %s, PC=%04X WP=%04X ST=%04X lights=%04X err=%04X",
                  insts, cycles, stopped ? "STOPPC" : (cycles >= maxcycles) ? "TIMEOUT" : "IDLE",
                  u_core.pc, u_core.wp, u_core.st, lights, errbits);
+        if (conin_n > 0 || ncon_out > 0)
+            $display("tb_core: console: %0d characters out, %0d of %0d in", ncon_out, conin_i, conin_n);
         if (u_ram.violations != 0)
             $display("tb_core: %0d SRAM timing violations", u_ram.violations);
         $finish;

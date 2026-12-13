@@ -18,14 +18,15 @@ VVP      := vvp -n
 VERILATOR := verilator --lint-only -Wall -I$(RTL)
 
 # Unit test -> RTL files it needs.
-UNITS        := tb_alu tb_muldiv tb_mapper tb_sram16
+UNITS        := tb_alu tb_muldiv tb_mapper tb_sram16 tb_con_uart
 tb_alu_SRC    := $(RTL)/alu.v $(RTL)/jcond.v
 tb_muldiv_SRC := $(RTL)/muldiv.v
 tb_mapper_SRC := $(RTL)/mapper.v
 tb_sram16_SRC := $(RTL)/sram16.v ../tb/models/sram8.v
+tb_con_uart_SRC := $(RTL)/con_uart.v
 
 # RTL modules linted on their own (top = file name), and the core with its submodules.
-LINT_MODULES := alu jcond muldiv mapper sram16 crusys intctl rtclock
+LINT_MODULES := alu jcond muldiv mapper sram16 crusys intctl rtclock tms9902 con_uart
 MEM_RTL      := $(RTL)/memsys.v $(RTL)/sram16.v
 CORE_RTL     := $(RTL)/core.v $(RTL)/alu.v $(RTL)/jcond.v $(RTL)/muldiv.v
 
@@ -61,7 +62,7 @@ lint:
 	@$(VERILATOR) --top-module memsys $(MEM_RTL) && echo "lint memsys: clean"
 
 # Core testbench with the simple test memory and the mapper.
-TB_CORE_SRC := ../tb/tb_core.v ../tb/models/sram8.v $(CORE_RTL) $(RTL)/mapper.v $(MEM_RTL) $(RTL)/crusys.v $(RTL)/intctl.v $(RTL)/rtclock.v
+TB_CORE_SRC := ../tb/tb_core.v ../tb/models/sram8.v $(CORE_RTL) $(RTL)/mapper.v $(MEM_RTL) $(RTL)/crusys.v $(RTL)/intctl.v $(RTL)/rtclock.v $(RTL)/tms9902.v
 
 $(BUILD)/tb_core.vvp: $(TB_CORE_SRC) $(wildcard $(RTL)/*.vh) | $(BUILD)
 	$(IVERILOG) -s tb_core -o $@ $(TB_CORE_SRC)

@@ -50,6 +50,7 @@ tms99k_top            (system shell for simulation and later the board)
 │   ├── extinstr      external-instruction decode (CKON, CKOF, LREX, IDLE, RSET)
 │   ├── ctlblk        core control block, CRU >7F00–>7FFE (core ID, metaregister)
 │   └── tms9902       console UART model, CRU >1700 (+ 10A control latch >1740)
+├── con_uart          console bridge: tms9902 bytes to the USB-UART pins, 8N1 (decision 50)
 ├── rtclock           real-time clock timer (decision 41), interrupt level 5
 ├── intctl            interrupt controller (decision 40), 16 levels + NMI
 └── disk              TILINE-style disk controller, TPCS >F800, interrupt 13, DMA master
@@ -69,7 +70,7 @@ All modules share `clk` and `rst`. Module boundaries above are a requirement onl
 | `BOOTROM_FILE` | `"boot10a.hex"` | `$readmemh` image for the 1 KB boot ROM (512 words). |
 | `SRAM_WAIT` | board-dependent | Core clocks per SRAM byte cycle (§9); set from the core clock and the SRAM access time. |
 | `RTC_DIV` | sim-dependent | Core clocks per real-time-clock tick (decision 41). In simulation set small (e.g. 2000) so V6 runs in reasonable time; see §12. |
-| `UART_DIV` | sim-dependent | Core clocks per console bit time; in simulation the 9902 model may run in "fast" mode (§11.2). |
+| `UART_DIV` | board-dependent | Core clocks per console bit time (`con_uart`'s `CLKS_PER_BIT`; core clock / baud rate). In simulation the testbench replaces the bridge with a byte-level stand-in (§10.5). |
 | `HAS_DISK` | 1 | Include the disk controller. |
 | `CPU_ID` | 2'b10 | Error-register CPU ID for the 10A (bits 0–1 read as >0002 in a 16-bit STCR; §10.1). |
 
@@ -334,6 +335,22 @@ A register-level model of the TMS9902 ACC sufficient for V6's `drv_tty9902.c` an
 - **10A control latch at CRU >1740** (bits 32, 38, 39 relative to >1700: DTR, interrupt enable, ACA enable): stored; interrupt enable gates interrupt 8 **[Open: confirm gating]**.
 - Serial side: on the board, the Cmod A7's USB-UART (decision 50): `uart_rxd_out` and `uart_txd_in`, no RTS/CTS, so no hardware flow control. A byte-wide interface (`con_tx_valid`, `con_tx_byte`, `con_rx_valid`, `con_rx_byte`, `con_rx_ready`) sits between the 9902 model and the UART; the testbench drives it directly. Character timing comes from `UART_DIV` (the rate register value is stored; whether it sets the real baud rate is **[Open]**).
 
+As built (2026-12-13; Claude's choices where noted):
+- **`rtl/tms9902.v`** models the register behaviour of the real chip:
+  - Load flags LDCTRL > LDIR > LRDR/LXDR select where data bits 0–10 go; writing a register's last bit clears its flag.
+  - The transmit buffer clears XBRE when the last bit of a character is written (length from control bits 0–1).
+  - Any write to RIENB clears RBRL and ROVER; TIMENB clears TIMELP/TIMERR; DSCENB clears DSCH; RESET (bit 31) and RSET reset the chip.
+  - Status bits 16–31 as the data manual: INT = RBINT | XBINT | TIMINT | DSCINT; FLAG = any load flag or BRKON.
+  - CTS follows RTS, as sim990. A received character over an unread one overwrites it and sets ROVER.
+  - The interval timer runs at `TIM_UNIT` core clocks per unit.
+  - Not modelled: parity, framing, break and test mode (stored only); the control register's stop/parity/clock bits; the rate registers (stored).
+- **10A latch (>1740, bits 32–39):**
+  - Stored. DTR also drives DSR and DCD.
+  - Bit 38 gates the level-8 request (the default in §16).
+  - Bits 35 and 36 read 1, as sim990's 10A port.
+- **Serial side:** a valid/ready byte handshake. XSRE is "nothing offered and the bridge ready", so transmit timing is the real UART's.
+- **`rtl/con_uart.v`:** the bridge, fixed 8N1 at `CLKS_PER_BIT` (default 868: 115200 baud at 100 MHz; Claude's choice, the rate is a build parameter until §16's open item is decided). A character with a bad stop bit is dropped.
+
 ## 11. Internal peripherals
 
 ### 11.1 Real-time clock (decision 41)
@@ -566,4 +583,21 @@ Still to come: `intctl`, `rtclock` (CKON/CKOF via `xi_ckon`/`xi_ckof`) and the T
 These are RTL-only tests: sim990's clock runs on host time and it has no test device. All pass at both SRAM speeds. Three planted faults were each caught: priority reversed, the clock not cleared when taken, and CKOF not clearing a waiting tick. The 13 differential tests still match sim990; M2 still passes; lint and the unit tests are clean.
 
 Still to come: interrupt 8 (TMS9902) and 13 (disk) in step 6.
+
+### 17.6 Step 6 of §14, first part: `tms9902` and the console bridge (2026-12-13)
+
+| File | What |
+|---|---|
+| `rtl/tms9902.v` | TMS9902 at CRU >1700 with the 10A latch at >1740, level 8 (§10.5 as built) |
+| `rtl/con_uart.v` | Console bridge: 8N1 UART for the USB-UART pins, fixed rate |
+| `tb/unit/tb_con_uart.v` | Loopback of 2,000 random bytes with random gaps; a bad stop bit is dropped and the next character still arrives |
+| `tb/tb_core.v` | tms9902 on level 8 with a byte-level stand-in for the bridge: `+conout=` writes transmitted characters, `+conin=` feeds received ones when the receive buffer is free (`+conin_at=`, `+txclks=`, `+rxgap=`) |
+| `sim/rtl_expect.py` | `* CONIN` and `* CONOUT` lines |
+| `sw/rtl/t_tty.asm` | V6's set-up (reset, control >83, rate >002B, RTS, latch), status after set-up, polled output (kputc's pattern), interrupt-driven input and output |
+
+Results: `t_tty` passes at both SRAM speeds; `tb_con_uart` passes. It catches three planted faults: RIENB not clearing RBRL, the wrong last bit of a character, and rate loads going to the transmit buffer. The test needed a character with bit 7 set to catch the second. Everything earlier still passes (13 differential tests, M2, the other RTL-only tests, lint, unit tests).
+
+Not compared with sim990: its 9902 transmits instantly and reads host input; the console is checked end to end when V6 runs (M4).
+
+Still to come in step 6: the disk controller, the image loader and `sdspi`; then M3.
 
