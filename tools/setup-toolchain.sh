@@ -75,8 +75,10 @@ if [ $WANT_V6 = 1 ]; then
     echo "== V6 Unix 1.3.1 (TI990_10A, TTY9902)"
     cd "$H/src"
     fetch v6unix-1.3.1-source.tar.gz
-    rm -rf v6unix; tar xzf v6unix-1.3.1-source.tar.gz
-    cd v6unix
+    # The tarball's top-level directory is v6unix-1.3.1; take it from the archive.
+    V6DIR=$(tar tzf v6unix-1.3.1-source.tar.gz | sed -n "1s,/.*,,p")
+    rm -rf "$V6DIR"; tar xzf v6unix-1.3.1-source.tar.gz
+    cd "$V6DIR"
     patch -p0 < "$REPO/boot10a/v6unix-1.3.1-10a-low.s.patch"
     # Console-only /etc/ttys (see boot10a/README.md)
     for t in user/etc/ttys user/dsk/etc/ttys; do
