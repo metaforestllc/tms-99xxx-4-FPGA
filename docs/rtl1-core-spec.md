@@ -1,6 +1,6 @@
 # RTL 1 core specification: 990/10A personality, V6 Unix target
 
-Status: first issue, 2026-12-11; implementation status in §17. Written for the first RTL implementation of the core. It turns the decisions in `design-decision-log.md` into an implementable specification for one configuration: **the 990/10A personality with the 990 segment mapper, running V6 Unix 1.3.1** (decisions 13, 37, 47, 48). Everything else in the design is listed in §15 as out of scope for RTL 1 and must not be built yet, but the interfaces leave room for it.
+Status: first issue, 2026-12-11; revised 2026-12-13 for decision 50 (Cmod A7 platform, no external bus); implementation status in §17. Written for the first RTL implementation of the core. It turns the decisions in `design-decision-log.md` into an implementable specification for one configuration: **the 990/10A personality with the 990 segment mapper, running V6 Unix 1.3.1** (decisions 13, 37, 47, 48). Everything else in the design is listed in §15 as out of scope for RTL 1 and must not be built yet, but the interfaces leave room for it.
 
 Conventions: TI bit numbering (bit 0 = MSB) for words, registers and status; hex as >XXXX; CRU addresses are bit-address × 2 as software writes them in R12 (so "CRU >1FC0, bit 4" is the bit software reaches with R12 = >1FC0, SBO 4). "Must" is a requirement; "should" a strong preference; **[Open]** marks a point still to be decided, with the default RTL 1 uses until it is.
 
@@ -40,9 +40,9 @@ tms99k_top            (system shell for simulation and later the board)
 │   ├── alu           16-bit ALU, shifter, status flag logic
 │   └── muldiv        MPY/MPYS (combinational or 2-cycle), DIV/DIVS (iterative, 16 steps)
 ├── mapper            990 segment mapper: map files 0/1/2, map control, mapping error
-├── memsys            physical address decode → internal ROM, TPCS devices, external bus
+├── memsys            physical address decode → SRAM, internal ROM, TPCS devices
 │   ├── bootrom       1 KB ROM overlay at TPCS >FC00–>FFFF (boot10a image)
-│   └── ext_bus       external bus interface unit (decision 39), memory cycles only in RTL 1
+│   └── sram16        16-bit word wrapper over the Cmod A7's 512K × 8 SRAM (decision 50)
 ├── crusys            CRU dispatch: internal CRU devices, control block, external CRU
 │   ├── errreg        error status register, CRU >1FC0
 │   ├── mapctl        map control, CRU >1FA0 (registers live in mapper)
@@ -53,6 +53,10 @@ tms99k_top            (system shell for simulation and later the board)
 ├── rtclock           real-time clock timer (decision 41), interrupt level 5
 ├── intctl            interrupt controller (decision 40), 16 levels + NMI
 └── disk              TILINE-style disk controller, TPCS >F800, interrupt 13, DMA master
+    └── sdspi         SD card in SPI mode on Pmod JA (decision 50)
+
+Board wrapper (not part of the core, decision 50): Cmod A7-35T, 12 MHz oscillator into a clock
+generator for the core clock, SRAM pins, USB-UART pins (the console), Pmod JA (the SD card).
 ```
 
 All modules share `clk` and `rst`. Module boundaries above are a requirement only where an interface is defined in this spec (§4); internal partitioning is the implementer's choice.
@@ -63,7 +67,7 @@ All modules share `clk` and `rst`. Module boundaries above are a requirement onl
 |---|---|---|
 | `PA_W` | 21 | Physical byte-address width out of the mapper (decision 36). RTL 1 supports 21 only. |
 | `BOOTROM_FILE` | `"boot10a.hex"` | `$readmemh` image for the 1 KB boot ROM (512 words). |
-| `CLKOUT_DIV` | 4 | Core clocks per CLKOUT period (external-bus §4; must be 4 in RTL 1). |
+| `SRAM_WAIT` | board-dependent | Core clocks per SRAM byte cycle (§9); set from the core clock and the SRAM access time. |
 | `RTC_DIV` | sim-dependent | Core clocks per real-time-clock tick (decision 41). In simulation set small (e.g. 2000) so V6 runs in reasonable time; see §12. |
 | `UART_DIV` | sim-dependent | Core clocks per console bit time; in simulation the 9902 model may run in "fast" mode (§11.2). |
 | `HAS_DISK` | 1 | Include the disk controller. |
@@ -273,14 +277,18 @@ With map enable on, for logical byte address LA (16 bits) and the selected map f
 - Chaining (LDS then LDD, etc.): the second instruction's own six-word read is mapped through map 2 if the first flag applies to its source (990/12 behaviour; 990 Asm Ref footnotes). RTL 1 implements two independent flags and this rule.
 - Saved PC on a fault inside the prefixed instruction: **[Open]** RTL 1 saves PC = next instruction (no restart support needed for V6).
 
-## 9. External bus (RTL 1 subset)
+## 9. Memory: SRAM behind a 16-bit wrapper (decision 50)
 
-RTL 1 implements the external bus interface of `external-bus.md` for **memory read and write cycles only**, with the pin-level signals of §1 there (non-multiplexed, 99000 semantics, decision 32):
+RTL 1 has **no external bus** (decision 50). Main memory is the Cmod A7's on-board SRAM, 512K × 8 (19 address lines `MemAdr[18:0]`, 8 data lines `MemDB[7:0]`, active-low `RamCEn`, `RamOEn`, `RamWEn`), behind a wrapper that hides its width:
 
-- Machine-state timing of `external-bus.md` §4 ("The machine state"): CLKOUT = core clock / 4; Q1 ALATCH, address, MEM, BST, R/W, PSEL; Q2–Q3 strobe; READY and read data sampled at the CLKOUT falling edge; wait states while READY is low; no empty external cycles.
-- Address lines: the low 20 word-address lines of the 21-bit physical address (decision 37); EA6–EA8 driven low.
-- Not in RTL 1: external CRU cycles (all RTL 1 CRU devices are internal; an external CRU access reads as 0 and writes are dropped, with no bus cycle), HOLD/HOLDA, snooping, sidecar SRAM, interrupt pins other than as testbench hooks.
-- The testbench provides external RAM as a behavioural model on these pins (§12.2), so the bus interface is exercised by every RAM access.
+- **Interface to memsys:** a 16-bit word memory with the same request/acknowledge handshake as §4.1 (request held until a one-cycle acknowledge): word address (18 bits for 256K words), write flag, 16-bit write data, 16-bit read data. A byte-lane write enable (two bits) is provided so a later core can write single bytes without read-modify-write; RTL 1's core always writes words.
+- **Byte order:** the 990 is big-endian: the byte at the even address is the left byte (TI bits 0–7). Word *n* occupies SRAM bytes 2*n* (left byte, data bits 15:8) and 2*n*+1 (right byte, bits 7:0).
+- **Cycles:** each word access is two byte cycles of `SRAM_WAIT` core clocks each, plus set-up and turnaround. Write cycles are controlled by `RamWEn` with address and data stable around the pulse; the data pins are driven only while writing. Exact timing comes from the SRAM data sheet once the part is confirmed (the 8 ns access time is from a third-party copy of the reference manual, not verified).
+- **Pins:** the data bus is bidirectional; inside the core tree it is an `_o`/`_i`/`_oe` triple, resolved in the board wrapper (§2).
+- **Address map:** physical >000000–>07FFFF is SRAM (512 KB, the V6 minimum, decision 13). The TPCS window >1FF800–>1FFFFF is internal (devices, boot ROM). **[Open]** What other physical addresses do: on a 990, memory that doesn't exist gives a TILINE timeout (error bit 15), and V6's memory sizing may rely on it (`v6/mmu_990.s`); RTL 1 default: reads return 0, writes are dropped, and the TILINE timeout bit is set. To check against V6 before M4.
+- **Simulation:** a behavioural model of the async 512K × 8 SRAM on the wrapper's pins (§12.2), so every RAM access goes through the wrapper.
+
+The external bus of `external-bus.md` is out of scope for RTL 1 (§15); it remains the design for the 64-pin module.
 
 ## 10. CRU devices and the control block
 
@@ -320,7 +328,7 @@ Decoded from the full 15-bit CRU address in every personality, never wrapped. Pr
 A register-level model of the TMS9902 ACC sufficient for V6's `drv_tty9902.c` and `boot10a` (`v6-boot-contract.md`): reset (SBO 31), control register load (LDCR 8 bits, >8300 by V6), interval register skip (SBZ 13), receive/transmit rate (>002B), RTS (SBO 16), receive and transmit interrupt enables (SBO 18/19), status bits 16 (rx int), 17 (tx int), 21 (receive buffer loaded), 22 (transmit buffer empty), transmit buffer load (LDCR 8 bits at bit 0 with the register-select flags clear), receive buffer read (STCR 8). Multi-bit writes are applied in ascending bit order (the select flags clear when the last bit of a register is written).
 - Interrupt 8 is requested while (rx int enable and receive buffer loaded) or (tx int enable and transmit buffer empty), as V6 expects.
 - **10A control latch at CRU >1740** (bits 32, 38, 39 relative to >1700: DTR, interrupt enable, ACA enable): stored; interrupt enable gates interrupt 8 **[Open: confirm gating]**.
-- Serial side: a byte-wide interface to the testbench (`con_tx_valid`, `con_tx_byte`, `con_rx_valid`, `con_rx_byte`, `con_rx_ready`), with character timing from `UART_DIV` (the rate register value is stored but in simulation the bit time is `UART_DIV`).
+- Serial side: on the board, the Cmod A7's USB-UART (decision 50): `uart_rxd_out` and `uart_txd_in`, no RTS/CTS, so no hardware flow control. A byte-wide interface (`con_tx_valid`, `con_tx_byte`, `con_rx_valid`, `con_rx_byte`, `con_rx_ready`) sits between the 9902 model and the UART; the testbench drives it directly. Character timing comes from `UART_DIV` (the rate register value is stored; whether it sets the real baud rate is **[Open]**).
 
 ## 11. Internal peripherals
 
@@ -344,7 +352,7 @@ A register-compatible model of the TI TILINE disk controller as used by `boot10a
 | +>E | W7: writing it starts the command; bit 0 (MSB) set = done; error mask >21FF |
 
 Commands: store registers >0000, read data >0200, write data >0300, read unformatted >0400, seek >0600, restore >0700. Geometry presented: one DS-series drive large enough for the V6 image (the geometry the image was built for, from sim990's disk file header **[Open: take from `simdsk.c`/the image]**). Data moves by DMA over the port of §4.4.
-- **Backing store:** in simulation, a Verilog memory or `$fread`-loaded image held by the testbench; the controller reads and writes it through a simple block interface (`blk_rd`, `blk_wr`, `blk_lba`, `blk_data`), so the same controller later fronts an SD card.
+- **Backing store:** an **SD card on Pmod JA in SPI mode** (decision 50), reached through a block interface (`blk_rd`, `blk_wr`, `blk_lba`, `blk_data`) so the register model doesn't depend on the card. In simulation the block interface is served by the testbench from a `$fread`-loaded image (fast path); a behavioural SD-card model on the SPI pins is used for the `sdspi` unit test. **[Open]** How the 990 disk geometry (DS50 image: 815 cylinders, 5 heads, 38 sectors of 288 bytes) maps onto 512-byte SD blocks.
 - **Physical buffer address:** V6 transfers into mapped memory beyond 64 KB, so the controller needs the extended address bits the TI controller had **[Open: confirm register layout from `simdsk.c` and V6 `dsk_990.c` before coding]**.
 - Completion: set W7 bit 0 and request interrupt 13 if the command asked for an interrupt (per `simdsk.c`).
 
@@ -354,8 +362,8 @@ Commands: store registers >0000, read data >0200, write data >0300, read unforma
 
 ```
 rtl/           core and system RTL (§3), one module per file
-tb/tb_top.v    testbench top: clock, reset, external RAM model, console, disk image
-tb/models/     behavioural external RAM (ext_ram.v), console bridge, disk image
+tb/tb_top.v    testbench top: clock, reset, SRAM model, console, disk image
+tb/models/     behavioural 512K × 8 async SRAM (sram8.v), console bridge, disk image, SD card (SPI)
 sw/            test ROM sources (asm990), boot10a.hex, disk image path
 sim/Makefile   iverilog -g2005 -Wall -o sim.vvp -f files.f; vvp sim.vvp +plusargs
 ```
@@ -365,8 +373,8 @@ sim/Makefile   iverilog -g2005 -Wall -o sim.vvp -f files.f; vvp sim.vvp +plusarg
 ### 12.2 Testbench responsibilities
 
 - **Clock and reset:** 100 MHz notional core clock (`always #5 clk = ~clk`), `rst` held for 20 clocks.
-- **External RAM model:** behavioural 1 MB (512K × 16, so V6's ≥ 512 KB fits), attached to the external bus pins of §9; responds per the bus timing; programmable wait states by plusarg to exercise READY. Initial contents zero (or `$readmemh` for M1 tests that load code into RAM).
-- **Boot ROM:** `$readmemh` from `+rom=` (default `boot10a.hex`); for M1 tests, a test ROM in the same 1 KB overlay entered at >FC00, or a larger test image loaded into external RAM with a stub ROM that branches to it.
+- **SRAM model:** behavioural async 512K × 8 on the wrapper's pins (§9), checking the control-signal timing (address stable while `RamWEn` is low, no driving the data bus while `RamOEn` is low). Initial contents zero (or `$readmemh` for tests that load code into RAM).
+- **Boot ROM:** `$readmemh` from `+rom=` (default `boot10a.hex`); for M1 tests, a test ROM in the same 1 KB overlay entered at >FC00, or a larger test image loaded into SRAM with a stub ROM that branches to it.
 - **Console bridge:** transmitted bytes are written with `$write("%c", b)` and logged to a file; receive bytes come from a script file (`+script=`) fed one character at a time when the 9902 is ready, with a configurable delay, as `v6smoke.py` does. Expected-output matching (for M4) is done by a post-processing script on the console log.
 - **Disk image:** loaded with `$fopen`/`$fread` into a testbench memory at time 0 (`+disk=`); written back with `$fwrite` at `$finish` only if `+diskwrite` is given.
 - **Termination:** `$finish` on IDLE with the fault light set, on a trace mismatch (when run in compare mode), or after `+maxcycles`.
@@ -413,15 +421,16 @@ Run each test ROM in sim990 3.6.0 (`-m 10A`, config as in `sim990-tests/priv.cfg
 
 1. `alu`, `muldiv`, `mapper` with unit tests.
 2. `core` with memory port to a simple testbench memory (no `memsys` yet); M1 Format I–IX tests.
-3. `memsys`, `ext_bus`, boot ROM overlay; tests re-run through the external bus model.
+3. `sram16` (with the SRAM model and a unit test), `memsys`, boot ROM overlay; the M1 tests re-run through them (decision 50).
 4. `crusys`, error register, map control, control block, panel; CRU and privilege tests; M2.
 5. `intctl`, `rtclock`, IDLE; interrupt tests.
-6. `tms9902` and the console bridge; `disk` and the image loader; M3 (boot10a → uboot).
+6. `tms9902` and the console bridge (USB-UART on the board); `disk` with the image loader in simulation and `sdspi` for the card; M3 (boot10a → uboot).
+8. Board wrapper for the Cmod A7: clock, pins, and a first run on hardware.
 7. M4: V6 boot and smoke test.
 
 ## 15. Out of scope for RTL 1 (interfaces must not preclude them)
 
-99000 personalities and the metaregister presets beyond bit 0; 990/10 and 990/12 personalities; 990/12 extended instructions and floating point (decision 35 parameter groups); Macrostore, MID RAM and its load port (decision 34); workspace cache (Phase 2); prefetch; HOLD/HOLDA and snooping (decisions 39, 45, 46 beyond keeping the ABS pair adjacent); external CRU cycles; sidecar SRAM (decision 49); debug empty-cycle flag; debug unit and breakpoint register; BIOS stages 0/1 and SPI flash (decision 42; RTL 1 uses `boot10a`); USB; SD card (the disk controller's block interface stands in); the 10A map chip registers at parallel CRU >9F80; mapper options (decisions 36–37); the TPCS window in 99000 personalities; watchdog; block-move DMA; 9902 modem control beyond the 10A latch.
+The external bus of `external-bus.md` (decision 50: not on the RTL 1 platform); 99000 personalities and the metaregister presets beyond bit 0; 990/10 and 990/12 personalities; 990/12 extended instructions and floating point (decision 35 parameter groups); Macrostore, MID RAM and its load port (decision 34); workspace cache (Phase 2); prefetch; HOLD/HOLDA and snooping (decisions 39, 45, 46 beyond keeping the ABS pair adjacent); external CRU cycles; sidecar SRAM (decision 49); debug empty-cycle flag; debug unit and breakpoint register; BIOS stages 0/1 and SPI flash (decision 42; RTL 1 uses `boot10a`); USB beyond the Cmod A7's USB-UART; the 10A map chip registers at parallel CRU >9F80; mapper options (decisions 36–37); the TPCS window in 99000 personalities; watchdog; block-move DMA; 9902 modem control beyond the 10A latch.
 
 ## 16. Open items collected
 
@@ -437,6 +446,9 @@ Run each test ROM in sim990 3.6.0 (`-m 10A`, config as in `sim990-tests/priv.cfg
 | 10.4 | Core ID value; reserved metaregister bits stored or forced 0 | >3C10 placeholder; stored |
 | 10.5 | 10A latch gating of interrupt 8 | gates |
 | 11.2 | Disk geometry; extended buffer address bits | from `simdsk.c` and V6 `dsk_990.c` |
+| 11.2 | Disk geometry onto 512-byte SD blocks | to decide with the `disk` controller |
+| 9 | Physical addresses outside SRAM and TPCS | read 0, write dropped, TILINE timeout bit set; check V6's memory sizing |
+| 9 | SRAM timing (`SRAM_WAIT`) | from the SRAM data sheet once the part is confirmed |
 | 12.3 | sim990 trace output | script: sim990's own register trace (`tr`), converted by `sim/core_diff.py` (2026-12-13) |
 | 6.5 | RSET side effects beyond the mask | sim990 also clears error register bits 4–15 and, with ST8 = 0, turns mapping off; decide when crusys is built (step 4) |
 

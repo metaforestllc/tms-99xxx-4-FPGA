@@ -28,7 +28,7 @@ Swap area 1024 blocks; root filesystem at most 65535 blocks; up to 16 partitions
   2. 990 segment mapper, map files 0/1/2, map control at CRU >1FA0, TPCS window >F800–>FBFF → top of TILINE space, error status at >1FC0.
   3. TMS9902-compatible serial port at CRU >1700, interrupt 8.
   4. One TILINE disk controller at >F800, interrupt 13, backed by an SD card or similar, presenting a DS-series geometry.
-  5. ≥ 512 KB RAM behind the mapper, loader/boot ROM at >FC00–>FFFF.
+  5. ≥ 512 KB RAM behind the mapper, loader/boot ROM at >FC00–>FFFF. (Decision 50: on the Cmod A7 this is the on-board 512 KB SRAM behind a 16-bit wrapper; disk is an SD card on the Pmod, console the USB-UART; no external bus.)
   6. Line-frequency clock interrupt (990 real-time clock, CKON/CKOF).
 - **V6 fits the 990 mapper naturally:** three segments per map file match text/data/stack in a swapping Unix, so demand paging and precise restartable faults can be deferred.
 - **Reference behaviour is available:** sim990 runs the same image, so instruction traces and device behaviour can be compared.
