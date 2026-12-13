@@ -8,8 +8,10 @@
 // memory. SRAM_WAIT (parameter, -P on the iverilog line) sets the clocks per
 // SRAM byte cycle; the clock is 100 MHz.
 // CRU: crusys (error register >1FC0, map control >1FA0, front panel >1FE0,
-// core ID >7FC0, metaregister >7FE0, external instructions). No devices
-// outside crusys yet: everything else reads 0.
+// core ID >7FC0, metaregister >7FE0, external instructions). Interrupts:
+// intctl, rtclock on level 5 (RTC_DIV clocks per tick), and a test device
+// (simulation only) at CRU >0C00: writing bit n (1-15) sets or clears a
+// held request on level n; reading returns the requests.
 //
 // Plusargs:
 //   +rom=FILE      $readmemh image (one word per line) for the boot ROM (>1FFC00)
@@ -18,10 +20,12 @@
 //   +dump=FILE     memory dump at the end: +dumplo=ADDR +dumpwords=N (logical = physical)
 //   +maxcycles=N   stop after N clocks (default 2,000,000)
 //   +stoppc=ADDR   also stop when an instruction at ADDR (hex) starts
+//   +nmi_at=N      pulse the NMI input for one clock at cycle N
 // The run ends when the core is idle with interrupt mask 0 (as sim990 stops).
 
 module tb_core #(
-    parameter integer SRAM_WAIT = 1
+    parameter integer SRAM_WAIT = 1,
+    parameter integer RTC_DIV   = 2000
 );
 
     reg clk = 0;
@@ -49,6 +53,8 @@ module tb_core #(
     wire [15:0] ml_data;
     wire [1:0]  ml_file;
     wire        idle;
+    wire [3:0]  irq_lvl;
+    wire        irq_pend, nmi_pend;
     wire        dbg_start, dbg_retire;
     wire [15:0] dbg_pc, dbg_ir, dbg_wp, dbg_st;
 
@@ -62,7 +68,7 @@ module tb_core #(
         .m_kind(m_kind), .m_map(m_map), .m_rdata(m_rdata), .m_ack(m_ack), .m_err(m_err),
         .m_tlto(m_tlto), .c_req(c_req), .c_we(c_we), .c_addr(c_addr), .c_cnt(c_cnt), .c_wdata(c_wdata),
         .c_priv(c_priv), .c_rdata(c_rdata), .c_ack(c_ack),
-        .irq_lvl(4'd0), .irq_pend(1'b0), .nmi_pend(1'b0),
+        .irq_lvl(irq_lvl), .irq_pend(irq_pend), .nmi_pend(nmi_pend),
         .irq_ack(irq_ack), .irq_ack_lvl(irq_ack_lvl), .nmi_ack(nmi_ack), .err_irq(err_irq),
         .err_privop(err_privop), .err_illop(err_illop), .err_map(err_map), .err_af(err_af),
         .meta_cruin990(metareg[0]),
@@ -151,7 +157,37 @@ module tb_core #(
         .panel_lights(lights), .meta(metareg),
         .xi_idle(xi_idle), .xi_rset(xi_rset), .xi_ckon(xi_ckon), .xi_ckof(xi_ckof),
         .xi_lrex(xi_lrex),
-        .wb_we(wb_we), .wb_addr(wb_addr), .wb_d(wb_d), .x_rdata(16'h0000));
+        .wb_we(wb_we), .wb_addr(wb_addr), .wb_d(wb_d), .x_rdata(x_rdata));
+
+    // ---------------- interrupts ----------------
+    reg  [15:1] testreq;                // test device, CRU >0C00 (bits >0600->060F)
+    wire        rtc_req, rtc_en;
+    reg         nmi_in;
+    wire [15:0] x_rdata;
+
+    // read: the field from c_addr, bit k = CRU bit c_addr + k
+    genvar g;
+    generate
+        for (g = 0; g < 16; g = g + 1) begin : xr
+            wire [14:0] ba = c_addr + g;
+            assign x_rdata[g] = (ba[14:4] == 11'h060 && ba[3:0] != 4'd0) ? testreq[ba[3:0]] : 1'b0;
+        end
+    endgenerate
+
+    always @(posedge clk)
+        if (rst)
+            testreq <= 15'd0;
+        else if (wb_we && wb_addr[14:4] == 11'h060 && wb_addr[3:0] != 4'd0)
+            testreq[wb_addr[3:0]] <= wb_d;
+
+    rtclock #(.DIV(RTC_DIV), .LEVEL(4'd5)) u_rtc (
+        .clk(clk), .rst(rst), .ckon(xi_ckon), .ckof(xi_ckof), .rset(xi_rset),
+        .irq_ack(irq_ack), .irq_ack_lvl(irq_ack_lvl), .req(rtc_req), .enabled(rtc_en));
+
+    wire [15:1] ireq = testreq | ({14'd0, rtc_req} << 4);    // rtc_req on level 5
+    intctl u_ic (
+        .clk(clk), .rst(rst), .req(ireq), .nmi_in(nmi_in), .nmi_ack(nmi_ack),
+        .irq_lvl(irq_lvl), .irq_pend(irq_pend), .nmi_pend(nmi_pend));
 
     // ---------------- trace ----------------
     integer tf, i;
@@ -173,7 +209,7 @@ module tb_core #(
 
     // ---------------- run ----------------
     reg [1023:0] fname;
-    integer cycles, maxcycles, insts, dumplo, dumpwords, df, stoppc;
+    integer cycles, maxcycles, insts, dumplo, dumpwords, df, stoppc, nmi_at;
     reg     stopped;
     reg [15:0] ramimg [0:262143];
 
@@ -198,6 +234,8 @@ module tb_core #(
         if (!$value$plusargs("maxcycles=%d", maxcycles)) maxcycles = 2000000;
         if (!$value$plusargs("dumplo=%h", dumplo)) dumplo = 0;
         if (!$value$plusargs("stoppc=%h", stoppc)) stoppc = -1;
+        if (!$value$plusargs("nmi_at=%d", nmi_at)) nmi_at = -1;
+        nmi_in = 0;
         stopped = 0;
         if (!$value$plusargs("dumpwords=%d", dumpwords)) dumpwords = 0;
         sh_la = 0;
@@ -209,6 +247,7 @@ module tb_core #(
             @(posedge clk);
             cycles = cycles + 1;
             if (dbg_retire) insts = insts + 1;
+            nmi_in = (cycles == nmi_at);
             if (dbg_start && dbg_pc == stoppc[15:0]) stopped = 1;
         end
         if (trace_on) $fclose(tf);

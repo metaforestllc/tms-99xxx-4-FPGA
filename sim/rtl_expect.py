@@ -8,6 +8,7 @@ Usage: rtl_expect.py [--waits] [--vvp FILE] TEST.asm [TEST.asm ...]
 Each test ends with IDLE at mask 0 and carries comment lines:
   * DUMP >addr words        memory range to dump at the end
   * EXPECT >addr value      value is >hex or a label of the test
+  * PLUSARGS +arg ...       extra testbench plusargs (optional)
 Labels resolve from the assembler listing's symbol table.
 --waits uses build/tb_core_w3.vvp (SRAM_WAIT = 3).
 """
@@ -49,9 +50,14 @@ def run(asm, vvp):
     rom, hexf, wp, pc = build_rom(asm, out)
     syms = symbols(os.path.join(out, name + ".lst"))
     dumpf = os.path.join(out, "rtl.dump")
+    extra = []
+    for line in open(asm):
+        m = re.match(r"\*\s*PLUSARGS\s+(.*)", line)
+        if m:
+            extra += m.group(1).split()
     r = subprocess.run(["vvp", "-n", vvp, "+rom=" + hexf, "+dump=" + dumpf,
                         "+dumplo=%04X" % lo, "+dumpwords=%d" % words,
-                        "+trace=" + os.path.join(out, "rtl.trace")],
+                        "+trace=" + os.path.join(out, "rtl.trace")] + extra,
                        capture_output=True, text=True)
     open(os.path.join(out, "rtl.log"), "w").write(r.stdout + r.stderr)
     mem = {}

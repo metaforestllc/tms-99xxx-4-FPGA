@@ -119,6 +119,8 @@ One transaction per CRU instruction (decision 24).
 
 `intctl` presents to the core: `irq_lvl[3:0]` (highest-priority pending enabled-or-not level), `irq_pend` (any level pending), `nmi_pend` (edge-latched NMI). The core compares `irq_lvl` with the mask at instruction boundaries (§6.4). The core returns `irq_ack` with the level when it takes a vector, so `intctl` can clear edge-type sources (the clock tick; level-type device requests stay until the device is serviced).
 
+As built (2026-12-13, Claude's choices): `intctl` takes 15 level-sensitive request lines `req[15:1]`. Its `irq_lvl`/`irq_pend` are combinational, so a request a device drops is gone at once. An event source latches its own request and clears it on `irq_ack` at its level (the real-time clock does), which matches sim990 clearing an interrupt when it is taken. Level 2 reaches the core from crusys (`err_irq`), not through `intctl`. NMI is latched on a rising edge of `nmi_in` and cleared by `nmi_ack`. Not yet: the 99000 INTREQ/IC0–IC3 pass-through and vector remapping (decision 40).
+
 ### 4.4 DMA port (disk)
 
 The disk controller is a second memory master on `memsys` with the same signals as §4.1 (no `m_kind`/`m_map`: DMA addresses are **physical**, as TILINE DMA was). `memsys` arbitrates between core and disk, disk first, one request at a time. No workspace cache in RTL 1, so no coherence logic is needed.
@@ -338,6 +340,8 @@ A register-level model of the TMS9902 ACC sufficient for V6's `drv_tty9902.c` an
 
 A timer dividing the core clock by `RTC_DIV`, requesting **interrupt level 5** each tick while enabled by CKON; CKOF disables it and clears the pending request. (V6's handler executes CKOF; CKON each tick to acknowledge.) The default rate on hardware is 120 Hz (`tomorrow.md` holds the HZ question); in simulation `RTC_DIV` is set much smaller.
 
+As built (`rtl/rtclock.v`, Claude's choices where the spec was silent): the divider runs freely, and CKON doesn't restart it. A tick sets the request only while enabled. The request is cleared by taking level 5 (`irq_ack`), by CKOF and by RSET; RSET also disables the clock, as sim990's `stopclk`. A tick while a request is already waiting is lost. Reset leaves the clock disabled. The level is a parameter (`LEVEL`, 5); making it selectable at run time (decision 41: 5 or 15) is left for the control block.
+
 ### 11.2 Disk controller, TPCS >F800 (interrupt 13)
 
 A register-compatible model of the TI TILINE disk controller as used by `boot10a`, `uboot` and V6 (`v6-boot-contract.md`), eight words at >F800–>F80E:
@@ -423,6 +427,7 @@ Run each test ROM in sim990 3.6.0 (`-m 10A`, config as in `sim990-tests/priv.cfg
 | Read that hits a mapping error | instruction abandoned, ST unchanged | write dropped but ST set from >FFFF | differential tests fault on a write |
 | LDCR shorter than 16 at >1FC0 | only the written bits change | also clears the error bits outside the field | `t_meta` (RTL only) |
 | CRU decode | per bit address; a field may span devices (§4.2) | by the R12 base address of the instruction | `t_meta` (RTL only) |
+| Real-time clock | ticks every `RTC_DIV` core clocks | 120 Hz of host wall-clock time | clock tests are RTL only (`sw/rtl/t_rtc.asm`) |
 | STCR where no device answers | 0 | >FFFF (TB reads 0) | avoided |
 | RSET | clears mask and error bits 4–15; mapper kept | also turns mapping off when ST8 = 0, and writes >FFFF, >F800, >0800 to >0080–>0084 | differential tests RSET with mapping off and don't dump >0080 |
 | Instruction timing, bus cycles | not cycle-exact | — | traces compare per instruction, not per cycle |
@@ -545,4 +550,20 @@ Not yet: the board's real SRAM timing (needs the data sheet, §16); the TPCS win
 Results: **M2 passes** (T1–T6 as the spec requires). All 13 differential tests match sim990 at both SRAM speeds; `t_meta` passes; lint and the unit tests are clean. `t_meta` catches a wrong core ID and a wrong map-control read (planted on purpose).
 
 Still to come: `intctl`, `rtclock` (CKON/CKOF via `xi_ckon`/`xi_ckof`) and the TMS9902 attach to `wb_*`, `x_rdata` and `xi_rset` (steps 5 and 6). LREX's NMI is in the core; `xi_lrex` is for a platform device.
+
+### 17.5 Step 5 of §14: `intctl`, `rtclock`, interrupt tests (2026-12-13)
+
+| File | What |
+|---|---|
+| `rtl/intctl.v` | 15 level-sensitive requests → `irq_lvl`/`irq_pend` (lowest-numbered level first), NMI edge latch (§4.3) |
+| `rtl/rtclock.v` | Real-time clock on level 5: free-running divider, CKON/CKOF/RSET, cleared when taken (§11.1) |
+| `tb/tb_core.v` | intctl, rtclock (`RTC_DIV` parameter, 2000); a test device (simulation only) at CRU >0C00, where SBO/SBZ of bit *n* holds or drops a request on level *n*; `+nmi_at=N` pulses the NMI pin |
+| `sim/rtl_expect.py` | `* PLUSARGS` lines pass testbench plusargs |
+| `sw/rtl/t_rtc.asm` | Ticks wake IDLE (saved PC = after IDLE, as sim990); a tick waits below mask 5 and is taken when the mask is raised; CKOF and RSET clear it; taking it clears it |
+| `sw/rtl/t_int.asm` | Mask, priority, nesting (a level-9 handler preempted by level 3), a level equal to the mask is taken |
+| `sw/rtl/t_nmi.asm` | LREX raises NMI; the NMI pin wakes IDLE at mask 1; saved PC/ST; mask 0 after |
+
+These are RTL-only tests: sim990's clock runs on host time and it has no test device. All pass at both SRAM speeds. Three planted faults were each caught: priority reversed, the clock not cleared when taken, and CKOF not clearing a waiting tick. The 13 differential tests still match sim990; M2 still passes; lint and the unit tests are clean.
+
+Still to come: interrupt 8 (TMS9902) and 13 (disk) in step 6.
 
