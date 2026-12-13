@@ -7,6 +7,7 @@
 #   make core     sw/core tests on sim990 and the RTL, compared (core-waits: slow SRAM)
 #   make m2       privtest on the RTL, checked against the spec (M2)
 #   make m3       boot10a loads uboot from the V6 disk image on the RTL (M3)
+#   python3 v6_to_date.py  boot V6 on the RTL until "Year:"; log in build/v6run/run.log
 #   make rtl-tests  sw/rtl tests, RTL only, checked against their EXPECT lines
 #   make clean
 
@@ -71,6 +72,10 @@ $(BUILD)/tb_core.vvp: $(TB_CORE_SRC) $(wildcard $(RTL)/*.vh) | $(BUILD)
 # The same with a slower SRAM: 3 clocks per byte cycle.
 $(BUILD)/tb_core_w3.vvp: $(TB_CORE_SRC) $(wildcard $(RTL)/*.vh) | $(BUILD)
 	$(IVERILOG) -s tb_core -Ptb_core.SRAM_WAIT=3 -o $@ $(TB_CORE_SRC)
+
+# For V6 runs: the real-time clock at 120 Hz of a 12 MHz board clock.
+$(BUILD)/tb_core_v6.vvp: $(TB_CORE_SRC) $(wildcard $(RTL)/*.vh) | $(BUILD)
+	$(IVERILOG) -s tb_core -Ptb_core.RTC_DIV=100000 -o $@ $(TB_CORE_SRC)
 
 # Run every core test on sim990 and the RTL and compare (needs asm990, sim990).
 core: $(BUILD)/tb_core.vvp

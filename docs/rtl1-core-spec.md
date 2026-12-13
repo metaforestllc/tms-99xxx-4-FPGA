@@ -643,6 +643,8 @@ Results:
 - Eight planted faults in the controller were each caught: no head step, interrupt enable not cleared, W0 not cleared by a register write, transfer inhibit ignored, extended address bits dropped, no zero fill, no attention bit, attention mask ignored. The test needed a write across a head boundary to catch the first; before that it only crossed a cylinder boundary.
 - Everything earlier still passes: 13 differential tests, M2, the RTL-only tests, lint and the unit tests.
 
+Beyond M3: `sim/v6_to_date.py` boots V6 on the RTL until the console shows `Year:` (or a cycle limit), with progress lines and a short log in `sim/build/v6run/run.log`. It uses `build/tb_core_v6.vvp`, whose clock ticks every 100,000 clocks (120 Hz at the board's 12 MHz); the default 2,000 is for the clock tests and would leave V6 little time between ticks. The testbench gained `+stopstr=` (stop when the console output ends with up to 16 given characters), `+progress=N` (a status line every N clocks) and a list of the last 16 instruction addresses at the end. A first run with the fast clock printed `Mem........512KB` within 60 million clocks. Icarus runs about 46,000 clocks a second.
+
 Not yet exercised: the DMA arbitration against ABS's interlocked pair (no test runs ABS while a transfer is going); a block-device error (`b_err`).
 
 Still to come in step 6: `sdspi` with an SD-card model, and the host tool that writes a sim990 image onto a raw card (decision 52). The geometry source on the card is still open (§16).

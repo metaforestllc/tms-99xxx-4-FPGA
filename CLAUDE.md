@@ -20,6 +20,9 @@ This repo was exported on 2026-12-11 from the claude.ai Project "TMS99105A in a 
 | `boot10a/` | Our 990/10A boot ROM (asm990), ROM converter, V6 patch, sim990 test drivers. See `boot10a/README.md`. |
 | `sim990-tests/` | `privtest.asm` privilege-violation probe and its runner |
 | `reference/` | Scans from the TMS99105A data manual: Figure 4 flowchart pages, timing figures 10–30, privileged-mode textbook pages |
+| `rtl/` | RTL 1 (Verilog-2001); module list and status in `docs/rtl1-core-spec.md` §3 and §17 |
+| `tb/`, `sw/core/`, `sw/rtl/` | Testbench and models, unit tests, test programs (sim990-compared and RTL-only) |
+| `sim/` | Makefile and test runners. **`sim/README.md`: how to run the tests** |
 | `tools/setup-toolchain.sh` | Rebuilds asm990, lnk990, sim990 into `~/ti990/bin` and the boot ROM; `--v6` also builds the V6 Unix 10A disk image |
 
 Not in the repo: the TMS99105A data manual PDF (the user has it), the V6 Unix README (in the V6 source tarball), and the 990 manuals on bitsavers (paths in `docs/990-family-reference-findings.md`).

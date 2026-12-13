@@ -239,6 +239,11 @@ module tb_core #(
         .rx_valid(con_rx_valid), .rx_byte(con_rx_byte), .rx_ready(con_rx_ready));
 
     integer    txbusy, rxwait, txclks, rxgap, conin_at, conin_n, conin_i, cof, cif, ch, ncon_out;
+    reg [127:0] con_tail;                   // last 16 characters transmitted
+    reg [127:0] stopstr, stopmask;          // +stopstr=: stop when the output ends with it
+    integer     progress, k;                // +progress=N: a status line every N cycles
+    reg [15:0]  pcring [0:15];              // last 16 instruction addresses
+    reg [3:0]   pcr_i;
     reg [7:0]  conin [0:65535];
     always @(posedge clk) begin
         con_rx_valid <= 1'b0;
@@ -248,8 +253,12 @@ module tb_core #(
             rxwait = 0;
         end else begin
             if (con_tx_valid && con_tx_ready) begin
-                if (cof != 0) $fwrite(cof, "%c", con_tx_byte);
+                if (cof != 0) begin
+                    $fwrite(cof, "%c", con_tx_byte);
+                    $fflush(cof);
+                end
                 ncon_out = ncon_out + 1;
+                con_tail = {con_tail[119:0], con_tx_byte};
                 con_tx_ready <= 1'b0;
                 txbusy = txclks;
             end else if (txbusy > 0) begin
@@ -295,7 +304,7 @@ module tb_core #(
     // ---------------- run ----------------
     reg [1023:0] fname;
     integer cycles, maxcycles, insts, dumplo, dumpwords, df, stoppc, nmi_at;
-    reg     stopped;
+    reg [1:0] stopped;                      // 1 stoppc, 2 stopstr
     reg [15:0] ramimg [0:262143];
 
     initial begin
@@ -339,6 +348,15 @@ module tb_core #(
         end
         nmi_in = 0;
         stopped = 0;
+        con_tail = 0;
+        stopstr = 0;
+        stopmask = 0;
+        if ($value$plusargs("stopstr=%s", stopstr))
+            for (k = 0; k < 16; k = k + 1)
+                if (stopstr[8 * k +: 8] != 8'h00) stopmask[8 * k +: 8] = 8'hFF;
+        if (!$value$plusargs("progress=%d", progress)) progress = 0;
+        pcr_i = 0;
+        for (k = 0; k < 16; k = k + 1) pcring[k] = 16'h0000;
         if (!$value$plusargs("dumpwords=%d", dumpwords)) dumpwords = 0;
         sh_la = 0;
         cycles = 0;
@@ -351,6 +369,16 @@ module tb_core #(
             if (dbg_retire) insts = insts + 1;
             nmi_in = (cycles == nmi_at);
             if (dbg_start && dbg_pc == stoppc[15:0]) stopped = 1;
+            if (dbg_start) begin
+                pcring[pcr_i] = dbg_pc;
+                pcr_i = pcr_i + 4'd1;
+            end
+            if (stopmask != 0 && (con_tail & stopmask) == stopstr) stopped = 2;
+            if (progress > 0 && cycles % progress == 0)
+                $display("tb_core: @%0d cycles %0d insts PC=%04X WP=%04X ST=%04X err=%04X con=%0d dsk=%0d/%0d",
+                         cycles, insts, u_core.pc, u_core.wp, u_core.st, errbits, ncon_out,
+                         u_img.reads, u_img.writes);
+            if (progress > 0 && cycles % progress == 0) $fflush();
         end
         if (trace_on) $fclose(tf);
         if (cof != 0) $fclose(cof);
@@ -361,7 +389,7 @@ module tb_core #(
             $fclose(df);
         end
         $display("tb_core: %0d instructions, %0d cycles, %s, PC=%04X WP=%04X ST=%04X lights=%04X err=%04X",
-                 insts, cycles, stopped ? "STOPPC" : (cycles >= maxcycles) ? "TIMEOUT" : "IDLE",
+                 insts, cycles, stopped == 2 ? "STOPSTR" : stopped ? "STOPPC" : (cycles >= maxcycles) ? "TIMEOUT" : "IDLE",
                  u_core.pc, u_core.wp, u_core.st, lights, errbits);
         if (conin_n > 0 || ncon_out > 0)
             $display("tb_core: console: %0d characters out, %0d of %0d in", ncon_out, conin_i, conin_n);
@@ -369,6 +397,11 @@ module tb_core #(
             $display("tb_core: disk: %0d sectors read, %0d written", u_img.reads, u_img.writes);
         if (u_ram.violations != 0)
             $display("tb_core: %0d SRAM timing violations", u_ram.violations);
+        if (progress > 0) begin
+            $write("tb_core: last PCs:");
+            for (k = 0; k < 16; k = k + 1) $write(" %04X", pcring[pcr_i + k[3:0]]);
+            $write("\n");
+        end
         $finish;
     end
 
