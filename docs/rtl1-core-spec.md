@@ -1,6 +1,6 @@
 # RTL 1 core specification: 990/10A personality, V6 Unix target
 
-Status: first issue, 2026-12-11. Written for the first RTL implementation of the core. It turns the decisions in `design-decision-log.md` into an implementable specification for one configuration: **the 990/10A personality with the 990 segment mapper, running V6 Unix 1.3.1** (decisions 13, 37, 47, 48). Everything else in the design is listed in §15 as out of scope for RTL 1 and must not be built yet, but the interfaces leave room for it.
+Status: first issue, 2026-12-11; implementation status in §17. Written for the first RTL implementation of the core. It turns the decisions in `design-decision-log.md` into an implementable specification for one configuration: **the 990/10A personality with the 990 segment mapper, running V6 Unix 1.3.1** (decisions 13, 37, 47, 48). Everything else in the design is listed in §15 as out of scope for RTL 1 and must not be built yet, but the interfaces leave room for it.
 
 Conventions: TI bit numbering (bit 0 = MSB) for words, registers and status; hex as >XXXX; CRU addresses are bit-address × 2 as software writes them in R12 (so "CRU >1FC0, bit 4" is the bit software reaches with R12 = >1FC0, SBO 4). "Must" is a requirement; "should" a strong preference; **[Open]** marks a point still to be decided, with the default RTL 1 uses until it is.
 
@@ -256,7 +256,7 @@ With map enable on, for logical byte address LA (16 bits) and the selected map f
 - Map file 0 when ST8 = 0, map file 1 when ST8 = 1 (`m_map` from the core).
 - **Vector fetches** (INTA) use map file 0.
 - **Map file 2** for an operand selected by LDS/LDD (§8.5).
-- **TPCS window:** under map file 0, logical >F800–>FFFF (i.e. PA in >1FF800–>1FFFFF when mapping is off, or wherever map 0 places it) is the TPCS window. RTL 1 rule **[Open, default]:** the window is decoded on the **physical** address >1FF800–>1FFFFF, which is where the 990 places TILINE peripheral control space; with mapping off, logical >F800 maps there because the mapper forces bits 16–20 to 1 for logical addresses ≥ >F800 under map file 0. This is the 990/10 behaviour described in `compatibility-modes.md` (conflict 2: "TPCS >F800–>FBFF → top of TILINE under map 0"); confirm the exact rule (forced high bits vs. a bias) against the 990/10 HW Ref memory-mapping section before coding.
+- **TPCS window:** with mapping off, or with map file 0, logical >F800–>FFFF goes to physical >1F0000 + LA (>1FF800–>1FFFFF), whatever the limit registers say: the mapper forces bits 16–20 to 1. Under map files 1 and 2 those logical addresses are mapped like any other. This is the 990/10 behaviour in `compatibility-modes.md` (conflict 2). Taken from sim990 3.6.0 `mapaddr()` (2026-12-13) and implemented in `rtl/mapper.v`; the 990/10 HW Ref memory-mapping section has not been checked against it yet.
 
 ### 8.4 Map control and errors
 
@@ -429,10 +429,38 @@ Run each test ROM in sim990 3.6.0 (`-m 10A`, config as in `sim990-tests/priv.cfg
 | 6.6 | CRU bit offsets for IDLE, RSET, CKON, CKOF | take from 99105A table before coding |
 | 7.1 | LMF in user mode: reads the six words first? | no |
 | 7.2 | `CRUIN990` polarity and 10A TB rule; STCR destination when suppressed | 0 = sim990 behaviour; destination unchanged |
-| 8.3 | TPCS window decode rule under map 0 | physical >1FF800–>1FFFFF; confirm forced-bits rule in 990/10 HW Ref |
+| 8.3 | TPCS window decode rule under map 0 | forced bits (mapping off or map 0, LA ≥ >F800 → >1F0000 + LA), per sim990; HW Ref not yet checked |
 | 8.4 | Map enable bit 3 vs bit 4 | bit 3 (sim990, V6, 10A table) |
 | 8.4, 8.5 | Fault PC for mapping errors and prefixed instructions | next instruction |
 | 10.4 | Core ID value; reserved metaregister bits stored or forced 0 | >3C10 placeholder; stored |
 | 10.5 | 10A latch gating of interrupt 8 | gates |
 | 11.2 | Disk geometry; extended buffer address bits | from `simdsk.c` and V6 `dsk_990.c` |
 | 12.3 | sim990 trace output | patch or script, to choose |
+
+## 17. Implementation status
+
+### 17.1 Step 1 of §14: `alu`, `muldiv`, `mapper` (2026-12-13)
+
+| File | What |
+|---|---|
+| `rtl/alu.v`, `rtl/alu_ops.vh` | ALU, shifter and ST0–ST5 flag logic; outputs the result, the flags and a mask of the flags the operation writes |
+| `rtl/jcond.v` | Format II jump conditions (split out of the ALU) |
+| `rtl/muldiv.v`, `rtl/muldiv_ops.vh` | MPY/MPYS in 1 cycle (17 × 17 signed `*`), DIV/DIVS restoring, 1 bit per cycle (18 cycles, or 1 when the overflow is found up front) |
+| `rtl/mapper.v` | 990 segment mapper: three map files, map enable, staging buffer for loads, readback |
+| `tb/unit/tb_alu.v`, `tb_muldiv.v`, `tb_mapper.v` | Self-checking unit tests: hand-computed directed cases plus random vectors against reference models written from sim990 3.6.0's C code |
+| `sim/Makefile` | `make unit`, `make lint`, `make check` (from `sim/`) |
+
+All three unit tests pass, and every module lints clean with `verilator --lint-only -Wall` and `iverilog -g2005 -Wall`. The testbenches were checked by planting seven faults in copies of the RTL, one at a time; each was detected.
+
+Behaviour fixed in this step, from sim990 3.6.0 where the spec left it open (Claude's reading; the Asm Ref has not been rechecked for these):
+
+- **Byte operations:** the ALU takes byte operands in the left byte (bits 0–7) and returns the byte result there; the core does the read-modify-write merge (§4.1).
+- **ABS:** L>, A>, EQ from the original operand, C cleared, OV set for >8000.
+- **NEG:** C set when the result is 0; OV for >8000.
+- **SLA:** OV set if the MSB changes at any step; count 16 shifts in a 0 last, which also counts as a change.
+- **SRC:** C is the last bit rotated, i.e. the result's MSB.
+- **DIVS:** OV if the divisor is 0 or the truncated quotient is outside −32768..32767 (so −32768 is allowed); remainder has the dividend's sign; on overflow nothing is written and ST0–ST2 are unchanged (§6.5). C never changes.
+- **Map file loads are atomic** (Claude's design choice): LMF, LDS and LDD write six words into a staging buffer and commit them in one cycle, so all six reads go through the map as it was before the instruction, and a read that faults leaves the map file unchanged. sim990's LMF instead translates the first address once and reads the six words from consecutive physical addresses; the two differ only if the six words cross a segment boundary.
+- **Limit registers** keep bits 0–10 only (read back with bits 11–15 = 0), as sim990 does for the 10A.
+- **Not modelled:** the 990/10 mapper latch registers (sim990 STCR >1FA0, selections 6 and 7). V6 doesn't read the map registers back at all.
+

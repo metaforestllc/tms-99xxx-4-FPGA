@@ -7,3 +7,4 @@ boot10a/boot10a.hex
 *.vcd
 *.log
 __pycache__/
+sim/build/

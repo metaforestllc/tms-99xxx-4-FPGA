@@ -1,0 +1,147 @@
+`timescale 1ns / 1ps
+`default_nettype none
+// mapper.v - 990 segment mapper (RTL 1, docs/rtl1-core-spec.md §8).
+//
+// Three map files (0, 1, 2), each L1 B1 L2 B2 L3 B3. Physical addresses are
+// 21 bits (the 990 space, decision 37; RTL 1 supports PA_W = 21 only).
+//
+// Translation (combinational), for logical byte address la and map file mf:
+//   TPCS window: with mapping off, or with map file 0, la >= >F800 goes to
+//     >1F0000 + la (>1FF800->1FFFFF), the TILINE peripheral control space,
+//     whatever the limit registers say. With map file 1 or 2 such addresses
+//     are mapped like any other.
+//   Mapping off: pa = la (with the TPCS rule above).
+//   Mapping on: segment 1 if la[15:5] <= ~L1[15:5], else segment 2 if
+//     <= ~L2[15:5], else segment 3 if <= ~L3[15:5], else mapping error.
+//     pa = (Bs << 5) + la, truncated to 21 bits.
+// The TPCS rule and the limit test follow sim990 3.6.0 (simops.c mapaddr);
+// the bias arithmetic is checked against the Asm Ref example (>1100 with
+// B2 = >188F maps to >0322E0).
+//
+// Loading (LMF, LDS, LDD): the core writes the six words it reads into a
+// staging buffer (ld_we, ld_idx 0-5 in L1 B1 L2 B2 L3 B3 order), then pulses
+// ld_commit with the target file. The map file changes all at once, so the
+// six reads are all translated through the map as it was before the
+// instruction, and a read that faults leaves the map file unchanged.
+// Limit words keep bits 0-10 only (>FFE0, read back with bits 11-15 = 0), as on the 10A (sim990 keeps the
+// 990/12 protection bits too; they are not in RTL 1).
+//
+// Readback (for the map control CRU device): rd_idx 0-5 in load order.
+// Not modelled: the 990/10 mapper's latch registers (sim990 STCR >1FA0
+// selects 6 and 7); V6 doesn't use them.
+
+module mapper (
+    input  wire        clk,
+    input  wire        rst,
+    // translation
+    input  wire [15:0] la,
+    input  wire [1:0]  mf,
+    output reg  [20:0] pa,
+    output reg         err,
+    output wire        tpcs,
+    // map enable (CRU >1FA0 bit 3)
+    input  wire        men_we,
+    input  wire        men_d,
+    output reg         map_en,
+    // map file load
+    input  wire        ld_we,
+    input  wire [2:0]  ld_idx,
+    input  wire [15:0] ld_data,
+    input  wire        ld_commit,
+    input  wire [1:0]  ld_file,
+    // readback
+    input  wire [1:0]  rd_file,
+    input  wire [2:0]  rd_idx,
+    output reg  [15:0] rd_data
+);
+
+    // Storage, flat so combinational reads don't depend on whole arrays.
+    // Read with part-selects inside the always blocks, not through functions:
+    // @(*) does not see variables that are read only inside a called function.
+    // Entry k = 3 * file + seg (seg 0-2). Limits keep only bits 15:5.
+    reg [9*11-1:0] limv;    // entry k at [11*k +: 11]
+    reg [9*16-1:0] biav;    // entry k at [16*k +: 16]
+    reg [3*11-1:0] stgl;    // staging limits L1 L2 L3 (bits 15:5)
+    reg [3*16-1:0] stgb;    // staging biases B1 B2 B3
+
+    function [3:0] base;
+        input [1:0] file;
+        begin
+            base = {2'b00, file} + {1'b0, file, 1'b0};   // 3 * file
+        end
+    endfunction
+
+    wire [3:0] lb = base(ld_file);
+
+    always @(posedge clk) begin
+        if (rst) begin
+            map_en <= 1'b0;
+            limv   <= {9*11{1'b0}};
+            biav   <= {9*16{1'b0}};
+            stgl   <= {3*11{1'b0}};
+            stgb   <= {3*16{1'b0}};
+        end else begin
+            if (men_we)
+                map_en <= men_d;
+            if (ld_we && ld_idx < 3'd6) begin
+                if (ld_idx[0])
+                    stgb[16*ld_idx[2:1] +: 16] <= ld_data;
+                else
+                    stgl[11*ld_idx[2:1] +: 11] <= ld_data[15:5];
+            end
+            if (ld_commit && ld_file != 2'd3) begin
+                limv[11*lb +: 33] <= stgl;
+                biav[16*lb +: 48] <= stgb;
+            end
+        end
+    end
+
+    assign tpcs = (la[15:11] == 5'b11111) && (!map_en || mf == 2'd0);
+
+    // Translation.
+    reg [3:0]  tb;
+    reg [15:0] bsel;
+    reg        in1, in2, in3;
+
+    always @(*) begin
+        tb   = base(mf);
+        in1  = 1'b0;
+        in2  = 1'b0;
+        in3  = 1'b0;
+        bsel = 16'h0000;
+        if (mf != 2'd3) begin
+            in1 = la[15:5] <= ~limv[11*(tb) +: 11];
+            in2 = la[15:5] <= ~limv[11*(tb + 4'd1) +: 11];
+            in3 = la[15:5] <= ~limv[11*(tb + 4'd2) +: 11];
+            if (in1)      bsel = biav[16*(tb) +: 16];
+            else if (in2) bsel = biav[16*(tb + 4'd1) +: 16];
+            else          bsel = biav[16*(tb + 4'd2) +: 16];
+        end
+
+        err = 1'b0;
+        if (tpcs)
+            pa = {5'b11111, la};
+        else if (!map_en)
+            pa = {5'b00000, la};
+        else begin
+            pa  = {bsel, 5'b00000} + {5'b00000, la};
+            err = !(in1 || in2 || in3);     // also covers mf = 3
+        end
+    end
+
+    // Readback.
+    wire [3:0] rk = base(rd_file) + {2'b00, rd_idx[2:1]};
+
+    always @(*) begin
+        rd_data = 16'h0000;
+        if (rd_file != 2'd3 && rd_idx < 3'd6) begin
+            if (rd_idx[0])
+                rd_data = biav[16*(rk) +: 16];
+            else
+                rd_data = {limv[11*(rk) +: 11], 5'b00000};
+        end
+    end
+
+endmodule
+
+`default_nettype wire
