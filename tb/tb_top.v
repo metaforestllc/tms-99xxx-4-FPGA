@@ -43,7 +43,7 @@ module tb_top #(
     reg         rxd = 1'b1;
     wire        sd_sclk, sd_mosi, sd_miso, sd_cs_n;
     wire [15:0] lights;
-    wire        cpu_idle, sd_ready, sd_failed, sd_volume, disk_busy, rx_ovf, rx_ferr;
+    wire        cpu_idle, sd_ready, sd_failed, sd_volume, disk_busy, disk_write, rx_ovf, rx_ferr;
     reg         nmi = 1'b0;
 
     tms99k_top #(
@@ -57,7 +57,7 @@ module tb_top #(
         .uart_txd(txd), .uart_rxd(rxd),
         .sd_sclk(sd_sclk), .sd_mosi(sd_mosi), .sd_miso(sd_miso), .sd_cs_n(sd_cs_n),
         .lights(lights), .cpu_idle(cpu_idle), .sd_ready(sd_ready), .sd_failed(sd_failed),
-        .sd_volume(sd_volume), .disk_busy(disk_busy),
+        .sd_volume(sd_volume), .disk_busy(disk_busy), .disk_write(disk_write),
         .con_rx_ovf(rx_ovf), .con_rx_ferr(rx_ferr));
 
 `ifdef VERILATOR

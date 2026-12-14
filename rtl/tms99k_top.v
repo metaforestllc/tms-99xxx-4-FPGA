@@ -64,6 +64,7 @@ module tms99k_top #(
     output wire        sd_failed,
     output wire        sd_volume,       // a valid volume header was read
     output wire        disk_busy,       // a block request is in progress
+    output wire        disk_write,      // ... and it is a write
     output wire        con_rx_ovf,      // pulse: console FIFO overflow
     output wire        con_rx_ferr      // pulse: console framing error
 );
@@ -192,7 +193,8 @@ module tms99k_top #(
         .sd_sclk(sd_sclk), .sd_mosi(sd_mosi), .sd_miso(sd_miso), .sd_cs_n(sd_cs_n));
 
     assign sd_volume = g_ok;
-    assign disk_busy = b_req;
+    assign disk_busy  = b_req;
+    assign disk_write = b_req & b_we;
 
     // ---------------- CRU ----------------
     wire        wb_we, wb_d;

@@ -29,9 +29,10 @@
 //   led[1]   SD card: on = volume header read; slow blink = card ready but
 //            no valid header; fast blink = card start-up failed; off =
 //            starting up
-//   RGB      active low; blue = disk transfer, green = core in IDLE,
-//            red = console input dropped (FIFO full or framing error);
-//            each event is stretched to about 1/20 s so it can be seen
+//   RGB      active low; red = disk write, yellow = disk read, green = core
+//            in IDLE, in that order of precedence (one colour at a time);
+//            blue = console input dropped (FIFO full or framing error).
+//            Each event is stretched to about 1/20 s so it can be seen.
 
 module cmoda7_top #(
     parameter integer CORE_MHZ     = 100,
@@ -126,7 +127,7 @@ module cmoda7_top #(
     wire [7:0]  sram_d_o;
     wire        sram_d_oe;
     wire [15:0] lights;
-    wire        cpu_idle, sd_ready, sd_failed, sd_volume, disk_busy, rx_ovf, rx_ferr;
+    wire        cpu_idle, sd_ready, sd_failed, sd_volume, disk_busy, disk_write, rx_ovf, rx_ferr;
 
     tms99k_top #(
         .SRAM_WAIT(SRAM_WAIT), .RTC_DIV(RTC_DIV), .UART_DIV(UART_DIV), .TIM_UNIT(TIM_UNIT),
@@ -139,7 +140,7 @@ module cmoda7_top #(
         .uart_txd(uart_rxd_out), .uart_rxd(uart_txd_in),
         .sd_sclk(sd_sclk), .sd_mosi(sd_mosi), .sd_miso(sd_miso), .sd_cs_n(sd_cs_n),
         .lights(lights), .cpu_idle(cpu_idle), .sd_ready(sd_ready), .sd_failed(sd_failed),
-        .sd_volume(sd_volume), .disk_busy(disk_busy),
+        .sd_volume(sd_volume), .disk_busy(disk_busy), .disk_write(disk_write),
         .con_rx_ovf(rx_ovf), .con_rx_ferr(rx_ferr));
 
     // the SRAM data pins: the only tri-states in the design
@@ -150,18 +151,23 @@ module cmoda7_top #(
     always @(posedge clk) hb <= rst ? 27'd0 : hb + 27'd1;
 
     localparam integer STRETCH = CORE_MHZ * 50000;     // 50 ms
-    reg [22:0] s_dsk = 0, s_idl = 0, s_err = 0;
+    reg [22:0] s_wr = 0, s_rd = 0, s_idl = 0, s_err = 0;
     always @(posedge clk) begin
-        s_dsk <= disk_busy          ? STRETCH[22:0] : (s_dsk != 0 ? s_dsk - 23'd1 : 23'd0);
+        s_wr  <= disk_write         ? STRETCH[22:0] : (s_wr  != 0 ? s_wr  - 23'd1 : 23'd0);
+        s_rd  <= (disk_busy & !disk_write) ? STRETCH[22:0] : (s_rd != 0 ? s_rd - 23'd1 : 23'd0);
         s_idl <= cpu_idle           ? STRETCH[22:0] : (s_idl != 0 ? s_idl - 23'd1 : 23'd0);
         s_err <= (rx_ovf | rx_ferr) ? STRETCH[22:0] : (s_err != 0 ? s_err - 23'd1 : 23'd0);
     end
 
     assign led[0] = !rst && hb[26];
     assign led[1] = sd_volume ? 1'b1 : sd_failed ? hb[23] : sd_ready ? hb[25] : 1'b0;
-    assign led0_b = !(s_dsk != 0);
-    assign led0_g = !(s_idl != 0);
-    assign led0_r = !(s_err != 0);
+    // write: red; read: red + green (yellow); idle: green; one at a time
+    wire l_wr = s_wr != 0;
+    wire l_rd = !l_wr && s_rd != 0;
+    wire l_id = !l_wr && !l_rd && s_idl != 0;
+    assign led0_r = !(l_wr || l_rd);
+    assign led0_g = !(l_rd || l_id);
+    assign led0_b = !(s_err != 0);
 
     wire unused_ok = &{1'b0, lights};
 

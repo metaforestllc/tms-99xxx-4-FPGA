@@ -40,11 +40,12 @@ See `sim/README.md`, "Writing a disk image to an SD card". The volume starts at 
 |---|---|
 | LED 1 (`led[0]`) | heartbeat, about 0.75 Hz at 100 MHz: the clock runs and reset is over |
 | LED 2 (`led[1]`) | SD card: on = volume header read; slow blink = card started but no valid header; fast blink = card start-up failed; off = starting |
-| RGB blue | disk transfer in progress |
+| RGB red | disk write in progress |
+| RGB yellow | disk read in progress |
 | RGB green | the core is in IDLE (V6's idle loop) |
-| RGB red | console input dropped (FIFO full or framing error) |
+| RGB blue | console input dropped (FIFO full or framing error) |
 
-Each RGB event is stretched to about 50 ms.
+Each RGB event is stretched to about 50 ms. Red, yellow and green show one at a time: a write wins over a read, and a read over IDLE (the user's request, 2026-12-14, because blue and green were hard to tell apart when flashing).
 
 ## Start-up order
 
