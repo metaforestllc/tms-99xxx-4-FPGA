@@ -144,6 +144,12 @@ $(BUILD)/vl/tb_core_v6: $(VL_SRC) $(wildcard $(RTL)/*.vh)
 	$(VL_BUILD) -GRTC_DIV=100000 -Mdir $(BUILD)/vl/obj_v6 -o tb_core_v6 $(VL_SRC) >$(BUILD)/vl_v6.log 2>&1 || (tail -20 $(BUILD)/vl_v6.log; exit 1)
 	cp $(BUILD)/vl/obj_v6/tb_core_v6 $@
 
+# The V6 build with the board's SRAM timing (3 clocks per byte cycle at 100 MHz).
+$(BUILD)/vl/tb_core_v6w3: $(VL_SRC) $(wildcard $(RTL)/*.vh)
+	mkdir -p $(BUILD)/vl/obj_v6w3
+	$(VL_BUILD) -GRTC_DIV=100000 -GSRAM_WAIT=3 -Mdir $(BUILD)/vl/obj_v6w3 -o tb_core_v6w3 $(VL_SRC) >$(BUILD)/vl_v6w3.log 2>&1 || (tail -20 $(BUILD)/vl_v6w3.log; exit 1)
+	cp $(BUILD)/vl/obj_v6w3/tb_core_v6w3 $@
+
 vl-tests: $(VL_BINS)
 	python3 core_diff.py --vvp $(BUILD)/vl/tb_core $(CORE_TESTS)
 	python3 core_diff.py --vvp $(BUILD)/vl/tb_core_w3 $(CORE_TESTS)

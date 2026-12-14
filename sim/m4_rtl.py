@@ -12,6 +12,7 @@ Usage (from anywhere): python3 sim/m4_rtl.py [options]
                     it needs the console-only /etc/ttys (boot10a/README.md)
   --icarus          use the Icarus build instead of Verilator (much slower)
   --vvp FILE        another testbench (.vvp for Icarus, else a binary)
+  --out DIR         output directory (default sim/build/m4)
 
 The console dialogue runs inside the simulation (tb_core +script=): answer the
 date prompts, log in as root, then for each command send it and wait for the
@@ -118,6 +119,7 @@ def main():
     ap.add_argument("--image", default=os.environ.get("V6DISK", os.path.expanduser("~/ti990/v6/v6unix.dsk")))
     ap.add_argument("--icarus", action="store_true")
     ap.add_argument("--vvp")
+    ap.add_argument("--out", help="output directory (default sim/build/m4)")
     a = ap.parse_args()
     if not os.path.exists(a.image):
         sys.exit("no V6 disk image at %s (tools/setup-toolchain.sh --v6 builds it)" % a.image)
@@ -128,7 +130,7 @@ def main():
         subprocess.run(["make", "-s", "-C", HERE, os.path.relpath(a.vvp, HERE)], check=True,
                        stdout=subprocess.DEVNULL)
 
-    out = os.path.join(HERE, "build", "m4")
+    out = a.out or os.path.join(HERE, "build", "m4")
     os.makedirs(out, exist_ok=True)
     disk = os.path.join(out, "v6.dsk")
     con = os.path.join(out, "console.txt")

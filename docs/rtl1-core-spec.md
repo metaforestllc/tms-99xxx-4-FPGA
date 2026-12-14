@@ -823,3 +823,25 @@ First run on the board (2026-12-14): the 100 MHz bitstream, loaded over JTAG, bo
   - **Second run, card rewritten:** `icheck` clean (4,088 used, 59,738 free, as sim990 on the fresh image), then 25 minutes of commands in a loop (`date`, `ls -l /bin`, `cc` and running `hello`, `romans`, `ls -l /usr/bin | wc`, `sync`, `ps`): 580 commands, no hang, and the ILA did not trigger in 32 minutes.
   - **Not explained:** during the `dcheck` hang the RGB LED stayed yellow (a read within the last 50 ms) while the ILA found the disk idle (parked in `docs/tomorrow.md`).
 - **`ila_run.tcl` modes:** `load` (load, then trigger on `dbg_rd_long` or `b_err`), `now` (the running design, every clock around the trigger), `snap` (the running design, trigger at once), `seq` (the running design, keep only samples with `b_done` high). `wait_on_hw_ila` returns normally at its timeout, so the script now treats a capture with no samples as no trigger (exit 2); before this it printed `TRIGGERED` for an empty capture.
+
+### 17.14 Instruction rate (2026-12-14)
+
+The user asked how fast the design runs. Measured with the M4 smoke test (§17.10) on Verilator, with new counters in `tb_core` (the `speed:` line): clocks in IDLE, clocks with a memory request open (`m_req`), and memory accesses (`m_ack`).
+
+| | Board timing (`tb_core_v6w3`, 3 clocks per SRAM byte cycle) | Fast SRAM (`tb_core_v6`, 1 clock per byte cycle) |
+|---|---|---|
+| Instructions | 97,446,203 | 97,080,672 |
+| Clocks | 5,647,694,659 | 4,182,384,779 |
+| Clocks in IDLE | 0 | 0 |
+| Clocks per instruction | 58.0 | 43.1 |
+| Instruction rate at 100 MHz | 1.72 million a second | 2.32 million a second |
+| Clocks with a memory request open | 4,701,321,232 (83%) | 3,239,285,613 (77%) |
+| Memory accesses (per instruction) | 361,893,810 (3.71) | 360,771,396 (3.72) |
+| Clocks per memory access | 13.0 | 9.0 |
+| Clocks per instruction outside memory requests | 9.7 | 9.7 |
+
+- **No IDLE in this test.** The testbench disk answers at once, and V6 takes longer over each input character (about 25,000 clocks, §17.10) than the 8,680 clocks between characters, so V6 never waits. All the clocks are execution. On the board, SD card waits add IDLE time but do not slow instructions.
+- **Memory requests take over 80% of the time** at board timing: 3.7 accesses per instruction, each going through the mapper, the request set-up and two byte cycles on the 8-bit SRAM. Workspace registers are memory accesses. The core's own work is under 10 clocks per instruction.
+- **Comparison with the original 990/10A:** not made. There is no sourced instruction rate for it in the project; the TMS99105A data manual's cycle counts, or a published 990/10A figure, would give one.
+- **Where speed would come from** (Claude's notes; the items are already in `docs/tomorrow.md`): a workspace or register cache; block RAM for the kernel; cheaper memory requests; a 16-bit memory on the target.
+- **Both runs passed M4,** with the same console output.

@@ -130,7 +130,8 @@ make m4                     # or: python3 m4_rtl.py
   - runs `ls /`, `date`, compiles and runs `hello.c`, runs `make` (lex and cc for `romans`), runs `romans` on two numbers, then `ps` and `sync`;
   - checks each command's output against the same patterns as `v6smoke.py`.
 - **How input is sent:** the dialogue runs inside the simulation (`tb_core +script=`; the record format is in `tb/tb_core.v`). Each answer or command goes as one line at 115,200 baud (8,680 clocks a character at 100 MHz). The testbench offers a character only when the 9902 has taken the last one, as the console bridge's receive FIFO does on the board (decision 54).
-- **Testbench:** the Verilator build `build/vl/tb_core_v6` (`--icarus` for the other; much too slow for M4), on a copy of the image in `build/m4/`.
+- **Testbench:** the Verilator build `build/vl/tb_core_v6` (`--icarus` for the other; much too slow for M4), on a copy of the image in `build/m4/`. `--vvp build/vl/tb_core_v6w3` runs it with the board's SRAM timing (3 clocks per byte cycle); `--out DIR` puts the image copy and logs elsewhere, so two runs can go at once.
+- **Speed counters:** `tb_core` ends with a `speed:` line: clocks in IDLE, clocks with a memory request open, and memory accesses. Results in `docs/rtl1-core-spec.md` §17.14.
 - **Stopping:** the run stops after the last command. It also stops if the console output stops matching for `--stall` clocks while a step waits (default 6,000,000,000), or at `--maxcycles` (15,000,000,000). `make` compiling `romans.c` alone takes over 1,500,000,000 clocks.
 - **Output:** console text goes to `build/m4/console.txt` as it arrives. The short log `build/m4/run.log` has:
   - the result, wall time, revision and testbench;
