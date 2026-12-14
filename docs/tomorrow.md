@@ -96,6 +96,8 @@ Things parked on purpose, to pick up when they start to matter. Newest at the bo
   - **Boot from the board's flash.** The bitstream is loaded over JTAG and lost at power-off. Writing it to the Cmod A7's SPI configuration flash would make the board start on its own.
   - **`tb_core` and `tms99k_top` repeat the same wiring.** `tb_core` needs the trace, the testbench CRU device and the byte-level console, so it keeps its own copy. A change to the system wiring has to be made in both places until they are merged (for example, `tms99k_top` with options for the testbench parts).
   - **SD card detect** (PmodMicroSD pin 9) is not used. Taking out the card while V6 runs is not handled.
+  - **`dcheck` never finishes** (parked 2026-12-14). `dcheck /dev/dsk0` prints `/dev/dsk0:` and gives no prompt, on the board and under sim990 3.6.0 alike, on a fresh image too; Ctrl-C does not stop it. So it is in this V6 port (the program or the kernel), not the RTL. Look at `dcheck.c` and where it sleeps if a full filesystem check is wanted on the board; `icheck` works.
+  - **RGB LED yellow while the disk was idle** (parked 2026-12-14). During the `dcheck` hang the LED stayed yellow (a read request within the last 50 ms), but ILA snapshots found `b_req` low and `disk.v` and `sdspi` idle. The LED logic and pins in `cmoda7_top.v` look right. Next time: an ILA build that also probes `s_rd`, `disk_busy` and `disk_write` in the wrapper.
 
 ## Waiting on the user
 

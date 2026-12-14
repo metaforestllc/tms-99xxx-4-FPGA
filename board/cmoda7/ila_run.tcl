@@ -3,7 +3,10 @@
 #
 # MODE: load (default) loads BIT and keeps only qualified samples (below);
 # now does not load (the design already running, e.g. while hung) and keeps
-# every clock, so the window is the 82 us around the trigger.
+# every clock, so the window is the 82 us around the trigger; seq does not
+# load, triggers at once and keeps a sample only while b_done is high (snap: trigger at once, every clock, 82 us): the next 500 or so requests (b_lba, b_we, b_err,
+# and sdspi's tries at the end: the bytes waited for a read token), to see
+# what a busy disk is doing.
 #
 # Trigger (either): a disk read in progress for over 100 ms (dbg_rd_long),
 # or sdspi ending a request with an error (b_err).
@@ -41,18 +44,37 @@ proc pr {n} {
 }
 foreach p [get_hw_probes -of $ila] { puts "ILA_RUN: [get_property MAP $p] = $p" }
 
-# trigger: rd_long (21) == 1 or b_err (9) == 1
-set_property TRIGGER_COMPARE_VALUE eq1'b1 [pr 21]
-set_property TRIGGER_COMPARE_VALUE eq1'b1 [pr 9]
-set_property CONTROL.TRIGGER_CONDITION OR $ila
-# keep a sample on: sd_bdone (2) == 1, or a change of b_req (6), b_done (8),
-# b_rvalid (10), b_rready (11), b_wvalid (12), b_wready (13), x_req (16)
-set_property CAPTURE_COMPARE_VALUE eq1'b1 [pr 2]
-foreach n {6 8 10 11 12 13 16} { set_property CAPTURE_COMPARE_VALUE eq1'bB [pr $n] }
-set_property CONTROL.CAPTURE_MODE [expr {$mode eq "load" ? "BASIC" : "ALWAYS"}] $ila
-set_property CONTROL.CAPTURE_CONDITION OR $ila
-set_property CONTROL.DATA_DEPTH 8192 $ila
-set_property CONTROL.TRIGGER_POSITION [expr {$mode eq "load" ? 8000 : 4096}] $ila
+if {$mode eq "snap"} {
+    # trigger at once (any value of rd_long); keep every clock
+    set_property TRIGGER_COMPARE_VALUE eq1'bX [pr 21]
+    set_property CONTROL.TRIGGER_CONDITION OR $ila
+    set_property CONTROL.CAPTURE_MODE ALWAYS $ila
+    set_property CONTROL.DATA_DEPTH 8192 $ila
+    set_property CONTROL.TRIGGER_POSITION 0 $ila
+} elseif {$mode eq "seq"} {
+    # trigger at once; keep a sample while b_done (8) is high (a few clocks
+    # at the end of each request)
+    set_property TRIGGER_COMPARE_VALUE eq1'bX [pr 21]
+    set_property CONTROL.TRIGGER_CONDITION OR $ila
+    set_property CAPTURE_COMPARE_VALUE eq1'b1 [pr 8]
+    set_property CONTROL.CAPTURE_MODE BASIC $ila
+    set_property CONTROL.CAPTURE_CONDITION OR $ila
+    set_property CONTROL.DATA_DEPTH 1024 $ila
+    set_property CONTROL.TRIGGER_POSITION 0 $ila
+} else {
+    # trigger: rd_long (21) == 1 or b_err (9) == 1
+    set_property TRIGGER_COMPARE_VALUE eq1'b1 [pr 21]
+    set_property TRIGGER_COMPARE_VALUE eq1'b1 [pr 9]
+    set_property CONTROL.TRIGGER_CONDITION OR $ila
+    # keep a sample on: sd_bdone (2) == 1, or a change of b_req (6), b_done (8),
+    # b_rvalid (10), b_rready (11), b_wvalid (12), b_wready (13), x_req (16)
+    set_property CAPTURE_COMPARE_VALUE eq1'b1 [pr 2]
+    foreach n {6 8 10 11 12 13 16} { set_property CAPTURE_COMPARE_VALUE eq1'bB [pr $n] }
+    set_property CONTROL.CAPTURE_MODE [expr {$mode eq "load" ? "BASIC" : "ALWAYS"}] $ila
+    set_property CONTROL.CAPTURE_CONDITION OR $ila
+    set_property CONTROL.DATA_DEPTH 8192 $ila
+    set_property CONTROL.TRIGGER_POSITION [expr {$mode eq "load" ? 8000 : 4096}] $ila
+}
 
 run_hw_ila $ila
 puts "ILA_RUN: armed; waiting up to $minutes minutes"
@@ -63,5 +85,13 @@ if {[catch {wait_on_hw_ila -timeout $minutes $ila} msg]} {
 }
 upload_hw_ila_data $ila
 write_hw_ila_data -force -csv_file $csv [current_hw_ila_data]
+# wait_on_hw_ila returns normally at the timeout too (the core is then stopped
+# and holds no data): a CSV with only its two header lines means no trigger
+set f [open $csv r]; set n [llength [split [string trim [read $f]] "\n"]]; close $f
+if {$n <= 2} {
+    puts "ILA_RUN: no trigger (no samples after $minutes minutes)"
+    close_hw_manager
+    exit 2
+}
 puts "ILA_RUN: TRIGGERED; samples in $csv"
 close_hw_manager
