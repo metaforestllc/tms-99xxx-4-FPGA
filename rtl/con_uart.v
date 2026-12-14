@@ -10,12 +10,18 @@
 //             stop bit is done.
 //   receive:  rxd is synchronised; a start bit is checked at mid-bit, the
 //             eight data bits and the stop bit are sampled at mid-bit; a
-//             character with a valid stop bit is delivered as a one-cycle
-//             rx_valid pulse with rx_byte. A bad stop bit drops the
-//             character (rx_ferr pulses).
+//             character with a valid stop bit goes into the receive FIFO.
+//             A bad stop bit drops the character (rx_ferr pulses).
+//   FIFO:     2**RX_FIFO_AW characters (decision 54: console input is
+//             buffered). The head is offered to the 9902 as a one-cycle
+//             rx_valid pulse with rx_byte when rx_ready is high (the 9902's
+//             RBRL is clear and its last character was read). A character
+//             arriving at a full FIFO is dropped (rx_ovf pulses).
+//             256 matches V6's TTYHOG, the most its input queue holds.
 
 module con_uart #(
-    parameter integer CLKS_PER_BIT = 868        // 100 MHz / 115200
+    parameter integer CLKS_PER_BIT = 868,       // 100 MHz / 115200
+    parameter integer RX_FIFO_AW   = 8          // FIFO of 2**RX_FIFO_AW characters
 ) (
     input  wire       clk,
     input  wire       rst,
@@ -25,7 +31,9 @@ module con_uart #(
     output wire       tx_ready,
     output reg        rx_valid,
     output reg  [7:0] rx_byte,
+    input  wire       rx_ready,
     output reg        rx_ferr,
+    output reg        rx_ovf,
     // pins
     output reg        txd,
     input  wire       rxd
@@ -65,16 +73,18 @@ module con_uart #(
     reg [3:0]  rbits;                   // 0 idle, 1 start .. 9 data, 10 stop
     reg [31:0] rcnt;
     reg [7:0]  rsh;
+    reg        u_valid;                 // a character received (one cycle)
+    reg [7:0]  u_byte;
 
     always @(posedge clk) begin
-        rx_valid <= 1'b0;
-        rx_ferr  <= 1'b0;
+        u_valid <= 1'b0;
+        rx_ferr <= 1'b0;
         if (rst) begin
             sync    <= 3'b111;
             rbits   <= 4'd0;
             rcnt    <= 32'd0;
             rsh     <= 8'h00;
-            rx_byte <= 8'h00;
+            u_byte  <= 8'h00;
         end else begin
             sync <= {sync[1:0], rxd};
             if (rbits == 4'd0) begin
@@ -92,13 +102,50 @@ module con_uart #(
                 end else begin                      // stop bit
                     rbits <= 4'd0;
                     if (rx) begin
-                        rx_valid <= 1'b1;
-                        rx_byte  <= rsh;
+                        u_valid <= 1'b1;
+                        u_byte  <= rsh;
                     end else
                         rx_ferr <= 1'b1;
                 end
             end else
                 rcnt <= rcnt + 32'd1;
+        end
+    end
+
+    // ---------------- receive FIFO ----------------
+    localparam integer DEPTH = 1 << RX_FIFO_AW;
+    localparam [31:0]    D32 = DEPTH;
+    localparam [RX_FIFO_AW:0] FULLC = D32[RX_FIFO_AW:0];
+    reg [7:0]            fmem [0:DEPTH-1];
+    reg [RX_FIFO_AW-1:0] fwp, frp;
+    reg [RX_FIFO_AW:0]   fcnt;
+    wire                 full = (fcnt == FULLC);
+    wire                 push = u_valid && !full;
+    // one offer at a time: rx_ready may still read high in the cycle after
+    // rx_valid, before the 9902 has set RBRL
+    wire                 pop  = !rx_valid && rx_ready && (fcnt != 0);
+
+    always @(posedge clk) begin
+        rx_valid <= 1'b0;
+        rx_ovf   <= 1'b0;
+        if (rst) begin
+            fwp     <= 0;
+            frp     <= 0;
+            fcnt    <= 0;
+            rx_byte <= 8'h00;
+        end else begin
+            if (push) begin
+                fmem[fwp] <= u_byte;
+                fwp       <= fwp + 1'b1;
+            end
+            if (u_valid && full) rx_ovf <= 1'b1;
+            if (pop) begin
+                rx_valid <= 1'b1;
+                rx_byte  <= fmem[frp];
+                frp      <= frp + 1'b1;
+            end
+            if (push && !pop)      fcnt <= fcnt + 1'b1;
+            else if (pop && !push) fcnt <= fcnt - 1'b1;
         end
     end
 

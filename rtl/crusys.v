@@ -20,7 +20,9 @@
 //   other        x_rdata (devices outside crusys) or 0
 //
 // Privilege is decided in the core (§4.2); c_priv is not used here.
-// A read samples all bits of the field in one cycle. A write is applied one
+// A read samples all bits of the field in one cycle, and rd_stb is high in
+// that cycle (with the core's c_addr and c_cnt) for devices whose state
+// depends on being read (the 9902's receive buffer). A write is applied one
 // bit per cycle in ascending address order (the device rule of
 // compatibility-modes.md); every written bit also appears on the wb_*
 // strobe for devices outside crusys.
@@ -75,7 +77,8 @@ module crusys #(
     output reg         wb_we,
     output reg  [14:0] wb_addr,
     output reg         wb_d,
-    input  wire [15:0] x_rdata      // field read by c_addr/c_cnt, OR-ed in
+    input  wire [15:0] x_rdata,     // field read by c_addr/c_cnt, OR-ed in
+    output wire        rd_stb       // the cycle a read samples the field
 );
 
     localparam [14:0] A_XI   = 15'h0F60,   // external instructions >0F62->0F67
@@ -122,6 +125,7 @@ module crusys #(
     reg [4:0]  wn;                          // bits still to write
 
     assign c_ack = (state == C_ACK);
+    assign rd_stb = (state == C_IDLE) && c_req && !c_we;
 
     always @(posedge clk) begin
         men_we  <= 1'b0;

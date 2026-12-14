@@ -335,7 +335,7 @@ Decoded from the full 15-bit CRU address in every personality, never wrapped. Pr
 A register-level model of the TMS9902 ACC sufficient for V6's `drv_tty9902.c` and `boot10a` (`v6-boot-contract.md`): reset (SBO 31), control register load (LDCR 8 bits, >8300 by V6), interval register skip (SBZ 13), receive/transmit rate (>002B), RTS (SBO 16), receive and transmit interrupt enables (SBO 18/19), status bits 16 (rx int), 17 (tx int), 21 (receive buffer loaded), 22 (transmit buffer empty), transmit buffer load (LDCR 8 bits at bit 0 with the register-select flags clear), receive buffer read (STCR 8). Multi-bit writes are applied in ascending bit order (the select flags clear when the last bit of a register is written).
 - Interrupt 8 is requested while (rx int enable and receive buffer loaded) or (tx int enable and transmit buffer empty), as V6 expects.
 - **10A control latch at CRU >1740** (bits 32, 38, 39 relative to >1700: DTR, interrupt enable, ACA enable): stored; interrupt enable gates interrupt 8 **[Open: confirm gating]**.
-- Serial side: on the board, the Cmod A7's USB-UART (decision 50): `uart_rxd_out` and `uart_txd_in`, no RTS/CTS, so no hardware flow control. A byte-wide interface (`con_tx_valid`, `con_tx_byte`, `con_rx_valid`, `con_rx_byte`, `con_rx_ready`) sits between the 9902 model and the UART; the testbench drives it directly. Character timing comes from `UART_DIV` (the rate register value is stored; whether it sets the real baud rate is **[Open]**).
+- Serial side: on the board, the Cmod A7's USB-UART (decision 50): `uart_rxd_out` and `uart_txd_in`, no RTS/CTS, so no hardware flow control. A byte-wide interface (`con_tx_valid`, `con_tx_byte`, `con_rx_valid`, `con_rx_byte`, `con_rx_ready`) sits between the 9902 model and the UART; the testbench drives it directly, offering a character only when `con_rx_ready` is high, as the bridge's FIFO does (decision 54). Character timing comes from `UART_DIV` (the rate register value is stored; whether it sets the real baud rate is **[Open]**).
 
 As built (2026-12-13; Claude's choices where noted):
 - **`rtl/tms9902.v`** models the register behaviour of the real chip:
@@ -352,6 +352,15 @@ As built (2026-12-13; Claude's choices where noted):
   - Bits 35 and 36 read 1, as sim990's 10A port.
 - **Serial side:** a valid/ready byte handshake. XSRE is "nothing offered and the bridge ready", so transmit timing is the real UART's.
 - **`rtl/con_uart.v`:** the bridge, fixed 8N1 at `CLKS_PER_BIT` (default 868: 115200 baud at 100 MHz; Claude's choice, the rate is a build parameter until §16's open item is decided). A character with a bad stop bit is dropped.
+- **Input buffering (decision 54; the mechanism is Claude's proposal):**
+  - **The FIFO:** `con_uart` puts received characters in a FIFO of 2^`RX_FIFO_AW` (default 256, V6's `TTYHOG`). It offers the head to the 9902 as a one-clock `rx_valid` when `rx_ready` is high, and never in two clocks running. A character arriving at a full FIFO is dropped and `rx_ovf` pulses.
+  - **`rx_ready`:** the 9902 raises it when RBRL is clear and the last character has been taken: read, then acknowledged.
+    - **Read:** a CRU read covers any of RBR's bits 0–7. crusys raises `rd_stb` in the clock a read samples its field, with the core's `c_addr` and `c_cnt`.
+    - **Acknowledged:** a write to RIENB (bit 18) after the read.
+    - **Why both:** V6 clears RBRL (`SBZ RIENB` in `low.s`) before `acarint` reads RBR, then writes RIENB again (`SBO RIENB`). Any RIENB write clears RBRL. Released at RBRL clearing, the next character would overwrite the unread one; released at the read, it could arrive just before the `SBO RIENB` and lose its RBRL. The data manual's order (read, then clear) also ends with the RIENB write.
+  - **`RX_HOLD`:** software that clears RBRL without reading, or reads and never writes RIENB again, gets the next character `RX_HOLD` clocks after the last step with RBRL clear (default 2^20; `tb_core` uses 100,000). Input can't stall.
+  - **What software sees:** no difference from a 9902. The FIFO only changes when characters arrive.
+  - **Tests:** `tb_con_uart` covers order through a slow sink, overflow, and arrivals in the same clock as departures. `sw/rtl/t_rxbuf.asm` takes input in V6's order with no gap between characters, and covers the `RX_HOLD` release.
 
 ## 11. Internal peripherals
 
@@ -710,3 +719,29 @@ Results:
 - All differential tests, M2, M3 and the RTL-only tests pass on both builds.
 
 Limits of the Verilator build: two-state (no X), and no SRAM timing checks; the Icarus builds keep both.
+
+### 17.10 M4 runner and buffered console input (decision 54) (2026-12-13)
+
+| File | What |
+|---|---|
+| `sim/m4_rtl.py`, `make m4` | M4: boots V6 on the Verilator build, answers the date prompts, logs in as root and runs `v6smoke.py`'s nine commands with its output checks. Short log in `sim/build/m4/run.log` |
+| `tb/tb_core.v` | `+script=`: the console dialogue inside the simulation. Its records are "wait until the output ends with …", "send …" and "stop". `+scrstall=N` stops a wait that lasts more than N clocks |
+| `rtl/crusys.v` | `rd_stb`: high in the clock a CRU read samples its field |
+| `rtl/tms9902.v` | `rx_ready` = RBRL clear and the last character taken (read, then RIENB written); `RX_HOLD` fallback (§10.5) |
+| `rtl/con_uart.v` | Receive FIFO, 256 characters, with `rx_ready` and `rx_ovf` |
+| `tb/unit/tb_con_uart.v` | FIFO tests: a slow sink, overflow, arrivals in the same clock as departures |
+| `sw/rtl/t_rxbuf.asm` | Input taken in V6's order and in the data manual's order with no gap between characters; the `RX_HOLD` release |
+
+Findings:
+- **The first M4 run lost console input.** "2026" came out as "22". V6 clears RBRL (`SBZ RIENB`) before it reads RBR, and the testbench offered the next character as soon as RBRL cleared. A trace showed the receive handler for one character, with its echo, took 25,090 clocks with the console interrupt blocked. Half of that went on C call entry and exit (`docs/tomorrow.md`, baseline). The user decided to buffer console input (decision 54); hardware flow control is ruled out.
+- **Releasing the next character at the read was not enough.** `acarint` writes RIENB after the read, and that write clears RBRL, so a character arriving between the two was lost ("206"). The release is now at the first RIENB write after the read.
+- **With the echo-paced workaround, V6 got through the first five commands.** It booted, took the date, logged in, and ran `ls /` and `date`. It compiled `hello.c` with `cc` and ran it ("Hello World!"). That took 2.66 billion clocks (64 minutes on Verilator). The run then hit the 1.5-billion-clock stall limit inside `make`, while it was still compiling `romans.c` and reading the disk. The limits are now 6 and 15 billion.
+- **With buffered input,** V6 takes a whole line sent at 115,200 baud ("2026\r", then `Month:`).
+- **Mutation checks, all caught:**
+  - 5 in the FIFO;
+  - 8 in the 9902's release logic: RBRL only, release at the read, no read detection, no acknowledge, any write as the acknowledge, no `RX_HOLD`, status bits counted as RBR, bit count ignored.
+- **M4 PASS** (2026-12-13, Verilator build, buffered input, whole lines at 115,200 baud). V6 boots, takes the date, logs in as root, and all nine smoke-test commands give the expected output: `ls /`, `date`, `cd /home/guest`, `cc -o /tmp/hello hello.c`, `/tmp/hello` ("Hello World!"), `make` (builds `romans`), the romans pipeline ("2014 + 3 = 2017"), `ps` and `sync`.
+  - 97,080,672 instructions, 4,182,384,779 clocks (about 42 seconds of core time at 100 MHz).
+  - 155 of 155 input characters taken, none lost; 763 characters out.
+  - Disk: 8,663 sectors read, 1,316 written.
+  - Wall time 6,159 s (about 1 h 43 min) on Verilator.

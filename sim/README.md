@@ -31,6 +31,7 @@ Run everything below from `sim/`. Outputs go to `sim/build/`, which `make clean`
 | `make vl` | Verilator builds of the core testbench in `build/vl/` | Verilator 5 |
 | `make vl-tests` | `core`, `core-waits`, `m2`, `m3` and `rtl-tests` on the Verilator builds | Verilator 5, asm990, sim990 |
 | `python3 v6_to_date.py` | boots V6 until it asks for the date (about 2 minutes on Verilator; see below) | V6 image |
+| `make m4` (or `python3 m4_rtl.py`) | milestone M4: V6 boots, logs in and passes the smoke test (about 1 h 45 min on Verilator; see below) | Verilator 5, V6 image |
 
 A full check before a commit:
 
@@ -84,6 +85,7 @@ Run one test with `python3 rtl_expect.py ../sw/rtl/t_tty.asm`, adding `--waits` 
 
 - **M2** (`privtest_rtl.py`): runs privtest until it reaches its HANG loop, then checks the six records (saved PC, ST, error register, probe) against the spec.
 - **M3** (`m3_rtl.py`): runs boot10a on a copy of the V6 image. It checks the hand-off at >00A8 (WP >0080, R0 >ABC0, R1 >F800, R2 >0800, R15 >00A8), then that the Unix loader starts at >8000.
+- **M4** (`m4_rtl.py`): see below.
 
 ### Icarus and Verilator builds
 
@@ -114,6 +116,29 @@ python3 v6_to_date.py --maxcycles 200000000 --progress 10000000
 
 Options: `--stop TEXT` (up to 16 characters), `--maxcycles N`, `--progress N`, `--image FILE`, `--icarus`, `--vvp FILE`.
 
+### M4: V6 login and smoke test (`m4_rtl.py`)
+
+```
+make m4                     # or: python3 m4_rtl.py
+```
+
+- **What it does:** it boots V6 on the RTL and runs the same dialogue and checks as `boot10a/tools/v6smoke.py` on sim990:
+  - answers the date prompts and logs in as root;
+  - runs `ls /`, `date`, compiles and runs `hello.c`, runs `make` (lex and cc for `romans`), runs `romans` on two numbers, then `ps` and `sync`;
+  - checks each command's output against the same patterns as `v6smoke.py`.
+- **How input is sent:** the dialogue runs inside the simulation (`tb_core +script=`; the record format is in `tb/tb_core.v`). Each answer or command goes as one line at 115,200 baud (8,680 clocks a character at 100 MHz). The testbench offers a character only when the 9902 has taken the last one, as the console bridge's receive FIFO does on the board (decision 54).
+- **Testbench:** the Verilator build `build/vl/tb_core_v6` (`--icarus` for the other; much too slow for M4), on a copy of the image in `build/m4/`.
+- **Stopping:** the run stops after the last command. It also stops if the console output stops matching for `--stall` clocks while a step waits (default 6,000,000,000), or at `--maxcycles` (15,000,000,000). `make` compiling `romans.c` alone takes over 1,500,000,000 clocks.
+- **Output:** console text goes to `build/m4/console.txt` as it arrives. The short log `build/m4/run.log` has:
+  - the result, wall time, revision and testbench;
+  - one line per command (ok, BAD, no prompt after it, not reached) with its last output line;
+  - the final summary and script step;
+  - the last 16 instruction addresses and the last 8 progress lines;
+  - the last 1,500 console characters.
+- **Exit status:** 0 when every command gave the expected output.
+
+Options: `--maxcycles N`, `--stall N`, `--progress N`, `--image FILE` (it needs the console-only `/etc/ttys`, `boot10a/README.md`), `--icarus`, `--vvp FILE`.
+
 ## Running the testbench by hand
 
 ```
@@ -133,10 +158,12 @@ vvp -n build/tb_core.vvp +rom=FILE.hex [options]
 | `+trace=FILE` | one line per instruction: PC, WP, ST, opcode, R0–R15 |
 | `+dump=FILE +dumplo=XXXX +dumpwords=N` | memory dump at the end |
 | `+conout=FILE`, `+conin=FILE` | console output and input |
-| `+conin_at=N`, `+txclks=N`, `+rxgap=N` | console timing |
+| `+conin_at=N`, `+txclks=N`, `+rxgap=N` | console timing. A character is offered at least `rxgap` clocks after the last, and only when the 9902 has taken the last one (decision 54) |
+| `+script=FILE` | console dialogue: wait for output, send input, stop (the format is in `tb/tb_core.v`; `m4_rtl.py` writes it) |
+| `+scrstall=N` | stop when one script wait lasts more than N clocks |
 | `+nmi_at=N` | pulse the NMI pin at clock N |
 
-The run stops at `IDLE` with mask 0, at `+stoppc`, at `+stopstr` or at `+maxcycles`. It then prints a summary line: instructions, clocks, why it stopped, PC, WP, ST, panel lights and the error register. Further lines report the console and disk counts, and any SRAM timing violations; a run with violations counts as failed.
+The run stops at `IDLE` with mask 0, at `+stoppc`, at `+stopstr`, at the script's end or stall, or at `+maxcycles`. It then prints a summary line: instructions, clocks, why it stopped, PC, WP, ST, panel lights and the error register. Further lines report the console and disk counts, and any SRAM timing violations; a run with violations counts as failed.
 
 Builds: `build/tb_core.vvp` (SRAM_WAIT 1, clock tick every 2,000 clocks), `build/tb_core_w3.vvp` (SRAM_WAIT 3), `build/tb_core_v6.vvp` (clock tick every 100,000 clocks), and the same three under Verilator in `build/vl/` (`tb_core`, `tb_core_w3`, `tb_core_v6`), which run directly: `build/vl/tb_core +rom=FILE.hex ...`.
 

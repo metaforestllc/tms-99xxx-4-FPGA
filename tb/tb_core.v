@@ -28,12 +28,16 @@
 //   +conin=FILE    console input bytes; +conin_at=N first offered at cycle N
 //   +conout=FILE   console output bytes
 //   +txclks=N      clocks per transmitted character (default 200)
-//   +rxgap=N       clocks between received characters (default 300)
+//   +rxgap=N       clocks between received characters (default 300); the
+//                  next is offered only when the 9902's rx_ready is high
+//                  (RBRL clear and the last character read, decision 54),
+//                  as the console bridge's receive FIFO does
 // The run ends when the core is idle with interrupt mask 0 (as sim990 stops).
 
 module tb_core #(
     parameter integer SRAM_WAIT = 1,
-    parameter integer RTC_DIV   = 2000
+    parameter integer RTC_DIV   = 2000,
+    parameter integer RX_HOLD   = 100000    // 9902: unread character released after this
 );
 
     reg clk = 0;
@@ -193,6 +197,7 @@ module tb_core #(
     wire wb_we, wb_d;
     wire [14:0] wb_addr;
 
+    wire        cru_rd;                     // crusys: a CRU read samples now
     crusys u_cru (
         .clk(clk), .rst(rst),
         .c_req(c_req), .c_we(c_we), .c_addr(c_addr), .c_cnt(c_cnt), .c_wdata(c_wdata),
@@ -203,7 +208,7 @@ module tb_core #(
         .panel_lights(lights), .meta(metareg),
         .xi_idle(xi_idle), .xi_rset(xi_rset), .xi_ckon(xi_ckon), .xi_ckof(xi_ckof),
         .xi_lrex(xi_lrex),
-        .wb_we(wb_we), .wb_addr(wb_addr), .wb_d(wb_d), .x_rdata(x_rdata));
+        .wb_we(wb_we), .wb_addr(wb_addr), .wb_d(wb_d), .x_rdata(x_rdata), .rd_stb(cru_rd));
 
     // ---------------- interrupts ----------------
     reg  [15:1] testreq;                // test device, CRU >0C00 (bits >0600->060F)
@@ -237,9 +242,9 @@ module tb_core #(
     reg        con_tx_ready, con_rx_valid;
     reg  [7:0] con_rx_byte;
 
-    tms9902 #(.BASE(15'h0B80), .TIM_UNIT(64)) u_con (
+    tms9902 #(.BASE(15'h0B80), .TIM_UNIT(64), .RX_HOLD(RX_HOLD)) u_con (
         .clk(clk), .rst(rst), .rst_io(xi_rset),
-        .wb_we(wb_we), .wb_addr(wb_addr), .wb_d(wb_d), .c_addr(c_addr), .x_rdata(x_rdata_c),
+        .wb_we(wb_we), .wb_addr(wb_addr), .wb_d(wb_d), .c_addr(c_addr), .rd_stb(cru_rd), .rd_cnt(c_cnt), .x_rdata(x_rdata_c),
         .irq(con_irq),
         .tx_valid(con_tx_valid), .tx_byte(con_tx_byte), .tx_ready(con_tx_ready),
         .rx_valid(con_rx_valid), .rx_byte(con_rx_byte), .rx_ready(con_rx_ready));
@@ -252,6 +257,22 @@ module tb_core #(
     reg [15:0]  pcring [0:15];              // last 16 instruction addresses
     reg [3:0]   pcr_i;
     reg [7:0]  conin [0:65535];
+    reg [63:0] con_cnt = 0;                 // characters out, in step with con_tail
+
+    // +script=FILE: console dialogue (sim/m4_rtl.py writes it). Hex, one byte
+    // per line, as records:
+    //   01 L b1..bL   wait until the output since this step began is at least
+    //                 L characters and ends with b1..bL (L <= 16)
+    //   02 L b1..bL   send b1..bL (queued behind any earlier input)
+    //   03            stop the run (reported as SCRIPT)
+    //   00            end of the script; the run goes on
+    // +scrstall=N: stop (SCRSTALL) if one wait lasts more than N clocks.
+    reg [7:0]   scr [0:65535];
+    integer     scr_n, sp, scr_step, scr_len, sk;
+    reg         scr_wait;
+    reg [63:0]  scr_from, scr_wcyc, scrstall;
+    reg [127:0] scr_pat, scr_mask;
+
     always @(posedge clk) begin
         con_rx_valid <= 1'b0;
         if (rst) begin
@@ -266,6 +287,7 @@ module tb_core #(
                 end
                 ncon_out = ncon_out + 1;
                 con_tail <= {con_tail[119:0], con_tx_byte};   // non-blocking: no race with the run loop
+                con_cnt  <= con_cnt + 64'd1;
                 con_tx_ready <= 1'b0;
                 txbusy = txclks;
             end else if (txbusy > 0) begin
@@ -312,7 +334,7 @@ module tb_core #(
     reg [1023:0] fname;
     reg [63:0] cycles, maxcycles, insts;    // 64 bits: V6 runs pass 2^31 clocks
     integer dumplo, dumpwords, df, stoppc, nmi_at;
-    reg [1:0] stopped;                      // 1 stoppc, 2 stopstr
+    reg [2:0] stopped;                      // 1 stoppc, 2 stopstr, 3 script, 4 script stall
     reg [15:0] ramimg [0:262143];
 
     initial begin
@@ -354,6 +376,14 @@ module tb_core #(
             end
             $fclose(cif);
         end
+        scr_n = 0; sp = 0; scr_step = 0; scr_wait = 0; scr_len = 0; scr_from = 0;
+        scr_pat = 0; scr_mask = 0; scr_wcyc = 0;
+        if (!$value$plusargs("scrstall=%d", scrstall)) scrstall = 0;
+        if ($value$plusargs("script=%s", fname)) begin
+            for (sk = 0; sk < 65536; sk = sk + 1) scr[sk] = 8'h00;
+            $readmemh(fname, scr);
+            scr_n = 65536;
+        end
         nmi_in = 0;
         stopped = 0;
         stopstr = 0;
@@ -381,10 +411,46 @@ module tb_core #(
                 pcr_i = pcr_i + 4'd1;
             end
             if (stopmask != 0 && (con_tail & stopmask) == stopstr) stopped = 2;
+            // console script: run records until one waits
+            if (scr_wait && con_cnt - scr_from >= scr_len && (con_tail & scr_mask) == scr_pat)
+                scr_wait = 0;
+            if (scr_wait && scrstall > 0 && cycles - scr_wcyc > scrstall) stopped = 4;
+            while (!scr_wait && sp < scr_n && scr[sp] != 8'h00 && !stopped) begin
+                scr_step = scr_step + 1;
+                case (scr[sp])
+                    8'h01: begin
+                        scr_len = scr[sp + 1];
+                        scr_pat = 0; scr_mask = 0;
+                        for (sk = 0; sk < scr_len; sk = sk + 1) begin
+                            scr_pat[8 * (scr_len - 1 - sk) +: 8]  = scr[sp + 2 + sk];
+                            scr_mask[8 * (scr_len - 1 - sk) +: 8] = 8'hFF;
+                        end
+                        scr_from = con_cnt;
+                        scr_wcyc = cycles;
+                        scr_wait = 1;
+                        sp = sp + 2 + scr_len;
+                    end
+                    8'h02: begin
+                        for (sk = 0; sk < scr[sp + 1]; sk = sk + 1) begin
+                            conin[conin_n] = scr[sp + 2 + sk];
+                            conin_n = conin_n + 1;
+                        end
+                        sp = sp + 2 + scr[sp + 1];
+                    end
+                    8'h03: begin
+                        stopped = 3;
+                        sp = sp + 1;
+                    end
+                    default: begin
+                        $display("tb_core: bad script record %02X at %0d", scr[sp], sp);
+                        sp = scr_n;
+                    end
+                endcase
+            end
             if (progress > 0 && cycles % progress == 0)
-                $display("tb_core: @%0d cycles %0d insts PC=%04X WP=%04X ST=%04X err=%04X con=%0d dsk=%0d/%0d",
+                $display("tb_core: @%0d cycles %0d insts PC=%04X WP=%04X ST=%04X err=%04X con=%0d dsk=%0d/%0d step=%0d",
                          cycles, insts, u_core.pc, u_core.wp, u_core.st, errbits, ncon_out,
-                         u_img.reads, u_img.writes);
+                         u_img.reads, u_img.writes, scr_step);
             if (progress > 0 && cycles % progress == 0) $fflush();
         end
         if (trace_on) $fclose(tf);
@@ -396,10 +462,12 @@ module tb_core #(
             $fclose(df);
         end
         $display("tb_core: %0d instructions, %0d cycles, %s, PC=%04X WP=%04X ST=%04X lights=%04X err=%04X",
-                 insts, cycles, stopped == 2 ? "STOPSTR" : stopped ? "STOPPC" : (cycles >= maxcycles) ? "TIMEOUT" : "IDLE",
+                 insts, cycles, stopped == 4 ? "SCRSTALL" : stopped == 3 ? "SCRIPT" : stopped == 2 ? "STOPSTR" : stopped ? "STOPPC" : (cycles >= maxcycles) ? "TIMEOUT" : "IDLE",
                  u_core.pc, u_core.wp, u_core.st, lights, errbits);
         if (conin_n > 0 || ncon_out > 0)
             $display("tb_core: console: %0d characters out, %0d of %0d in", ncon_out, conin_i, conin_n);
+        if (scr_n > 0)
+            $display("tb_core: script: step %0d%s", scr_step, scr_wait ? ", waiting for output" : "");
         if (u_img.g_ok)
             $display("tb_core: disk: %0d sectors read, %0d written", u_img.reads, u_img.writes);
         if (u_ram.violations != 0)
