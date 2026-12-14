@@ -8,7 +8,7 @@ This repo was exported on 2026-12-11 from the claude.ai Project "TMS99105A in a 
 
 | Path | What |
 |---|---|
-| `docs/design-decision-log.md` | **Read first.** Numbered user decisions (1–54), Claude's unconfirmed proposals, superseded items, open questions. Decisions win over every other doc. |
+| `docs/design-decision-log.md` | **Read first.** Numbered user decisions (1–55), Claude's unconfirmed proposals, superseded items, open questions. Decisions win over every other doc. |
 | `docs/rtl1-core-spec.md` | **Current work item:** specification for the first RTL (990/10A personality, 990 segment mapper, V6 Unix target, Icarus Verilog). Milestones M1–M4 and order of work in §1 and §14. |
 | `docs/tomorrow.md` | Deferred items. Park things here rather than raising them now. |
 | `docs/external-bus.md` | 64-pin module pinout, bus semantics and timing (99000 rules, non-multiplexed), HOLD/snoop, sidecar SRAM |
@@ -23,6 +23,7 @@ This repo was exported on 2026-12-11 from the claude.ai Project "TMS99105A in a 
 | `rtl/` | RTL 1 (Verilog-2001); module list and status in `docs/rtl1-core-spec.md` §3 and §17 |
 | `tb/`, `sw/core/`, `sw/rtl/` | Testbench and models, unit tests, test programs (sim990-compared and RTL-only) |
 | `sim/` | Makefile and test runners. **`sim/README.md`: how to run the tests** |
+| `board/cmoda7/` | Cmod A7 board build (decision 55: Vivado 2022.2 here, `~/settings64.sh`): wrapper, XDC, build and program scripts, netlist simulation. See its `README.md` |
 | `tools/sdimg.py` | SD host tool: writes a sim990 disk image onto a raw SD card in the board's layout (decisions 52, 53), reads it back, verifies |
 | `tools/setup-toolchain.sh` | Rebuilds asm990, lnk990, sim990 into `~/ti990/bin` and the boot ROM; `--v6` also builds the V6 Unix 10A disk image |
 

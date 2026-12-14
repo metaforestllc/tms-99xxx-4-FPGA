@@ -9,6 +9,8 @@
 #   make m3       boot10a loads uboot from the V6 disk image on the RTL (M3)
 #   python3 v6_to_date.py  boot V6 on the RTL until "Year:"; log in build/v6run/run.log
 #   make m4       V6 login and smoke test on the RTL (M4, Verilator); log in build/m4/run.log
+#   make top      the board's system (tms99k_top) on pin-level models: M3 over SPI (Icarus)
+#   make top-date the same, V6 to "Year:" (Verilator)
 #   make sdimg    the SD host tool (tools/sdimg.py), alone and through sdspi
 #   make rtl-tests  sw/rtl tests, RTL only, checked against their EXPECT lines
 #   make vl       Verilator builds of tb_core (build/vl/: tb_core, tb_core_w3, tb_core_v6)
@@ -36,12 +38,15 @@ tb_sdspi_SRC := $(RTL)/sdspi.v ../tb/models/sdcard.v
 LINT_MODULES := alu jcond muldiv mapper sram16 crusys intctl rtclock tms9902 con_uart disk sdspi
 MEM_RTL      := $(RTL)/memsys.v $(RTL)/sram16.v
 CORE_RTL     := $(RTL)/core.v $(RTL)/alu.v $(RTL)/jcond.v $(RTL)/muldiv.v
+TOP_RTL      := $(RTL)/tms99k_top.v $(CORE_RTL) $(RTL)/mapper.v $(MEM_RTL) $(RTL)/crusys.v \
+                $(RTL)/intctl.v $(RTL)/rtclock.v $(RTL)/tms9902.v $(RTL)/con_uart.v \
+                $(RTL)/disk.v $(RTL)/sdspi.v
 
 # Core tests against sim990 (asm990 sources).
 CORE_TESTS   := $(sort $(wildcard ../sw/core/t_*.asm))
 RTL_TESTS    := $(sort $(wildcard ../sw/rtl/t_*.asm))
 
-.PHONY: all check unit lint core core-waits m2 m3 m4 sdimg rtl-tests vl vl-tests clean $(UNITS)
+.PHONY: all check unit lint core core-waits m2 m3 m4 top top-date sdimg rtl-tests vl vl-tests clean $(UNITS)
 
 all: check
 
@@ -67,6 +72,7 @@ lint:
 	done
 	@$(VERILATOR) --top-module core $(CORE_RTL) && echo "lint core: clean"
 	@$(VERILATOR) --top-module memsys $(MEM_RTL) && echo "lint memsys: clean"
+	@$(VERILATOR) --top-module tms99k_top $(TOP_RTL) && echo "lint tms99k_top: clean"
 
 # Core testbench with the simple test memory and the mapper.
 TB_CORE_SRC := ../tb/tb_core.v ../tb/models/sram8.v $(CORE_RTL) $(RTL)/mapper.v $(MEM_RTL) $(RTL)/crusys.v $(RTL)/intctl.v $(RTL)/rtclock.v $(RTL)/tms9902.v $(RTL)/disk.v ../tb/models/blkimg.v
@@ -144,6 +150,26 @@ vl-tests: $(VL_BINS)
 	python3 m3_rtl.py --vvp $(BUILD)/vl/tb_core
 	python3 rtl_expect.py --vvp $(BUILD)/vl/tb_core $(RTL_TESTS)
 	python3 rtl_expect.py --vvp $(BUILD)/vl/tb_core_w3 $(RTL_TESTS)
+
+# The board's system top on pin-level models (tb/tb_top.v): SRAM, SD card
+# (SPI) and UART bit by bit. The Icarus build holds the first 8192 card
+# blocks, enough for M3; the Verilator build the whole V6 card.
+TB_TOP_SRC := ../tb/tb_top.v ../tb/models/sdcard.v $(TOP_RTL)
+
+$(BUILD)/top/tb_top_m3.vvp: $(TB_TOP_SRC) ../tb/models/sram8.v $(wildcard $(RTL)/*.vh)
+	mkdir -p $(BUILD)/top
+	$(IVERILOG) -s tb_top -Ptb_top.NBLK=8192 -o $@ $(TB_TOP_SRC) ../tb/models/sram8.v
+
+$(BUILD)/vl/tb_top: $(TB_TOP_SRC) ../tb/models/sram8_fast.v $(wildcard $(RTL)/*.vh)
+	mkdir -p $(BUILD)/vl/obj_top
+	$(VL_BUILD:tb_core=tb_top) -Mdir $(BUILD)/vl/obj_top -o tb_top $(TB_TOP_SRC) ../tb/models/sram8_fast.v >$(BUILD)/vl_top.log 2>&1 || (tail -20 $(BUILD)/vl_top.log; exit 1)
+	cp $(BUILD)/vl/obj_top/tb_top $@
+
+top: $(BUILD)/top/tb_top_m3.vvp
+	python3 top_rtl.py
+
+top-date: $(BUILD)/vl/tb_top
+	python3 top_rtl.py --date
 
 clean:
 	rm -rf $(BUILD)

@@ -90,6 +90,13 @@ Things parked on purpose, to pick up when they start to matter. Newest at the bo
     - memsys already decodes by physical address (spec §9), so a BRAM region is a decode change plus a second memory port.
     - The Cmod A7 is only a test platform (decision 50), not the target. The memory layout chosen here serves testing and needn't match the target's.
 
+- **Board bring-up items** (parked 2026-12-14, from step 8; all Claude's notes):
+  - **Confirm the SRAM part and its access time** on the board. The build assumes 10 ns; the decision 50 entry has 8 ns from a third-party copy, not verified. `SRAM_WAIT` and the read budget in `board/cmoda7/README.md` depend on it.
+  - **A faster core clock.** At 100 MHz the setup slack is +0.5 ns. The critical path is MPY through the DSP block to the status flags, so a faster clock needs that path registered (a second MPY cycle) or the DSP's own pipeline registers. The MMCM steps that fit 600 MHz are 120 and 150 MHz.
+  - **Boot from the board's flash.** The bitstream is loaded over JTAG and lost at power-off. Writing it to the Cmod A7's SPI configuration flash would make the board start on its own.
+  - **`tb_core` and `tms99k_top` repeat the same wiring.** `tb_core` needs the trace, the testbench CRU device and the byte-level console, so it keeps its own copy. A change to the system wiring has to be made in both places until they are merged (for example, `tms99k_top` with options for the testbench parts).
+  - **SD card detect** (PmodMicroSD pin 9) is not used. Taking out the card while V6 runs is not handled.
+
 ## Waiting on the user
 
 (nothing at present)

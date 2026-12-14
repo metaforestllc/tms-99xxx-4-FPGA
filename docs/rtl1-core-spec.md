@@ -58,6 +58,7 @@ tms99k_top            (system shell for simulation and later the board)
 
 Board wrapper (not part of the core, decision 50): Cmod A7-35T, 12 MHz oscillator into a clock
 generator for the core clock, SRAM pins, USB-UART pins (the console), Pmod JA (the SD card).
+As built: rtl/tms99k_top.v (the system) and board/cmoda7/cmoda7_top.v (the wrapper); §17.12.
 ```
 
 All modules share `clk` and `rst`. Module boundaries above are a requirement only where an interface is defined in this spec (§4); internal partitioning is the implementer's choice.
@@ -776,4 +777,29 @@ Results:
 - The V6 image (DS50, 154,850 sectors) goes to a 79.3 MB card file in under a second. `verify` passes, and `read` gives back a file identical to the original.
 
 Not yet tested: writing a real SD card through `/dev`. That waits for the board (step 8).
+
+### 17.12 Step 8 of §14: the system top and the Cmod A7 board wrapper (2026-12-14)
+
+| File | What |
+|---|---|
+| `rtl/tms99k_top.v` | The system as one module: the parts `tb_core` connects, with `sdspi` in place of the image-file disk and `con_uart` in place of the byte-level console. Vendor-neutral; the pins are the SRAM triple, the UART, the SPI pins, the LOAD input, and status for lights. `tb_core` keeps its own copy of the wiring (it needs the trace and the testbench devices) |
+| `board/cmoda7/cmoda7_top.v`, `cmoda7.xdc` | Board wrapper: MMCM (12 MHz × 50 / (600 / `CORE_MHZ`)), reset, LOAD on btn1, SRAM data pins, lights. Timing parameters computed from `CORE_MHZ` |
+| `board/cmoda7/build.tcl`, `build.sh`, `program.tcl` | Vivado non-project build and JTAG load (decision 55) |
+| `tb/tb_top.v`, `sim/top_rtl.py`, `make top`, `make top-date` | `tms99k_top` on pin-level models: the SRAM model, the SD card model loaded from a card written by `tools/sdimg.py`, and a bit-level UART |
+| `tb/tb_board.v`, `board/cmoda7/netlist_sim.sh` | The routed design's functional netlist (`write_verilog -mode funcsim`) in xsim, booting from the card until "Mem." |
+| `board/cmoda7/README.md` | Build, load, wiring, lights, timing results |
+
+Choices (Claude's proposals):
+- **The system stays in reset until the SD card is up.** The first pin-level run hung in the boot ROM at >FCD8. The ROM's first disk command (restore) ran while `sdspi` was still starting the card, so `disk` answered "unit not there" (unit 0 exists only while `g_ok`). The ROM then waited for an attention bit that never came. With the image-file disk, `g_ok` was high from the first clock, so the simulations never showed this. Now everything but `sdspi` is held in reset until `sdspi` is ready (header read) or has failed.
+- **Core clock 100 MHz** for the first board build; the SRAM gets 3 clocks per byte cycle.
+- **SD card wiring:** the PmodMicroSD pinout on JA1–JA4.
+- **Pin timing:** the SRAM, UART, SD and button pins are false paths in the XDC, since their protocols are many clocks long. The SRAM address and strobe registers are in the I/O blocks. The SRAM read budget is checked by hand from `report_datasheet` (`board/cmoda7/README.md`).
+
+Results:
+- `make top` (Icarus) passes. The card is started over SPI, the header and 5 sectors are read, boot10a hands over to uboot, and uboot enters the Unix loader at >8000 after 634,763 clocks. The SRAM and card models report no violations. The Verilator build gives the same result, to within one clock.
+- `make top-date` (Verilator) passes. V6 boots to `Year:` on the UART pin after 139,245,400 clocks (1.39 s at 100 MHz), with 258 card reads and 14 writes.
+- Vivado 2022.2 at 100 MHz meets timing: setup +0.506 ns (the critical path is MPY through the DSP block to the flags), hold +0.036 ns. It uses 4,111 LUTs (20%), 2,439 registers, one RAMB18 (the console FIFO) and 4 DSPs. There are no critical warnings; the DRC warnings are DSP pipelining advice only. SRAM read budget: 11.1 ns to the pins + 10 ns access + 3.4 ns set-up = 24.5 ns, against 30 ns.
+- Netlist simulation (`netlist_sim.sh`): running at the time of this commit. After 10 ms of board time, the routed netlist had started the card, read the volume header (LED 2 on) and made 13 card reads. The result will be recorded here.
+
+Not yet done: a run on the board (no board was connected).
 

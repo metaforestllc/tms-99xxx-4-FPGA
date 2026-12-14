@@ -1,0 +1,256 @@
+`timescale 1ns / 1ps
+`default_nettype none
+// tms99k_top.v - the RTL 1 system (docs/rtl1-core-spec.md §3): the core, the
+// 990 segment mapper, memsys with the SRAM wrapper and the boot ROM, crusys,
+// intctl, the real-time clock, the TMS9902 console with its UART bridge, and
+// the disk controller on an SD card in SPI mode.
+//
+// Vendor-neutral: the board wrapper (board/cmoda7/) supplies the clock and
+// a synchronous reset, resolves the SRAM data pins (an _o/_i/_oe triple)
+// and synchronises nothing else: uart_rxd is synchronised in con_uart, and
+// sd_miso is sampled by sdspi on its own SCLK schedule.
+//
+// The same parts as tb/tb_core.v, which keeps its own copy of this wiring
+// because it needs the byte-level console, the image-file disk and the
+// trace. Interrupt levels: real-time clock 5, console 8, disk 13 (spec §6.4).
+//
+// Parameters (spec §3.1; the board wrapper computes them from its clock):
+//   SRAM_WAIT     clocks per SRAM byte cycle
+//   RTC_DIV       clocks per real-time-clock tick (120 Hz on hardware)
+//   UART_DIV      clocks per console bit (clock / baud rate)
+//   TIM_UNIT      clocks per 9902 interval-timer unit (64 us on a 990/10A)
+//   RX_HOLD       9902: clocks before an unread character is released
+//   SD_SLOW_HALF  SPI half period during card start-up (<= 400 kHz)
+//   SD_FAST_HALF  SPI half period afterwards
+//   SD_PWRUP      clocks to wait after reset before talking to the card
+//   SD_BASE       card block of the volume header (decisions 52, 53)
+//   BOOTROM_FILE  $readmemh image of the 1 KB boot ROM
+
+module tms99k_top #(
+    parameter integer SRAM_WAIT    = 2,
+    parameter integer RTC_DIV      = 833333,     // 100 MHz / 120
+    parameter integer UART_DIV     = 868,        // 100 MHz / 115200
+    parameter integer TIM_UNIT     = 6400,       // 100 MHz x 64 us
+    parameter integer RX_HOLD      = 1048576,
+    parameter integer SD_SLOW_HALF = 125,        // 100 MHz / 250 = 400 kHz
+    parameter integer SD_FAST_HALF = 5,          // 100 MHz / 10 = 10 MHz
+    parameter integer SD_PWRUP     = 100000,     // 1 ms at 100 MHz
+    parameter [31:0]  SD_BASE      = 32'd0,
+    parameter         BOOTROM_FILE = "boot10a.hex"
+) (
+    input  wire        clk,
+    input  wire        rst,
+    input  wire        nmi_in,          // LOAD (front-panel NMI), rising edge
+    // SRAM, 512K x 8
+    output wire [18:0] sram_a,
+    output wire [7:0]  sram_d_o,
+    input  wire [7:0]  sram_d_i,
+    output wire        sram_d_oe,
+    output wire        sram_ce_n,
+    output wire        sram_oe_n,
+    output wire        sram_we_n,
+    // console, 8N1
+    output wire        uart_txd,
+    input  wire        uart_rxd,
+    // SD card, SPI mode 0
+    output wire        sd_sclk,
+    output wire        sd_mosi,
+    input  wire        sd_miso,
+    output wire        sd_cs_n,
+    // status for lights
+    output wire [15:0] lights,          // front panel >1FE0
+    output wire        cpu_idle,
+    output wire        sd_ready,
+    output wire        sd_failed,
+    output wire        sd_volume,       // a valid volume header was read
+    output wire        disk_busy,       // a block request is in progress
+    output wire        con_rx_ovf,      // pulse: console FIFO overflow
+    output wire        con_rx_ferr      // pulse: console framing error
+);
+
+    // ---------------- reset ----------------
+    // Everything but sdspi stays in reset until sdspi has started the card
+    // and read the volume header (ready), or has given up (failed). The boot
+    // ROM's first disk command (restore, then a wait for attention) would
+    // otherwise meet a unit that isn't there yet and wait for ever. Like a
+    // drive spinning up before the CPU starts. Claude's proposal.
+    wire srst = rst || !(sd_ready || sd_failed);
+
+    // ---------------- core ----------------
+    wire        m_req, m_we, m_byte;
+    wire [15:0] m_la, m_wdata;
+    wire [3:0]  m_kind;
+    wire [1:0]  m_map;
+    wire [15:0] m_rdata;
+    wire        m_ack, m_err, m_tlto;
+    wire        c_req, c_we, c_priv;
+    wire [14:0] c_addr;
+    wire [4:0]  c_cnt;
+    wire [15:0] c_wdata;
+    wire [15:0] c_rdata;
+    wire        c_ack;
+    wire        irq_ack, nmi_ack;
+    wire [3:0]  irq_ack_lvl;
+    wire        err_privop, err_illop, err_map, err_af;
+    wire        ml_we, ml_commit;
+    wire [2:0]  ml_idx;
+    wire [15:0] ml_data;
+    wire [1:0]  ml_file;
+    wire [3:0]  irq_lvl;
+    wire        irq_pend, nmi_pend;
+    wire        dbg_start, dbg_retire;
+    wire [15:0] dbg_pc, dbg_ir, dbg_wp, dbg_st;
+    wire [15:0] errbits;
+    wire [15:0] metareg;
+    wire        err_irq;
+
+    core u_core (
+        .clk(clk), .rst(srst),
+        .m_req(m_req), .m_we(m_we), .m_byte(m_byte), .m_la(m_la), .m_wdata(m_wdata),
+        .m_kind(m_kind), .m_map(m_map), .m_rdata(m_rdata), .m_ack(m_ack), .m_err(m_err),
+        .m_tlto(m_tlto), .c_req(c_req), .c_we(c_we), .c_addr(c_addr), .c_cnt(c_cnt), .c_wdata(c_wdata),
+        .c_priv(c_priv), .c_rdata(c_rdata), .c_ack(c_ack),
+        .irq_lvl(irq_lvl), .irq_pend(irq_pend), .nmi_pend(nmi_pend),
+        .irq_ack(irq_ack), .irq_ack_lvl(irq_ack_lvl), .nmi_ack(nmi_ack), .err_irq(err_irq),
+        .err_privop(err_privop), .err_illop(err_illop), .err_map(err_map), .err_af(err_af),
+        .meta_cruin990(metareg[0]),
+        .ml_we(ml_we), .ml_idx(ml_idx), .ml_data(ml_data), .ml_commit(ml_commit),
+        .ml_file(ml_file), .idle(cpu_idle),
+        .dbg_start(dbg_start), .dbg_retire(dbg_retire), .dbg_pc(dbg_pc), .dbg_ir(dbg_ir),
+        .dbg_wp(dbg_wp), .dbg_st(dbg_st));
+
+    // ---------------- mapper ----------------
+    wire [20:0] pa;
+    wire        perr, tpcs;
+    wire        men_we, men_d;
+    wire        map_en;
+    wire [15:0] map_rd;
+
+    mapper u_map (
+        .clk(clk), .rst(srst), .la(m_la), .mf(m_map), .pa(pa), .err(perr), .tpcs(tpcs),
+        .men_we(men_we), .men_d(men_d), .map_en(map_en),
+        .ld_we(ml_we), .ld_idx(ml_idx), .ld_data(ml_data),
+        .ld_commit(ml_commit), .ld_file(ml_file),
+        .rd_file(2'd0), .rd_idx(3'd0), .rd_data(map_rd));
+
+    wire xi_idle, xi_rset, xi_ckon, xi_ckof, xi_lrex;
+
+    // ---------------- memsys ----------------
+    wire        tl_timeout;
+    wire        d_req, d_we;
+    wire [8:0]  d_wa;
+    wire [15:0] d_wdata;
+    wire [15:0] d_rdata;
+    wire        d_ack, d_nodev;
+    wire        dma_req, dma_we, dma_ack, dma_tlto;
+    wire [20:0] dma_pa;
+    wire [15:0] dma_wdata, dma_rdata;
+
+    memsys #(.SRAM_WAIT(SRAM_WAIT), .BOOTROM_FILE(BOOTROM_FILE)) u_ms (
+        .clk(clk), .rst(srst),
+        .m_req(m_req), .m_we(m_we), .m_lock(m_kind == 4'd3), .m_wdata(m_wdata),
+        .pa(pa), .perr(perr),
+        .m_rdata(m_rdata), .m_ack(m_ack), .m_err(m_err), .m_tlto(m_tlto),
+        .tl_timeout(tl_timeout),
+        .x_req(dma_req), .x_we(dma_we), .x_pa(dma_pa), .x_wdata(dma_wdata),
+        .x_rdata(dma_rdata), .x_ack(dma_ack), .x_tlto(dma_tlto),
+        .d_req(d_req), .d_we(d_we), .d_wa(d_wa), .d_wdata(d_wdata),
+        .d_rdata(d_rdata), .d_ack(d_ack), .d_nodev(d_nodev),
+        .sram_a(sram_a), .sram_d_o(sram_d_o), .sram_d_i(sram_d_i), .sram_d_oe(sram_d_oe),
+        .sram_ce_n(sram_ce_n), .sram_oe_n(sram_oe_n), .sram_we_n(sram_we_n));
+
+    // ---------------- disk controller on the SD card ----------------
+    wire        g_ok;
+    wire [10:0] g_cyls;
+    wire [4:0]  g_heads;
+    wire [7:0]  g_spt;
+    wire [9:0]  g_ovh;
+    wire        b_req, b_we, b_rvalid, b_rready, b_wvalid, b_wready, b_done, b_err;
+    wire [31:0] b_lba;
+    wire [15:0] b_rdata, b_wdata;
+    wire        dsk_irq;
+    wire        card_hc;
+
+    disk u_dsk (
+        .clk(clk), .rst(srst), .rst_io(xi_rset),
+        .g_ok(g_ok), .g_cyls(g_cyls), .g_heads(g_heads), .g_spt(g_spt), .g_ovh(g_ovh),
+        .d_req(d_req), .d_we(d_we), .d_wa(d_wa), .d_wdata(d_wdata),
+        .d_rdata(d_rdata), .d_ack(d_ack), .d_nodev(d_nodev),
+        .x_req(dma_req), .x_we(dma_we), .x_pa(dma_pa), .x_wdata(dma_wdata),
+        .x_rdata(dma_rdata), .x_ack(dma_ack),
+        .b_req(b_req), .b_we(b_we), .b_lba(b_lba), .b_rvalid(b_rvalid), .b_rdata(b_rdata),
+        .b_rready(b_rready), .b_wvalid(b_wvalid), .b_wdata(b_wdata), .b_wready(b_wready),
+        .b_done(b_done), .b_err(b_err), .irq(dsk_irq));
+
+    sdspi #(.SLOW_HALF(SD_SLOW_HALF), .FAST_HALF(SD_FAST_HALF), .PWRUP_CLKS(SD_PWRUP)) u_sd (
+        .clk(clk), .rst(rst), .base(SD_BASE), .ready(sd_ready), .failed(sd_failed),
+        .card_hc(card_hc),
+        .g_ok(g_ok), .g_cyls(g_cyls), .g_heads(g_heads), .g_spt(g_spt), .g_ovh(g_ovh),
+        .b_req(b_req), .b_we(b_we), .b_lba(b_lba), .b_rvalid(b_rvalid), .b_rdata(b_rdata),
+        .b_rready(b_rready), .b_wvalid(b_wvalid), .b_wdata(b_wdata), .b_wready(b_wready),
+        .b_done(b_done), .b_err(b_err),
+        .sd_sclk(sd_sclk), .sd_mosi(sd_mosi), .sd_miso(sd_miso), .sd_cs_n(sd_cs_n));
+
+    assign sd_volume = g_ok;
+    assign disk_busy = b_req;
+
+    // ---------------- CRU ----------------
+    wire        wb_we, wb_d;
+    wire [14:0] wb_addr;
+    wire [15:0] x_rdata;
+    wire        cru_rd;
+
+    crusys u_cru (
+        .clk(clk), .rst(srst),
+        .c_req(c_req), .c_we(c_we), .c_addr(c_addr), .c_cnt(c_cnt), .c_wdata(c_wdata),
+        .c_priv(c_priv), .c_rdata(c_rdata), .c_ack(c_ack),
+        .err_privop(err_privop), .err_illop(err_illop), .err_map(err_map), .err_af(err_af),
+        .err_tlto(tl_timeout), .err_irq(err_irq), .errbits(errbits),
+        .men_we(men_we), .men_d(men_d), .map_en(map_en),
+        .panel_lights(lights), .meta(metareg),
+        .xi_idle(xi_idle), .xi_rset(xi_rset), .xi_ckon(xi_ckon), .xi_ckof(xi_ckof),
+        .xi_lrex(xi_lrex),
+        .wb_we(wb_we), .wb_addr(wb_addr), .wb_d(wb_d), .x_rdata(x_rdata), .rd_stb(cru_rd));
+
+    // ---------------- real-time clock ----------------
+    wire rtc_req, rtc_en;
+    rtclock #(.DIV(RTC_DIV), .LEVEL(4'd5)) u_rtc (
+        .clk(clk), .rst(srst), .ckon(xi_ckon), .ckof(xi_ckof), .rset(xi_rset),
+        .irq_ack(irq_ack), .irq_ack_lvl(irq_ack_lvl), .req(rtc_req), .enabled(rtc_en));
+
+    // ---------------- console ----------------
+    wire       con_irq, con_tx_valid, con_tx_ready, con_rx_valid, con_rx_ready;
+    wire [7:0] con_tx_byte, con_rx_byte;
+
+    tms9902 #(.BASE(15'h0B80), .TIM_UNIT(TIM_UNIT), .RX_HOLD(RX_HOLD)) u_con (
+        .clk(clk), .rst(srst), .rst_io(xi_rset),
+        .wb_we(wb_we), .wb_addr(wb_addr), .wb_d(wb_d), .c_addr(c_addr), .rd_stb(cru_rd),
+        .rd_cnt(c_cnt), .x_rdata(x_rdata),
+        .irq(con_irq),
+        .tx_valid(con_tx_valid), .tx_byte(con_tx_byte), .tx_ready(con_tx_ready),
+        .rx_valid(con_rx_valid), .rx_byte(con_rx_byte), .rx_ready(con_rx_ready));
+
+    con_uart #(.CLKS_PER_BIT(UART_DIV)) u_uart (
+        .clk(clk), .rst(srst),
+        .tx_valid(con_tx_valid), .tx_byte(con_tx_byte), .tx_ready(con_tx_ready),
+        .rx_valid(con_rx_valid), .rx_byte(con_rx_byte), .rx_ready(con_rx_ready),
+        .rx_ferr(con_rx_ferr), .rx_ovf(con_rx_ovf),
+        .txd(uart_txd), .rxd(uart_rxd));
+
+    // ---------------- interrupts ----------------
+    wire [15:1] ireq = ({14'd0, rtc_req} << 4)       // level 5
+                     | ({14'd0, con_irq} << 7)       // level 8
+                     | ({14'd0, dsk_irq} << 12);     // level 13
+    intctl u_ic (
+        .clk(clk), .rst(srst), .req(ireq), .nmi_in(nmi_in), .nmi_ack(nmi_ack),
+        .irq_lvl(irq_lvl), .irq_pend(irq_pend), .nmi_pend(nmi_pend));
+
+    // Outputs of the parts that the system doesn't use (debug, trace, and
+    // status kept for later); the name keeps Verilator's unused check quiet.
+    wire unused_ok = &{1'b0, m_byte, dbg_start, dbg_retire, dbg_pc, dbg_ir, dbg_wp, dbg_st,
+                       errbits, metareg[15:1], tpcs, map_rd, xi_idle, xi_lrex, dma_tlto,
+                       card_hc, rtc_en};
+
+endmodule
+
+`default_nettype wire

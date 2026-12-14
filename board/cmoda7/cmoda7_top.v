@@ -1,0 +1,170 @@
+`timescale 1ns / 1ps
+`default_nettype none
+// cmoda7_top.v - board wrapper for the Digilent Cmod A7-35T (decision 50;
+// docs/rtl1-core-spec.md §3, §14 step 8). Not part of the core: this is the
+// one file that uses Xilinx primitives (MMCME2_BASE, BUFG).
+//
+// Clock: the 12 MHz oscillator into an MMCM, VCO 600 MHz (x 50), divided by
+// 600 / CORE_MHZ for the core clock. CORE_MHZ must divide 600 into a
+// divider from 2 to 128 in steps of 0.125 (50, 60, 75, 80, 100, 120, 150...).
+// The system's timing parameters are computed from CORE_MHZ:
+//   SRAM_WAIT  ceil(CORE_MHZ x 22 ns / 1000): 10 ns SRAM access plus about
+//              12 ns for the FPGA's output and input pads and the board
+//   RTC_DIV    120 Hz real-time clock (decision 41)
+//   UART_DIV   115,200 baud on the USB-UART
+//   TIM_UNIT   64 us per 9902 timer unit
+//   SD         start-up at <= 400 kHz, then CORE_MHZ / (2 x ceil(CORE_MHZ / 20)),
+//              10 MHz or a little less, gentle on Pmod wiring
+//
+// Reset: held while the MMCM is not locked or btn[0] is pressed, and for
+// 2^16 clocks after both are released; synchronous to the core clock.
+// btn[1] is LOAD: a debounced press is a rising edge on the NMI input (the
+// 990 front-panel LOAD switch).
+//
+// SD card on Pmod JA, Digilent PmodMicroSD pinout (Claude's choice):
+//   JA1 CS, JA2 MOSI, JA3 MISO (pulled up), JA4 SCLK; JA7-JA10 unused.
+//
+// Lights:
+//   led[0]   heartbeat: the core clock runs and reset is over
+//   led[1]   SD card: on = volume header read; slow blink = card ready but
+//            no valid header; fast blink = card start-up failed; off =
+//            starting up
+//   RGB      active low; blue = disk transfer, green = core in IDLE,
+//            red = console input dropped (FIFO full or framing error);
+//            each event is stretched to about 1/20 s so it can be seen
+
+module cmoda7_top #(
+    parameter integer CORE_MHZ     = 100,
+    parameter         BOOTROM_FILE = "boot10a.hex",
+    parameter [31:0]  SD_BASE      = 32'd0
+) (
+    input  wire        sysclk,
+    input  wire [1:0]  btn,
+    output wire [1:0]  led,
+    output wire        led0_r,
+    output wire        led0_g,
+    output wire        led0_b,
+    input  wire        uart_txd_in,     // from the host
+    output wire        uart_rxd_out,    // to the host
+    output wire [18:0] MemAdr,
+    inout  wire [7:0]  MemDB,
+    output wire        RamCEn,
+    output wire        RamOEn,
+    output wire        RamWEn,
+    output wire        sd_cs_n,         // JA1
+    output wire        sd_mosi,         // JA2
+    input  wire        sd_miso,         // JA3
+    output wire        sd_sclk          // JA4
+);
+
+    localparam integer SRAM_WAIT = (CORE_MHZ * 22 + 999) / 1000;
+    localparam integer RTC_DIV   = (CORE_MHZ * 1000000) / 120;
+    localparam integer UART_DIV  = (CORE_MHZ * 1000000 + 57600) / 115200;
+    localparam integer TIM_UNIT  = CORE_MHZ * 64;
+    localparam integer SD_SLOW   = (CORE_MHZ * 10 + 7) / 8;     // half period, <= 400 kHz
+    localparam integer SD_FAST   = (CORE_MHZ + 19) / 20;        // half period, <= 10 MHz
+    localparam integer SD_PWRUP  = CORE_MHZ * 1000;             // 1 ms
+    localparam real    MMCM_DIV  = 600.0 / CORE_MHZ;
+
+    // ---------------- clock ----------------
+    wire clk_fb, clk_mmcm, clk, locked;
+
+    MMCME2_BASE #(
+        .CLKIN1_PERIOD(83.333),
+        .DIVCLK_DIVIDE(1),
+        .CLKFBOUT_MULT_F(50.0),
+        .CLKOUT0_DIVIDE_F(MMCM_DIV)
+    ) u_mmcm (
+        .CLKIN1(sysclk), .CLKFBIN(clk_fb), .CLKFBOUT(clk_fb), .CLKFBOUTB(),
+        .CLKOUT0(clk_mmcm), .CLKOUT0B(), .CLKOUT1(), .CLKOUT1B(), .CLKOUT2(), .CLKOUT2B(),
+        .CLKOUT3(), .CLKOUT3B(), .CLKOUT4(), .CLKOUT5(), .CLKOUT6(),
+        .LOCKED(locked), .PWRDWN(1'b0), .RST(1'b0));
+
+    BUFG u_bufg (.I(clk_mmcm), .O(clk));
+
+    // ---------------- reset and buttons ----------------
+    reg [2:0]  b0_s = 3'b000, b1_s = 3'b000;      // synchronisers
+    reg [15:0] rcnt = 16'd0;
+    reg        rst  = 1'b1;
+
+    always @(posedge clk) begin
+        b0_s <= {b0_s[1:0], btn[0]};
+        b1_s <= {b1_s[1:0], btn[1]};
+    end
+
+    // locked is asynchronous to clk only while it falls; it is sampled
+    // through the same kind of synchroniser
+    reg [1:0] lk_s = 2'b00;
+    always @(posedge clk) lk_s <= {lk_s[0], locked};
+
+    always @(posedge clk) begin
+        if (!lk_s[1] || b0_s[2]) begin
+            rcnt <= 16'd0;
+            rst  <= 1'b1;
+        end else if (rcnt != 16'hFFFF) begin
+            rcnt <= rcnt + 16'd1;
+        end else begin
+            rst  <= 1'b0;
+        end
+    end
+
+    // LOAD: btn[1] must stay at its new level for about 10 ms
+    localparam integer DEB = CORE_MHZ * 10000;
+    reg [23:0] dcnt = 24'd0;
+    reg        load = 1'b0;
+    always @(posedge clk) begin
+        if (b1_s[2] == load)
+            dcnt <= 24'd0;
+        else if (dcnt == DEB - 1) begin
+            dcnt <= 24'd0;
+            load <= b1_s[2];
+        end else
+            dcnt <= dcnt + 24'd1;
+    end
+
+    // ---------------- system ----------------
+    wire [7:0]  sram_d_o;
+    wire        sram_d_oe;
+    wire [15:0] lights;
+    wire        cpu_idle, sd_ready, sd_failed, sd_volume, disk_busy, rx_ovf, rx_ferr;
+
+    tms99k_top #(
+        .SRAM_WAIT(SRAM_WAIT), .RTC_DIV(RTC_DIV), .UART_DIV(UART_DIV), .TIM_UNIT(TIM_UNIT),
+        .SD_SLOW_HALF(SD_SLOW), .SD_FAST_HALF(SD_FAST), .SD_PWRUP(SD_PWRUP),
+        .SD_BASE(SD_BASE), .BOOTROM_FILE(BOOTROM_FILE)
+    ) u_sys (
+        .clk(clk), .rst(rst), .nmi_in(load),
+        .sram_a(MemAdr), .sram_d_o(sram_d_o), .sram_d_i(MemDB), .sram_d_oe(sram_d_oe),
+        .sram_ce_n(RamCEn), .sram_oe_n(RamOEn), .sram_we_n(RamWEn),
+        .uart_txd(uart_rxd_out), .uart_rxd(uart_txd_in),
+        .sd_sclk(sd_sclk), .sd_mosi(sd_mosi), .sd_miso(sd_miso), .sd_cs_n(sd_cs_n),
+        .lights(lights), .cpu_idle(cpu_idle), .sd_ready(sd_ready), .sd_failed(sd_failed),
+        .sd_volume(sd_volume), .disk_busy(disk_busy),
+        .con_rx_ovf(rx_ovf), .con_rx_ferr(rx_ferr));
+
+    // the SRAM data pins: the only tri-states in the design
+    assign MemDB = sram_d_oe ? sram_d_o : 8'hzz;
+
+    // ---------------- lights ----------------
+    reg [26:0] hb = 27'd0;
+    always @(posedge clk) hb <= rst ? 27'd0 : hb + 27'd1;
+
+    localparam integer STRETCH = CORE_MHZ * 50000;     // 50 ms
+    reg [22:0] s_dsk = 0, s_idl = 0, s_err = 0;
+    always @(posedge clk) begin
+        s_dsk <= disk_busy          ? STRETCH[22:0] : (s_dsk != 0 ? s_dsk - 23'd1 : 23'd0);
+        s_idl <= cpu_idle           ? STRETCH[22:0] : (s_idl != 0 ? s_idl - 23'd1 : 23'd0);
+        s_err <= (rx_ovf | rx_ferr) ? STRETCH[22:0] : (s_err != 0 ? s_err - 23'd1 : 23'd0);
+    end
+
+    assign led[0] = !rst && hb[26];
+    assign led[1] = sd_volume ? 1'b1 : sd_failed ? hb[23] : sd_ready ? hb[25] : 1'b0;
+    assign led0_b = !(s_dsk != 0);
+    assign led0_g = !(s_idl != 0);
+    assign led0_r = !(s_err != 0);
+
+    wire unused_ok = &{1'b0, lights};
+
+endmodule
+
+`default_nettype wire

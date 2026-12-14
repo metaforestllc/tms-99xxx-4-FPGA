@@ -8,3 +8,5 @@ boot10a/boot10a.hex
 *.log
 __pycache__/
 sim/build/
+board/*/build/
+.Xil/
