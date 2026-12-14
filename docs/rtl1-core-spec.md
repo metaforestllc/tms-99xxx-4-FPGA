@@ -801,5 +801,5 @@ Results:
 - Vivado 2022.2 at 100 MHz meets timing: setup +0.506 ns (the critical path is MPY through the DSP block to the flags), hold +0.036 ns. It uses 4,111 LUTs (20%), 2,439 registers, one RAMB18 (the console FIFO) and 4 DSPs. There are no critical warnings; the DRC warnings are DSP pipelining advice only. SRAM read budget: 11.1 ns to the pins + 10 ns access + 3.4 ns set-up = 24.5 ns, against 30 ns.
 - Netlist simulation (`board/cmoda7/netlist_sim.sh`, `tb/tb_board.v`): PASS. The routed 100 MHz netlist, run in xsim from a 12 MHz `sysclk` on the board pins with the V6 card on the SD pins, printed "Mem." on the UART pin after 116.5 ms of board time: 142 card reads, no writes, no card or SRAM violations. The simulation took 2 h 29 min. This checks the synthesized logic (the boot ROM folded into LUTs, the MMCM, the reset hold, the SRAM data pins) but not the timing, which the static timing report covers.
 
-Not yet done: a run on the board (no board was connected).
+First run on the board (2026-12-14): the 100 MHz bitstream, loaded over JTAG, booted V6 from the SD card (written with `tools/sdimg.py`) to the date prompt: `Mem........512KB`, `Initialize Date/Time`, `Year:` on `/dev/ttyUSB1` at 115,200 baud. Not yet done on the board: answering the prompts and running V6 further.
 

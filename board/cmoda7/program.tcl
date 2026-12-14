@@ -7,6 +7,6 @@ open_hw_target
 set dev [lindex [get_hw_devices xc7a35t*] 0]
 current_hw_device $dev
 set_property PROGRAM.FILE $bit $dev
-program_device $dev
+program_hw_devices $dev
 puts "PROGRAM: loaded $bit"
 close_hw_manager
