@@ -695,3 +695,18 @@ Not yet: `sdspi` is not connected to `disk` in a system testbench. System simula
 
 Still to come in step 6: the host tool that writes a sim990 image onto a raw card in this layout (decisions 52 and 53).
 
+### 17.9 V6 to the date prompt, and a Verilator build (2026-12-13)
+
+| File | What |
+|---|---|
+| `tb/models/sram8_fast.v` | Untimed two-state SRAM, used by `tb_core` under Verilator (`` `ifdef VERILATOR ``) |
+| `sim/Makefile` | `make vl` (Verilator builds `build/vl/tb_core`, `tb_core_w3`, `tb_core_v6`), `make vl-tests` |
+| `sim/v6_to_date.py` | Runs on the Verilator build by default (`--icarus` for the other) |
+
+Results:
+- **V6 boots on the RTL to the date prompt** (`Mem........512KB`, `Initialize Date/Time`, `Year:`) after 2,341,186 instructions and 95,075,747 clocks. It read 257 sectors and wrote 14, and the error register showed no errors. That took 34 minutes on Icarus and 2 minutes 10 seconds on Verilator.
+- The Verilator build runs about 16 times faster. It gives the same instruction and clock counts as Icarus on every test, and the same final state on the V6 run.
+- The first V6 comparison differed by one clock at the stop. That was a race in the testbench: the console tail was written with a blocking assignment and read in the run loop in the same time step. Since the fix both simulators stop on the same clock.
+- All differential tests, M2, M3 and the RTL-only tests pass on both builds.
+
+Limits of the Verilator build: two-state (no X), and no SRAM timing checks; the Icarus builds keep both.

@@ -15,7 +15,7 @@ import os, re, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
-from core_diff import build_rom  # noqa: E402
+from core_diff import build_rom, simcmd  # noqa: E402
 
 # Expected records with CRUIN990 = 0 (the 10A state of the metaregister).
 #        name  saved PC  saved ST  error   probe    what the probe is
@@ -44,7 +44,7 @@ def main():
         sys.exit("privtest_rtl: HANG not found in the listing")
     hang = int(m.group(1), 16)
     dumpf = os.path.join(out, "rtl.dump")
-    r = subprocess.run(["vvp", "-n", vvp, "+rom=" + hexf, "+dump=" + dumpf,
+    r = subprocess.run(simcmd(vvp) + ["+rom=" + hexf, "+dump=" + dumpf,
                         "+dumplo=01FC", "+dumpwords=32", "+stoppc=%04X" % hang],
                        capture_output=True, text=True)
     open(os.path.join(out, "rtl.log"), "w").write(r.stdout + r.stderr)

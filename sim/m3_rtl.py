@@ -15,10 +15,12 @@ import os, re, shutil, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+from core_diff import simcmd  # noqa: E402
 
 
 def run(vvp, rom, disk, stoppc, dump):
-    args = ["vvp", "-n", vvp, "+rom=" + rom, "+disk=" + disk, "+stoppc=%04X" % stoppc,
+    args = simcmd(vvp) + ["+rom=" + rom, "+disk=" + disk, "+stoppc=%04X" % stoppc,
             "+maxcycles=2000000", "+dump=" + dump, "+dumplo=0080", "+dumpwords=16"]
     r = subprocess.run(args, capture_output=True, text=True)
     summary = [l[len("tb_core: "):] for l in r.stdout.splitlines() if l.startswith("tb_core:")]

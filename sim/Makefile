@@ -9,6 +9,8 @@
 #   make m3       boot10a loads uboot from the V6 disk image on the RTL (M3)
 #   python3 v6_to_date.py  boot V6 on the RTL until "Year:"; log in build/v6run/run.log
 #   make rtl-tests  sw/rtl tests, RTL only, checked against their EXPECT lines
+#   make vl       Verilator builds of tb_core (build/vl/: tb_core, tb_core_w3, tb_core_v6)
+#   make vl-tests core, core-waits, m2, m3 and rtl-tests on the Verilator builds
 #   make clean
 
 RTL   := ../rtl
@@ -37,7 +39,7 @@ CORE_RTL     := $(RTL)/core.v $(RTL)/alu.v $(RTL)/jcond.v $(RTL)/muldiv.v
 CORE_TESTS   := $(sort $(wildcard ../sw/core/t_*.asm))
 RTL_TESTS    := $(sort $(wildcard ../sw/rtl/t_*.asm))
 
-.PHONY: all check unit lint core core-waits m2 m3 rtl-tests clean $(UNITS)
+.PHONY: all check unit lint core core-waits m2 m3 rtl-tests vl vl-tests clean $(UNITS)
 
 all: check
 
@@ -95,6 +97,40 @@ m3: $(BUILD)/tb_core.vvp
 rtl-tests: $(BUILD)/tb_core.vvp $(BUILD)/tb_core_w3.vvp
 	python3 rtl_expect.py $(RTL_TESTS)
 	python3 rtl_expect.py --waits $(RTL_TESTS)
+
+# Verilator builds of the same testbench: about 16 times faster than Icarus,
+# for long runs (V6). Two-state, and the SRAM model is untimed
+# (sram8_fast.v), so X propagation and SRAM timing are checked only in the
+# Icarus builds. Each build has its own object directory.
+VL_SRC   := $(filter-out ../tb/models/sram8.v,$(TB_CORE_SRC)) ../tb/models/sram8_fast.v
+VL_BUILD := verilator --binary --timing -O3 -Wno-fatal -Wno-lint -Wno-style -j 0 \
+            --top-module tb_core -I$(RTL)
+VL_BINS  := $(BUILD)/vl/tb_core $(BUILD)/vl/tb_core_w3 $(BUILD)/vl/tb_core_v6
+
+vl: $(VL_BINS)
+
+$(BUILD)/vl/tb_core: $(VL_SRC) $(wildcard $(RTL)/*.vh)
+	mkdir -p $(BUILD)/vl/obj_core
+	$(VL_BUILD) -Mdir $(BUILD)/vl/obj_core -o tb_core $(VL_SRC) >$(BUILD)/vl_core.log 2>&1 || (tail -20 $(BUILD)/vl_core.log; exit 1)
+	cp $(BUILD)/vl/obj_core/tb_core $@
+
+$(BUILD)/vl/tb_core_w3: $(VL_SRC) $(wildcard $(RTL)/*.vh)
+	mkdir -p $(BUILD)/vl/obj_w3
+	$(VL_BUILD) -GSRAM_WAIT=3 -Mdir $(BUILD)/vl/obj_w3 -o tb_core_w3 $(VL_SRC) >$(BUILD)/vl_w3.log 2>&1 || (tail -20 $(BUILD)/vl_w3.log; exit 1)
+	cp $(BUILD)/vl/obj_w3/tb_core_w3 $@
+
+$(BUILD)/vl/tb_core_v6: $(VL_SRC) $(wildcard $(RTL)/*.vh)
+	mkdir -p $(BUILD)/vl/obj_v6
+	$(VL_BUILD) -GRTC_DIV=100000 -Mdir $(BUILD)/vl/obj_v6 -o tb_core_v6 $(VL_SRC) >$(BUILD)/vl_v6.log 2>&1 || (tail -20 $(BUILD)/vl_v6.log; exit 1)
+	cp $(BUILD)/vl/obj_v6/tb_core_v6 $@
+
+vl-tests: $(VL_BINS)
+	python3 core_diff.py --vvp $(BUILD)/vl/tb_core $(CORE_TESTS)
+	python3 core_diff.py --vvp $(BUILD)/vl/tb_core_w3 $(CORE_TESTS)
+	python3 privtest_rtl.py --vvp $(BUILD)/vl/tb_core
+	python3 m3_rtl.py --vvp $(BUILD)/vl/tb_core
+	python3 rtl_expect.py --vvp $(BUILD)/vl/tb_core $(RTL_TESTS)
+	python3 rtl_expect.py --vvp $(BUILD)/vl/tb_core_w3 $(RTL_TESTS)
 
 clean:
 	rm -rf $(BUILD)

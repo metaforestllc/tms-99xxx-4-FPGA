@@ -6,8 +6,12 @@ Usage (from anywhere): python3 sim/v6_to_date.py [options]
   --maxcycles N     give up after N clocks (default 3000000000)
   --progress N      a status line every N clocks (default 50000000)
   --image FILE      V6 disk image (default $V6DISK, else ~/ti990/v6/v6unix.dsk)
-  --vvp FILE        testbench (default sim/build/tb_core_v6.vvp, built if
-                    missing: clock tick every 100000 clocks, 120 Hz at 12 MHz)
+  --icarus          use the Icarus build (sim/build/tb_core_v6.vvp) instead of
+                    the Verilator one (sim/build/vl/tb_core_v6), which is about
+                    16 times faster and the default when verilator is on PATH
+  --vvp FILE        another testbench (.vvp for Icarus, else a binary)
+Both builds have the clock tick every 100000 clocks (120 Hz at 12 MHz) and
+are brought up to date with make before the run.
 
 Runs boot10a with a copy of the image (sim/build/v6run/v6.dsk). Progress
 and console output go to the terminal as the run goes (the console also to
@@ -22,6 +26,8 @@ import argparse, os, shutil, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+from core_diff import simcmd  # noqa: E402
 
 
 def main():
@@ -30,14 +36,19 @@ def main():
     ap.add_argument("--maxcycles", type=int, default=3000000000)
     ap.add_argument("--progress", type=int, default=50000000)
     ap.add_argument("--image", default=os.environ.get("V6DISK", os.path.expanduser("~/ti990/v6/v6unix.dsk")))
-    ap.add_argument("--vvp", default=os.path.join(HERE, "build", "tb_core_v6.vvp"))
+    ap.add_argument("--icarus", action="store_true")
+    ap.add_argument("--vvp")
     a = ap.parse_args()
     if len(a.stop.encode()) > 16 or " " in a.stop:
         sys.exit("--stop: at most 16 characters, no spaces")
     if not os.path.exists(a.image):
         sys.exit("no V6 disk image at %s (tools/setup-toolchain.sh --v6 builds it)" % a.image)
-    if not os.path.exists(a.vvp):
-        subprocess.run(["make", "-C", HERE, os.path.relpath(a.vvp, HERE)], check=True)
+    if not a.vvp:
+        vl = shutil.which("verilator") and not a.icarus
+        a.vvp = os.path.join(HERE, "build", "vl", "tb_core_v6") if vl else \
+            os.path.join(HERE, "build", "tb_core_v6.vvp")
+        subprocess.run(["make", "-s", "-C", HERE, os.path.relpath(a.vvp, HERE)], check=True,
+                       stdout=subprocess.DEVNULL)
 
     out = os.path.join(HERE, "build", "v6run")
     os.makedirs(out, exist_ok=True)
@@ -48,7 +59,7 @@ def main():
     rev = subprocess.run(["git", "-C", REPO, "describe", "--always", "--dirty"],
                          capture_output=True, text=True).stdout.strip()
 
-    args = ["vvp", "-n", a.vvp, "+rom=" + os.path.join(REPO, "boot10a", "boot10a.hex"),
+    args = simcmd(a.vvp) + ["+rom=" + os.path.join(REPO, "boot10a", "boot10a.hex"),
             "+disk=" + disk, "+conout=" + con, "+stopstr=" + a.stop,
             "+maxcycles=%d" % a.maxcycles, "+progress=%d" % a.progress]
     t0 = time.time()
@@ -90,7 +101,8 @@ def main():
         result = "FAIL: no summary from the testbench"
     with open(log, "w") as f:
         f.write("RESULT %s\n" % result)
-        f.write("wall %.0fs  rev %s  stop %r  maxcycles %d\n" % (wall, rev, a.stop, a.maxcycles))
+        f.write("wall %.0fs  rev %s  tb %s  stop %r  maxcycles %d\n" % (
+            wall, rev, os.path.relpath(a.vvp, HERE), a.stop, a.maxcycles))
         for s in summary:
             f.write(s + "\n")
         for s in other[-10:]:

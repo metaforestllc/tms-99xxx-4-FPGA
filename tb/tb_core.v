@@ -140,9 +140,15 @@ module tb_core #(
         .sram_a(sram_a), .sram_d_o(sram_d_o), .sram_d_i(sram_dq), .sram_d_oe(sram_d_oe),
         .sram_ce_n(sram_ce_n), .sram_oe_n(sram_oe_n), .sram_we_n(sram_we_n));
 
+`ifdef VERILATOR
+    // the build for Verilator (sim/Makefile, vl targets): untimed two-state SRAM
+    sram8_fast u_ram (.clk(clk), .a(sram_a), .d_i(sram_d_o), .d_o(sram_dq),
+                      .ce_n(sram_ce_n), .oe_n(sram_oe_n), .we_n(sram_we_n));
+`else
     assign sram_dq = sram_d_oe ? sram_d_o : 8'hzz;
     sram8 u_ram (.a(sram_a), .dq(sram_dq), .ce_n(sram_ce_n), .oe_n(sram_oe_n),
                  .we_n(sram_we_n), .bus_ext(sram_d_oe));
+`endif
 
     // ---------------- disk controller and image ----------------
     wire        g_ok;
@@ -239,7 +245,7 @@ module tb_core #(
         .rx_valid(con_rx_valid), .rx_byte(con_rx_byte), .rx_ready(con_rx_ready));
 
     integer    txbusy, rxwait, txclks, rxgap, conin_at, conin_n, conin_i, cof, cif, ch, ncon_out;
-    reg [127:0] con_tail;                   // last 16 characters transmitted
+    reg [127:0] con_tail = 0;                 // last 16 characters transmitted
     reg [127:0] stopstr, stopmask;          // +stopstr=: stop when the output ends with it
     reg [63:0]  progress;                   // +progress=N: a status line every N cycles
     integer     k;
@@ -259,7 +265,7 @@ module tb_core #(
                     $fflush(cof);
                 end
                 ncon_out = ncon_out + 1;
-                con_tail = {con_tail[119:0], con_tx_byte};
+                con_tail <= {con_tail[119:0], con_tx_byte};   // non-blocking: no race with the run loop
                 con_tx_ready <= 1'b0;
                 txbusy = txclks;
             end else if (txbusy > 0) begin
@@ -350,7 +356,6 @@ module tb_core #(
         end
         nmi_in = 0;
         stopped = 0;
-        con_tail = 0;
         stopstr = 0;
         stopmask = 0;
         if ($value$plusargs("stopstr=%s", stopstr))

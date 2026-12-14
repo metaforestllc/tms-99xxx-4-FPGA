@@ -18,7 +18,7 @@ import os, re, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from core_diff import build_rom, dump_spec  # noqa: E402
+from core_diff import build_rom, dump_spec, simcmd  # noqa: E402
 
 
 def symbols(lst):
@@ -74,7 +74,7 @@ def run(asm, vvp):
     if os.path.exists(conout):
         os.remove(conout)
     extra.append("+conout=" + conout)
-    r = subprocess.run(["vvp", "-n", vvp, "+rom=" + hexf, "+dump=" + dumpf,
+    r = subprocess.run(simcmd(vvp) + ["+rom=" + hexf, "+dump=" + dumpf,
                         "+dumplo=%04X" % lo, "+dumpwords=%d" % words,
                         "+trace=" + os.path.join(out, "rtl.trace")] + extra,
                        capture_output=True, text=True)

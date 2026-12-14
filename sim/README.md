@@ -28,7 +28,9 @@ Run everything below from `sim/`. Outputs go to `sim/build/`, which `make clean`
 | `make rtl-tests` | each `sw/rtl/t_*.asm` on the RTL at both SRAM speeds, checked against its own expected values; must print `PASS` | asm990 |
 | `make m2` | milestone M2: `sim990-tests/privtest.asm` against the privilege rules of decisions 11 and 15 | asm990 |
 | `make m3` | milestone M3: boot10a loads uboot from the V6 image, and uboot enters the Unix loader | V6 image |
-| `python3 v6_to_date.py` | boots V6 until it asks for the date (long; see below) | V6 image |
+| `make vl` | Verilator builds of the core testbench in `build/vl/` | Verilator 5 |
+| `make vl-tests` | `core`, `core-waits`, `m2`, `m3` and `rtl-tests` on the Verilator builds | Verilator 5, asm990, sim990 |
+| `python3 v6_to_date.py` | boots V6 until it asks for the date (about 2 minutes on Verilator; see below) | V6 image |
 
 A full check before a commit:
 
@@ -83,6 +85,21 @@ Run one test with `python3 rtl_expect.py ../sw/rtl/t_tty.asm`, adding `--waits` 
 - **M2** (`privtest_rtl.py`): runs privtest until it reaches its HANG loop, then checks the six records (saved PC, ST, error register, probe) against the spec.
 - **M3** (`m3_rtl.py`): runs boot10a on a copy of the V6 image. It checks the hand-off at >00A8 (WP >0080, R0 >ABC0, R1 >F800, R2 >0800, R15 >00A8), then that the Unix loader starts at >8000.
 
+### Icarus and Verilator builds
+
+The core testbench `tb/tb_core.v` builds with both simulators from the same sources. Under Verilator (`` `ifdef VERILATOR ``) it uses `tb/models/sram8_fast.v`, an untimed SRAM with no tri-state bus, instead of `sram8.v`.
+
+| | Icarus (`build/*.vvp`) | Verilator (`build/vl/*`) |
+|---|---|---|
+| Speed | about 46,000 clocks a second | about 740,000 clocks a second |
+| X (unknown) values | modelled | not modelled (two-state) |
+| SRAM timing checks | yes | no |
+| Use | the default for `make core`, `m2`, `m3`, `rtl-tests` | long runs (V6); `make vl-tests` |
+
+The two give the same instruction and clock counts. On the V6 boot to `Year:` they agree on the clock count, the final state and the disk counts. Run the Icarus suite after RTL changes that could produce unknown values or touch the SRAM interface.
+
+The runners take either kind of build with `--vvp FILE`: a name ending in `.vvp` runs under `vvp`, anything else runs directly.
+
 ### V6 boot to the date prompt (`v6_to_date.py`)
 
 ```
@@ -90,12 +107,12 @@ python3 v6_to_date.py                      # until "Year:", at most 3,000,000,00
 python3 v6_to_date.py --maxcycles 200000000 --progress 10000000
 ```
 
-- **Testbench:** it uses `build/tb_core_v6.vvp`, built on first use, whose real-time clock ticks every 100,000 clocks (120 Hz at the board's 12 MHz).
-- **Speed:** Icarus runs about 46,000 clocks a second, so a long run takes hours. Ctrl-C stops it and still writes the log.
+- **Testbench:** it uses the Verilator build `build/vl/tb_core_v6` when `verilator` is on `PATH`, otherwise (or with `--icarus`) `build/tb_core_v6.vvp`. Either is brought up to date with make first. Both have the real-time clock ticking every 100,000 clocks (120 Hz at the board's 12 MHz).
+- **Speed:** V6 reaches `Year:` after about 95 million clocks: about 2 minutes on Verilator, 34 minutes on Icarus. Ctrl-C stops a run and still writes the log.
 - **While it runs:** a progress line every `--progress` clocks shows elapsed time, PC, WP, ST, the error register, console characters and disk sectors read/written. Console output goes to `build/v6run/console.txt` as it arrives.
 - **The log:** `build/v6run/run.log` is short. It has the result, wall time, git revision, the final state, the last 16 instruction addresses, the last 8 progress lines and the last 1,000 console characters.
 
-Options: `--stop TEXT` (up to 16 characters), `--maxcycles N`, `--progress N`, `--image FILE`, `--vvp FILE`.
+Options: `--stop TEXT` (up to 16 characters), `--maxcycles N`, `--progress N`, `--image FILE`, `--icarus`, `--vvp FILE`.
 
 ## Running the testbench by hand
 
@@ -121,7 +138,7 @@ vvp -n build/tb_core.vvp +rom=FILE.hex [options]
 
 The run stops at `IDLE` with mask 0, at `+stoppc`, at `+stopstr` or at `+maxcycles`. It then prints a summary line: instructions, clocks, why it stopped, PC, WP, ST, panel lights and the error register. Further lines report the console and disk counts, and any SRAM timing violations; a run with violations counts as failed.
 
-Builds: `build/tb_core.vvp` (SRAM_WAIT 1, clock tick every 2,000 clocks), `build/tb_core_w3.vvp` (SRAM_WAIT 3), `build/tb_core_v6.vvp` (clock tick every 100,000 clocks).
+Builds: `build/tb_core.vvp` (SRAM_WAIT 1, clock tick every 2,000 clocks), `build/tb_core_w3.vvp` (SRAM_WAIT 3), `build/tb_core_v6.vvp` (clock tick every 100,000 clocks), and the same three under Verilator in `build/vl/` (`tb_core`, `tb_core_w3`, `tb_core_v6`), which run directly: `build/vl/tb_core +rom=FILE.hex ...`.
 
 ## Adding a test
 

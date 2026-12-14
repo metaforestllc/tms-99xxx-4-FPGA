@@ -39,6 +39,12 @@ SIM990 = os.environ.get("SIM990") or (os.path.join(TI, "sim990") if os.path.exis
 ASM990 = os.environ.get("ASM990") or (os.path.join(TI, "asm990") if os.path.exists(os.path.join(TI, "asm990")) else "asm990")
 
 
+def simcmd(tb):
+    """Command line start for a testbench: an Icarus .vvp file, or a Verilator
+    binary (sim/build/vl/...), which runs directly."""
+    return ["vvp", "-n", tb] if tb.endswith(".vvp") else [tb]
+
+
 def build_rom(asm, out):
     name = os.path.splitext(os.path.basename(asm))[0]
     obj = os.path.join(out, name + ".obj")
@@ -124,7 +130,7 @@ def parse_sim990_trace(path):
 def run_rtl(vvp, hexf, out, lo, words, disk=None):
     trace = os.path.join(out, "rtl.trace")
     dumpf = os.path.join(out, "rtl.dump")
-    args = ["vvp", "-n", vvp, "+rom=" + hexf, "+trace=" + trace, "+dump=" + dumpf,
+    args = simcmd(vvp) + ["+rom=" + hexf, "+trace=" + trace, "+dump=" + dumpf,
             "+dumplo=%04X" % lo, "+dumpwords=%d" % words]
     if disk:
         args.append("+disk=" + disk)
