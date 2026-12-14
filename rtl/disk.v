@@ -53,7 +53,9 @@
 // Block port: b_req is held with b_we and b_lba until the device answers
 // b_done (a level, held until b_req drops; b_err is valid with it). Words
 // move on b_rvalid & b_rready (read) and b_wvalid & b_wready (write), one
-// per clock at most.
+// per clock at most. The device may answer b_done before all the words have
+// moved (it gave up: no data token, an error token, an R1 error); the sector
+// then ends with W7 error and data error, as a b_err at the end does.
 
 module disk (
     input  wire        clk,
@@ -272,9 +274,17 @@ module disk (
                     st       <= (cmd == C_WRITE) ? S_WF : S_RW;
                 end
 
-                // read: a word from the block goes to memory (or is dropped)
+                // read: a word from the block goes to memory (or is dropped).
+                // b_done before the data: the device gave up (no token,
+                // error token, R1 error): end the sector as S_BWAIT does on
+                // an error.
                 S_RW:
-                    if (b_rready && b_rvalid) begin
+                    if (b_done) begin
+                        b_req    <= 1'b0;
+                        b_rready <= 1'b0;
+                        w7n      <= w7n | ERRB | DEB;
+                        st       <= S_NEXT;
+                    end else if (b_rready && b_rvalid) begin
                         b_rready <= 1'b0;
                         if (left != 17'd0 && !tih) begin
                             x_req   <= 1'b1;
@@ -290,9 +300,15 @@ module disk (
                         end
                     end
 
-                // write: fetch a word from memory (zero past the count), hand it on
+                // write: fetch a word from memory (zero past the count), hand it on;
+                // b_done before the last word: the device gave up (R1 error)
                 S_WF:
-                    if (!wbuf_ok) begin
+                    if (b_done) begin
+                        b_req    <= 1'b0;
+                        b_wvalid <= 1'b0;
+                        w7n      <= w7n | ERRB | DEB;
+                        st       <= S_NEXT;
+                    end else if (!wbuf_ok) begin
                         if (left != 17'd0) begin
                             x_req <= 1'b1;
                             x_we  <= 1'b0;

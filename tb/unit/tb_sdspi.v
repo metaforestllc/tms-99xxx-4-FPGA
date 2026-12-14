@@ -164,7 +164,7 @@ module tb_sdspi;
             @(posedge clk);
             req[kk] <= 1'b1;
             cyc = 0;
-            while (!done[kk] && cyc < 400000) begin
+            while (!done[kk] && cyc < 2000000) begin
                 @(posedge clk);
                 cyc = cyc + 1;
                 if (!write && rvalid[kk] && rready) begin

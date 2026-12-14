@@ -4,7 +4,8 @@
 // MISO is unknown (X) from each falling SCLK edge until T_ODLY after it, so
 // a host that samples too soon reads X.
 // Commands: CMD0, CMD8, CMD55 + ACMD41, CMD58, CMD16, CMD17, CMD24; others
-// answer "illegal command". Card kinds (parameters): HC = 1 block
+// answer "illegal command". CMD0 drops any output still queued (the rest of a
+// read the host gave up on), as a card reset does. Card kinds (parameters): HC = 1 block
 // addressing (SDHC), HC = 0 byte addressing (SDSC); V1 = 1 an old card on
 // which CMD8 is illegal. PRESENT = 0 leaves MISO high (no card).
 // A high-capacity card never leaves idle for an ACMD41 without HCS, as real
@@ -17,7 +18,8 @@
 // Knobs the testbench may set at any time: ncr (0-8 bytes before R1),
 // tok_wait (bytes before a read token), busy_bytes (write busy), init_loops
 // (ACMD41 answers of "idle" before "ready"), bad_rd / bad_wr (a block number
-// that gives a read error token / a rejected write; -1 for none).
+// that gives a read error token / a rejected write; -1 for none), bad_cmd
+// (a block whose CMD17 or CMD24 gets R1 = address error; -1 for none).
 //
 // Checks, counted in `violations` and reported with $display:
 //   - SCLK faster than 400 kHz before the card is initialised, or than
@@ -42,7 +44,7 @@ module sdcard #(
 );
 
     reg [7:0] mem [0:NBLK*512-1];
-    integer ncr, tok_wait, busy_bytes, init_loops, bad_rd, bad_wr;
+    integer ncr, tok_wait, busy_bytes, init_loops, bad_rd, bad_wr, bad_cmd;
     integer violations, reads, writes;
 
     // response queue
@@ -70,7 +72,7 @@ module sdcard #(
         for (n = 0; n < NBLK; n = n + 1)
             for (i = 0; i < 512; i = i + 1)
                 mem[n * 512 + i] = (i >= 288) ? 8'hEE : (i % 2 == 0) ? n[7:0] : (i / 2);
-        ncr = 1; tok_wait = 2; busy_bytes = 4; init_loops = 3; bad_rd = -1; bad_wr = -1;
+        ncr = 1; tok_wait = 2; busy_bytes = 4; init_loops = 3; bad_rd = -1; bad_wr = -1; bad_cmd = -1;
         violations = 0; reads = 0; writes = 0;
         qh = 0; qt = 0; osh = 8'hFF; loadnext = 0;
         ci = 0; mode = M_CMD; di = 0; app = 0; inited = 0; nbit = 0; rx = 8'hFF;
@@ -199,7 +201,8 @@ module sdcard #(
                 end else
                     respond(8'h04 | idle);
             end else case (idx)
-                0: begin
+                0: begin                                // reset: drop what was still to send
+                    qh = qt; busy_left = 0; mode = M_CMD;
                     inited = 0; app = 0; acmd_left = init_loops;
                     respond(8'h01);
                 end
@@ -227,6 +230,8 @@ module sdcard #(
                         respond(8'h05);
                     else if ((!HC && arg % 512 != 0) || lba >= NBLK)
                         respond(8'h40);                 // parameter error
+                    else if (lba == bad_cmd)
+                        respond(8'h20);                 // address error
                     else if (idx == 17) begin
                         respond(8'h00);
                         for (k = 0; k < tok_wait; k = k + 1) push(8'hFF);

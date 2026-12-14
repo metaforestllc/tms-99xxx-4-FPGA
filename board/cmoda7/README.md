@@ -8,6 +8,7 @@ The RTL 1 system (`rtl/tms99k_top.v`) on the Digilent Cmod A7-35T (decision 50):
 | `cmoda7.xdc` | Pins (from Digilent's `Cmod-A7-Master.xdc`, rev. B), the clock, I/O timing |
 | `build.tcl`, `build.sh` | Non-project Vivado build; output in `build/<MHz>mhz/` |
 | `program.tcl` | Loads a bitstream over JTAG (lost at power-off) |
+| `ila.tcl`, `ila_run.tcl` | Debug build with a Vivado ILA on the SD controller and the disk block port, and the script that loads it, arms it and saves the capture |
 
 ## Build and load
 
@@ -46,6 +47,21 @@ See `sim/README.md`, "Writing a disk image to an SD card". The volume starts at 
 | RGB blue | console input dropped (FIFO full or framing error) |
 
 Each RGB event is stretched to about 50 ms. Red, yellow and green show one at a time: a write wins over a read, and a read over IDLE (the user's request, 2026-12-14, because blue and green were hard to tell apart when flashing).
+
+## Debugging the disk with the ILA
+
+```
+board/cmoda7/build.sh 100 ila         # build/100mhz_ila/: cmoda7.bit and the probes file cmoda7.ltx
+```
+
+`ila.tcl` adds an ILA (8192 samples) after synthesis. The probes are `sdspi`'s state, received byte, byte strobe, retry count, byte count and error; the block port (`b_req`, `b_we`, `b_done`, `b_err`, the handshakes, `b_lba`); `disk.v`'s state and memory request; the four SD pins; and the wrapper's `dbg_rd_long` (a disk read in progress for over 100 ms). The ILA build keeps state machines as written, so the state numbers are the RTL's.
+
+```
+cd board/cmoda7
+vivado -mode batch -source ila_run.tcl -tclargs build/100mhz_ila/cmoda7.bit build/100mhz_ila/cmoda7.ltx OUT.csv [MINUTES] [now]
+```
+
+It triggers on `dbg_rd_long` or `b_err`. By default it loads the bitstream first and keeps a sample only when an SPI byte completes or a block-port signal changes, so the window covers the last dozen or so transfers. With `now` it does not load, and keeps every clock: use it on a board that is already stuck. The capture is written as CSV.
 
 ## Start-up order
 

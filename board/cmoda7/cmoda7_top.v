@@ -169,6 +169,18 @@ module cmoda7_top #(
     assign led0_g = !(l_rd || l_id);
     assign led0_b = !(s_err != 0);
 
+    // ---------------- debug aid ----------------
+    // dbg_rd_long: a disk read has been in progress for over 100 ms (a
+    // read takes about 1 ms). Drives nothing; kept for the ILA build
+    // (build.sh MHZ ila), which triggers on it.
+    localparam integer RD_LONG = CORE_MHZ * 100000;    // 100 ms
+    reg [23:0] rd_age = 24'd0;
+    (* keep = "true" *) reg dbg_rd_long = 1'b0;
+    always @(posedge clk) begin
+        rd_age      <= (disk_busy && !disk_write) ? (rd_age == 24'hFFFFFF ? rd_age : rd_age + 24'd1) : 24'd0;
+        dbg_rd_long <= rd_age > RD_LONG[23:0];
+    end
+
     wire unused_ok = &{1'b0, lights};
 
 endmodule

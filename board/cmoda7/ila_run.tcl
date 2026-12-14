@@ -1,0 +1,67 @@
+# ila_run.tcl - load the ILA build and capture an SD/disk failure.
+#   vivado -mode batch -source ila_run.tcl -tclargs BIT LTX CSV [MINUTES] [MODE]
+#
+# MODE: load (default) loads BIT and keeps only qualified samples (below);
+# now does not load (the design already running, e.g. while hung) and keeps
+# every clock, so the window is the 82 us around the trigger.
+#
+# Trigger (either): a disk read in progress for over 100 ms (dbg_rd_long),
+# or sdspi ending a request with an error (b_err).
+# Storage qualification: a sample is kept only when an SPI byte completes
+# (sd_bdone) or a block-port signal changes, so the 8192 samples cover the
+# last dozen or so block transfers rather than 82 us.
+# The trigger sits near the end of the window: the samples show what led up
+# to it.
+lassign $argv bit ltx csv minutes mode
+if {$minutes eq ""} { set minutes 30 }
+if {$mode eq ""} { set mode load }
+
+open_hw_manager
+connect_hw_server
+open_hw_target
+set dev [lindex [get_hw_devices xc7a35t*] 0]
+current_hw_device $dev
+set_property PROGRAM.FILE $bit $dev
+set_property PROBES.FILE $ltx $dev
+set_property FULL_PROBES.FILE $ltx $dev
+if {$mode eq "load"} {
+    program_hw_devices $dev
+    puts "ILA_RUN: loaded $bit"
+}
+refresh_hw_device $dev
+
+set ila [lindex [get_hw_ilas -of $dev] 0]
+# probe by its port number in ila.tcl
+proc pr {n} {
+    global ila
+    foreach p [get_hw_probes -of $ila] {
+        if {[lindex [split [get_property MAP $p] {[}] 0] eq "probe$n"} { return $p }
+    }
+    error "ila_run.tcl: no probe$n"
+}
+foreach p [get_hw_probes -of $ila] { puts "ILA_RUN: [get_property MAP $p] = $p" }
+
+# trigger: rd_long (21) == 1 or b_err (9) == 1
+set_property TRIGGER_COMPARE_VALUE eq1'b1 [pr 21]
+set_property TRIGGER_COMPARE_VALUE eq1'b1 [pr 9]
+set_property CONTROL.TRIGGER_CONDITION OR $ila
+# keep a sample on: sd_bdone (2) == 1, or a change of b_req (6), b_done (8),
+# b_rvalid (10), b_rready (11), b_wvalid (12), b_wready (13), x_req (16)
+set_property CAPTURE_COMPARE_VALUE eq1'b1 [pr 2]
+foreach n {6 8 10 11 12 13 16} { set_property CAPTURE_COMPARE_VALUE eq1'bB [pr $n] }
+set_property CONTROL.CAPTURE_MODE [expr {$mode eq "load" ? "BASIC" : "ALWAYS"}] $ila
+set_property CONTROL.CAPTURE_CONDITION OR $ila
+set_property CONTROL.DATA_DEPTH 8192 $ila
+set_property CONTROL.TRIGGER_POSITION [expr {$mode eq "load" ? 8000 : 4096}] $ila
+
+run_hw_ila $ila
+puts "ILA_RUN: armed; waiting up to $minutes minutes"
+if {[catch {wait_on_hw_ila -timeout $minutes $ila} msg]} {
+    puts "ILA_RUN: no trigger ($msg)"
+    close_hw_manager
+    exit 2
+}
+upload_hw_ila_data $ila
+write_hw_ila_data -force -csv_file $csv [current_hw_ila_data]
+puts "ILA_RUN: TRIGGERED; samples in $csv"
+close_hw_manager

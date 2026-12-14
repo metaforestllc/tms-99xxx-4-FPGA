@@ -20,8 +20,12 @@
 // and the CRC are dropped. Write (CMD24): 144 words come in on
 // b_wvalid/b_wready and fill bytes 0-287; bytes 288-511 are written as zero
 // (decision 52). Errors (no R1, R1 not 0, data error token, token timeout,
-// write not accepted, busy timeout) end the request with b_err; the card
-// stays in use.
+// write not accepted, busy timeout) end the request with b_err, after the
+// card has been reset and started again from CMD0 (at the slow clock, the
+// volume header not read again): a card that answered late or not at all
+// may still owe the host a data block, and would answer the next command
+// with it. If the card does not start again, sdspi goes to the failed state,
+// which answers every request with b_err.
 //
 // SPI mode 0: SCLK idles low, MOSI changes after the falling edge, MISO is
 // sampled at the rising edge. One SCLK half period is SLOW_HALF or
@@ -33,8 +37,8 @@ module sdspi #(
     parameter integer FAST_HALF  = 1,          // 12 MHz / 2  = 6 MHz
     parameter integer PWRUP_CLKS = 12000,      // 1 ms at 12 MHz
     parameter integer INIT_TRIES = 4000,       // ACMD41 attempts (about 1 s at 400 kHz)
-    parameter integer TOKEN_TRIES = 100000,    // bytes to wait for a read token
-    parameter integer BUSY_TRIES  = 500000     // bytes to wait for write busy to end
+    parameter integer TOKEN_TRIES = 400000,    // bytes to wait for a read token (about 0.34 s at 10 MHz; SD: 100 ms)
+    parameter integer BUSY_TRIES  = 1000000    // bytes to wait for write busy to end (about 0.85 s; SD: 250 ms SDHC, 500 ms SDXC)
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -181,6 +185,7 @@ module sdspi #(
     reg [9:0]  bc;                              // data byte count
     reg [7:0]  wlo;                             // low byte of the word being written
     reg        err;
+    reg        rinit;                           // restarting the card after an error
 
     reg         hdr;                            // reading the volume header
     reg [191:0] hsh;                            // its first 24 bytes
@@ -238,7 +243,7 @@ module sdspi #(
             hdr <= 1'b0; hsh <= 192'd0;
             g_ok <= 1'b0; g_cyls <= 11'd0; g_heads <= 5'd0; g_spt <= 8'd0; g_ovh <= 10'd0;
             r1 <= 8'hFF; resp <= 32'd0; tries <= 20'd0; itries <= 16'd0; bc <= 10'd0;
-            wlo <= 8'h00; err <= 1'b0;
+            wlo <= 8'h00; err <= 1'b0; rinit <= 1'b0;
             b_rvalid <= 1'b0; b_rdata <= 16'h0000; b_wready <= 1'b0;
             b_done <= 1'b0; b_err <= 1'b0;
         end else case (st)
@@ -317,12 +322,16 @@ module sdspi #(
             // heads, overhead << 8 | sectors per track, sector length (4 bytes
             // each, MSB first). Valid if the marker matches, the sector length
             // is 288 and the fields fit.
-            S_HDR: begin
-                hdr  <= 1'b1;
-                half <= FAST_M1;
-                err  <= 1'b0;
-                st   <= S_RD;
-            end
+            S_HDR:
+                if (rinit) begin                        // restarted after an error: report it
+                    half <= FAST_M1;
+                    st   <= S_DONE;
+                end else begin
+                    hdr  <= 1'b1;
+                    half <= FAST_M1;
+                    err  <= 1'b0;
+                    st   <= S_RD;
+                end
             S_HCHK: begin
                 hdr     <= 1'b0;
                 g_cyls  <= hsh[106:96];
@@ -468,11 +477,18 @@ module sdspi #(
                 end
 
             // ---------------- end of a request ----------------
-            S_DONE: begin
-                b_done <= 1'b1;
-                b_err  <= err;
-                st     <= S_EDONE;
-            end
+            S_DONE:
+                if (err && !rinit) begin                // restart the card first
+                    rinit <= 1'b1;
+                    half  <= SLOW_M1;
+                    tries <= 20'd0;
+                    st    <= S_80;
+                end else begin
+                    rinit  <= 1'b0;
+                    b_done <= 1'b1;
+                    b_err  <= err;
+                    st     <= S_EDONE;
+                end
             S_EDONE:
                 if (!b_req) begin
                     b_done <= 1'b0;

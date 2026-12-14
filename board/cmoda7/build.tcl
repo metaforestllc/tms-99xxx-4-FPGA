@@ -3,7 +3,10 @@
 #   vivado -mode batch -source build.tcl -tclargs [CORE_MHZ] [step]
 #
 # CORE_MHZ defaults to 100. step: synth (stop after synthesis and its
-# timing estimate) or all (default: through the bitstream).
+# timing estimate), all (default: through the bitstream) or ila (a debug
+# bitstream with the ILA of ila.tcl, in build/<CORE_MHZ>mhz_ila/, with its
+# probes file cmoda7.ltx; state machines are kept as written so the probes
+# show the RTL's state numbers).
 # Output in build/<CORE_MHZ>mhz/: cmoda7.bit, reports (utilization, timing
 # summary, datasheet for the pad delays, DRC), checkpoints, vivado.log.
 # Run through build.sh, which sets up Vivado and the log.
@@ -12,7 +15,7 @@ set here   [file normalize [file dirname [info script]]]
 set root   [file normalize $here/../..]
 set mhz    [expr {[llength $argv] > 0 ? [lindex $argv 0] : 100}]
 set step   [expr {[llength $argv] > 1 ? [lindex $argv 1] : "all"}]
-set out    $here/build/${mhz}mhz
+set out    $here/build/${mhz}mhz[expr {$step eq "ila" ? "_ila" : ""}]
 set part   xc7a35tcpg236-1
 file mkdir $out
 
@@ -27,11 +30,14 @@ read_xdc $here/cmoda7.xdc
 # The boot ROM image (one word per line), by absolute path for $readmemh.
 set rom $root/boot10a/boot10a.hex
 
+set extra {}
+if {$step eq "ila"} { set extra {-fsm_extraction off} }
 synth_design -top cmoda7_top -part $part -include_dirs $root/rtl \
-    -generic CORE_MHZ=$mhz -generic "BOOTROM_FILE=\"$rom\""
+    -generic CORE_MHZ=$mhz -generic "BOOTROM_FILE=\"$rom\"" {*}$extra
 write_checkpoint -force $out/synth.dcp
 report_utilization -file $out/synth_util.rpt
 report_timing_summary -file $out/synth_timing.rpt
+if {$step eq "ila"} { source $here/ila.tcl }
 if {$step eq "synth"} { exit }
 
 opt_design
@@ -53,4 +59,5 @@ if {$wns < 0} {
     exit 1
 }
 write_bitstream -force $out/cmoda7.bit
+if {$step eq "ila"} { write_debug_probes -force $out/cmoda7.ltx }
 puts "BUILD: wrote $out/cmoda7.bit"
