@@ -799,7 +799,7 @@ Results:
 - `make top` (Icarus) passes. The card is started over SPI, the header and 5 sectors are read, boot10a hands over to uboot, and uboot enters the Unix loader at >8000 after 634,763 clocks. The SRAM and card models report no violations. The Verilator build gives the same result, to within one clock.
 - `make top-date` (Verilator) passes. V6 boots to `Year:` on the UART pin after 139,245,400 clocks (1.39 s at 100 MHz), with 258 card reads and 14 writes.
 - Vivado 2022.2 at 100 MHz meets timing: setup +0.506 ns (the critical path is MPY through the DSP block to the flags), hold +0.036 ns. It uses 4,111 LUTs (20%), 2,439 registers, one RAMB18 (the console FIFO) and 4 DSPs. There are no critical warnings; the DRC warnings are DSP pipelining advice only. SRAM read budget: 11.1 ns to the pins + 10 ns access + 3.4 ns set-up = 24.5 ns, against 30 ns.
-- Netlist simulation (`netlist_sim.sh`): running at the time of this commit. After 10 ms of board time, the routed netlist had started the card, read the volume header (LED 2 on) and made 13 card reads. The result will be recorded here.
+- Netlist simulation (`board/cmoda7/netlist_sim.sh`, `tb/tb_board.v`): PASS. The routed 100 MHz netlist, run in xsim from a 12 MHz `sysclk` on the board pins with the V6 card on the SD pins, printed "Mem." on the UART pin after 116.5 ms of board time: 142 card reads, no writes, no card or SRAM violations. The simulation took 2 h 29 min. This checks the synthesized logic (the boot ROM folded into LUTs, the MMCM, the reset hold, the SRAM data pins) but not the timing, which the static timing report covers.
 
 Not yet done: a run on the board (no board was connected).
 

@@ -13,11 +13,11 @@
 //   console  a UART receiver on uart_rxd_out at BAUD; characters to stdout
 //
 // Plusargs: +card=FILE (required), +stopstr=TEXT (default "Mem."),
-// +maxus=N (default 60000: 60 ms of board time).
+// +maxus=N (default 250000: 250 ms of board time).
 // Prints PASS when the console output ends with the stop text.
 
 module tb_board #(
-    parameter integer NBLK = 8192,
+    parameter integer NBLK = 160000,         // the whole V6 card
     parameter real    BAUD = 115200.0
 );
 
@@ -80,7 +80,7 @@ module tb_board #(
         stopmask = 0;
         for (k = 0; k < 16; k = k + 1)
             if (stopstr[8 * k +: 8] != 8'h00) stopmask[8 * k +: 8] = 8'hFF;
-        if (!$value$plusargs("maxus=%d", maxus)) maxus = 60000;
+        if (!$value$plusargs("maxus=%d", maxus)) maxus = 250000;
         done = 0;
         us = 0;
         while (!done && us < maxus) begin

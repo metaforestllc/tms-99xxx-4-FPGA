@@ -70,5 +70,6 @@ The SRAM, UART, SD and button pins are not timed by Vivado (false paths in `cmod
 | Block RAM | one RAMB18 (the console FIFO); the boot ROM is 93 LUTs of logic |
 | DSP | 4 (MPY 1, disk geometry 3) |
 | SRAM read budget | *t*co 11.1 ns + 10 ns + *t*su 3.4 ns = 24.5 ns, against 30 ns (`SRAM_WAIT` = 3): about 5.5 ns margin |
+| Netlist simulation | PASS: `netlist_sim.sh` runs the routed netlist in xsim with the V6 card; "Mem." on the UART pin at 116.5 ms of board time, 142 card reads, no violations (about 2.5 hours) |
 
 Not yet done: a run on the board.
