@@ -77,6 +77,47 @@ module sdcard #(
         acmd_left = 0; last_rise = 0; busy_left = 0; mvalid = 1;
     end
 
+    // Card contents from a raw card file (as tools/sdimg.py writes): byte k
+    // of the file is card byte k. Bytes past the end of the file keep their
+    // pattern; a file longer than the card is cut. Returns the bytes loaded.
+    task load;
+        input  [1023:0] name;
+        output integer  got;
+        integer fd, c;
+        begin
+            got = 0;
+            fd = $fopen(name, "rb");
+            if (fd == 0) begin
+                $display("sdcard: cannot open %0s", name);
+            end else begin
+                c = $fgetc(fd);
+                while (c != -1 && got < NBLK * 512) begin
+                    mem[got] = c[7:0];
+                    got = got + 1;
+                    c = $fgetc(fd);
+                end
+                $fclose(fd);
+            end
+        end
+    endtask
+
+    // The first nbytes of the card to a raw card file.
+    task save;
+        input [1023:0] name;
+        input integer  nbytes;
+        integer fd, k;
+        begin
+            fd = $fopen(name, "wb");
+            if (fd == 0) begin
+                $display("sdcard: cannot write %0s", name);
+            end else begin
+                for (k = 0; k < nbytes && k < NBLK * 512; k = k + 1)
+                    $fwrite(fd, "%c", mem[k]);
+                $fclose(fd);
+            end
+        end
+    endtask
+
     task push;
         input [7:0] b;
         begin

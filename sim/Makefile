@@ -9,6 +9,7 @@
 #   make m3       boot10a loads uboot from the V6 disk image on the RTL (M3)
 #   python3 v6_to_date.py  boot V6 on the RTL until "Year:"; log in build/v6run/run.log
 #   make m4       V6 login and smoke test on the RTL (M4, Verilator); log in build/m4/run.log
+#   make sdimg    the SD host tool (tools/sdimg.py), alone and through sdspi
 #   make rtl-tests  sw/rtl tests, RTL only, checked against their EXPECT lines
 #   make vl       Verilator builds of tb_core (build/vl/: tb_core, tb_core_w3, tb_core_v6)
 #   make vl-tests core, core-waits, m2, m3 and rtl-tests on the Verilator builds
@@ -40,7 +41,7 @@ CORE_RTL     := $(RTL)/core.v $(RTL)/alu.v $(RTL)/jcond.v $(RTL)/muldiv.v
 CORE_TESTS   := $(sort $(wildcard ../sw/core/t_*.asm))
 RTL_TESTS    := $(sort $(wildcard ../sw/rtl/t_*.asm))
 
-.PHONY: all check unit lint core core-waits m2 m3 m4 rtl-tests vl vl-tests clean $(UNITS)
+.PHONY: all check unit lint core core-waits m2 m3 m4 sdimg rtl-tests vl vl-tests clean $(UNITS)
 
 all: check
 
@@ -97,6 +98,14 @@ m3: $(BUILD)/tb_core.vvp
 
 m4:
 	python3 m4_rtl.py
+
+# The SD host tool on card files, then a card it wrote read and written
+# through sdspi (tb_sdimg) and read back by the tool.
+$(BUILD)/tb_sdimg.vvp: $(TBU)/tb_sdimg.v $(RTL)/sdspi.v ../tb/models/sdcard.v | $(BUILD)
+	$(IVERILOG) -s tb_sdimg -o $@ $^
+
+sdimg: $(BUILD)/tb_sdimg.vvp
+	python3 sdimg_test.py
 
 rtl-tests: $(BUILD)/tb_core.vvp $(BUILD)/tb_core_w3.vvp
 	python3 rtl_expect.py $(RTL_TESTS)

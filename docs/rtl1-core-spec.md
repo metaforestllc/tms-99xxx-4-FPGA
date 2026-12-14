@@ -413,7 +413,7 @@ A register-compatible model of the TI TILINE disk controller as used by `boot10a
   - **Write (CMD24):** sends 288 bytes from the port and 224 zero bytes, checks the data response, and waits out busy.
   - **Errors:** a command error, a read error token, a token timeout, a rejected write or a busy timeout ends the request with `b_err`. If the card never answers or refuses initialisation, `failed` is set and every request ends with `b_err`.
   - **CRC7** is sent on every command. Data CRCs are not checked (CRC is off in SPI mode).
-- **Sectors on the SD card (decision 52):** one 288-byte 990 sector per 512-byte SD block, in bytes 0–287; bytes 288–511 are unused (written as zero). Sector numbers are flat: block = (cylinder × heads + head) × sectors per track + sector. For the DS50 image (815 cylinders, 5 heads, 38 sectors) that is 154,850 blocks, about 76 MB. A host tool (to write) copies a sim990 disk image onto a raw SD card in this layout.
+- **Sectors on the SD card (decision 52):** one 288-byte 990 sector per 512-byte SD block, in bytes 0–287; bytes 288–511 are unused (written as zero). Sector numbers are flat: block = (cylinder × heads + head) × sectors per track + sector. For the DS50 image (815 cylinders, 5 heads, 38 sectors) that is 154,850 blocks, about 76 MB. The host tool `tools/sdimg.py` copies a sim990 disk image onto a raw SD card in this layout, and back (§17.11).
 - **Volume header (decision 53: the geometry is stored with the image on the card).** Layout (Claude's proposal): the volume's first block, card block `base`, holds:
 
   | Bytes | Contents |
@@ -702,7 +702,7 @@ A tenth, sampling MISO at the falling edge, behaves the same and isn't a fault: 
 
 Not yet: `sdspi` is not connected to `disk` in a system testbench. System simulations use `blkimg`, and the two meet in the board wrapper (step 8). There is no file-backed card model for a full V6 run over SPI.
 
-Still to come in step 6: the host tool that writes a sim990 image onto a raw card in this layout (decisions 52 and 53).
+The host tool that writes a sim990 image onto a raw card in this layout (decisions 52 and 53) is in §17.11.
 
 ### 17.9 V6 to the date prompt, and a Verilator build (2026-12-13)
 
@@ -745,3 +745,35 @@ Findings:
   - 155 of 155 input characters taken, none lost; 763 characters out.
   - Disk: 8,663 sectors read, 1,316 written.
   - Wall time 6,159 s (about 1 h 43 min) on Verilator.
+
+### 17.11 Step 6 of §14, last part: the SD host tool (2026-12-14)
+
+| File | What |
+|---|---|
+| `tools/sdimg.py` | The host tool (decisions 52 and 53), Python 3 standard library only. `write IMAGE TARGET` puts a sim990 image on a card in the §11.2 layout: the volume header at block `--base` (default 0), then sector *n* in bytes 0–287 of block base + 1 + *n*, zeros in 288–511. It then reads the card back to verify (`--no-verify` skips this). `read TARGET IMAGE` turns a card back into a sim990 image, so V6's changes can go back to sim990. `verify` compares an image with a card; `info` shows the header. TARGET is a block device or a card file |
+| `tb/models/sdcard.v` | New `load` and `save` tasks: the card's contents from and to a raw card file |
+| `tb/unit/tb_sdimg.v` | `sdspi` on a card file written by the tool: geometry from the header, 43 sectors read and checked against the image, 6 written and read back, the card saved |
+| `sim/sdimg_test.py`, `make sdimg` | The tool on card files, then the round trip through `sdspi` |
+
+Choices in the tool (Claude's proposals):
+- **Overhead bytes are not kept on the card.** sim990 images can have overhead bytes after each sector. The card holds only the 288 sector bytes, and `read` writes the overhead back as zeros. The tool prints a note if an image has non-zero overhead. The images used so far have overhead 0.
+- **It refuses images `sdspi` would reject:** sector length other than 288, cylinders ≥ 2048, heads ≥ 32, sectors per track ≥ 256, any of them 0, and overhead ≥ 1024 (`g_ovh` is 10 bits). It also refuses an image file shorter than its header's geometry.
+- **Writing a device:**
+  - it refuses a device with a mounted file system (from `/proc/mounts`), or one too small for the volume;
+  - it shows the device's size and model, and warns if the device is not marked removable;
+  - it asks for the device name to be typed before writing (`--yes` skips this);
+  - it writes 1 MiB at a time, then calls `fsync`.
+  A card file is written in place, so blocks before `--base` keep what they held.
+
+Results:
+- `make sdimg` passes.
+  - The tool on card files, 17 checks: round trip at base 5 with overhead 6; blocks before the base unchanged; the header and sector 0 byte for byte; non-zero overhead coming back as zeros; `verify` failing on a changed sector byte and on a non-zero byte in 288–511; five refusals.
+  - Through `sdspi`, 4 checks. The card holds an image with FD1000 geometry (4,004 sectors) and random data, at base 3. `sdspi` takes 77/2/26/0 from the header. `tb_sdimg` makes 7,113 word checks with 0 card-model violations. After the RTL's 6 writes, the image the tool reads back is the original with exactly those 6 sectors changed.
+- Planted faults:
+  - 7 in the tool, all caught: non-zero fill; the header bytes reversed; `read` starting at the header block; `read` dropping the sector length; `verify` ignoring bytes 288–511; a short image accepted; the wrong overhead limit.
+  - One more, in the tool's read loop, behaves the same on files and isn't a fault.
+  - In `sdspi`, dropping the + 1 after the header block fails 3 checks.
+- The V6 image (DS50, 154,850 sectors) goes to a 79.3 MB card file in under a second. `verify` passes, and `read` gives back a file identical to the original.
+
+Not yet tested: writing a real SD card through `/dev`. That waits for the board (step 8).
+

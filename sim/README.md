@@ -26,6 +26,7 @@ Run everything below from `sim/`. Outputs go to `sim/build/`, which `make clean`
 | `make core` | each `sw/core/t_*.asm` on sim990 and on the RTL; must print `MATCH` | asm990, sim990 |
 | `make core-waits` | the same with slow SRAM (`SRAM_WAIT` = 3) | asm990, sim990 |
 | `make rtl-tests` | each `sw/rtl/t_*.asm` on the RTL at both SRAM speeds, checked against its own expected values; must print `PASS` | asm990 |
+| `make sdimg` | the SD host tool `tools/sdimg.py`, on card files and through `sdspi` (`tb_sdimg`); must print `PASS` | Icarus |
 | `make m2` | milestone M2: `sim990-tests/privtest.asm` against the privilege rules of decisions 11 and 15 | asm990 |
 | `make m3` | milestone M3: boot10a loads uboot from the V6 image, and uboot enters the Unix loader | V6 image |
 | `make vl` | Verilator builds of the core testbench in `build/vl/` | Verilator 5 |
@@ -36,7 +37,7 @@ Run everything below from `sim/`. Outputs go to `sim/build/`, which `make clean`
 A full check before a commit:
 
 ```
-make check core core-waits m2 m3 rtl-tests
+make check core core-waits m2 m3 rtl-tests sdimg
 ```
 
 This takes a few minutes. A failing make target stops the run, so read the output from the top.
@@ -166,6 +167,23 @@ vvp -n build/tb_core.vvp +rom=FILE.hex [options]
 The run stops at `IDLE` with mask 0, at `+stoppc`, at `+stopstr`, at the script's end or stall, or at `+maxcycles`. It then prints a summary line: instructions, clocks, why it stopped, PC, WP, ST, panel lights and the error register. Further lines report the console and disk counts, and any SRAM timing violations; a run with violations counts as failed.
 
 Builds: `build/tb_core.vvp` (SRAM_WAIT 1, clock tick every 2,000 clocks), `build/tb_core_w3.vvp` (SRAM_WAIT 3), `build/tb_core_v6.vvp` (clock tick every 100,000 clocks), and the same three under Verilator in `build/vl/` (`tb_core`, `tb_core_w3`, `tb_core_v6`), which run directly: `build/vl/tb_core +rom=FILE.hex ...`.
+
+## Writing a disk image to an SD card (`tools/sdimg.py`)
+
+The board reads its disk from a raw SD card: a header block, then one 990 sector per 512-byte block (decisions 52 and 53; layout in `docs/rtl1-core-spec.md` §11.2).
+
+```
+tools/sdimg.py write ~/ti990/v6/v6unix.dsk /dev/sdX     # asks you to type sdX; verifies after
+tools/sdimg.py info /dev/sdX                            # show the volume header
+tools/sdimg.py read /dev/sdX v6-from-card.dsk           # back to a sim990 image
+tools/sdimg.py verify ~/ti990/v6/v6unix.dsk /dev/sdX
+```
+
+- Writing the device usually needs root (`sudo`).
+- The tool refuses a device with a mounted file system. Unmount any automounted partitions first.
+- The card's partition table is overwritten.
+- `--base N` puts the volume at card block N. It must match the board's `base` for `sdspi`; the default is 0.
+- A file in place of the device makes a card image, for simulation or for copying with another tool.
 
 ## Adding a test
 
