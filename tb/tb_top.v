@@ -64,7 +64,13 @@ module tb_top #(
         .lights(lights), .cpu_idle(cpu_idle), .sd_ready(sd_ready), .sd_failed(sd_failed),
         .sd_volume(sd_volume), .disk_busy(disk_busy), .disk_write(disk_write),
         .con_rx_ovf(rx_ovf), .con_rx_ferr(rx_ferr),
+        .spi_sck(spi_sck), .spi_cs_n(spi_cs_n), .spi_mosi(spi_mosi), .spi_miso(spi_miso),
         .dbg_start(), .dbg_pc(), .dbg_ir(), .dbg_mack(), .dbg_wshit());
+
+    // configuration flash
+    wire spi_sck, spi_cs_n, spi_mosi, spi_miso;
+    spiflash_mx #(.SIZE(65536)) u_flash (
+        .clk(clk), .sck(spi_sck), .cs_n(spi_cs_n), .mosi(spi_mosi), .miso(spi_miso));
 
 `ifdef VERILATOR
     sram8_fast u_ram (.clk(clk), .a(sram_a), .d_i(sram_d_o), .d_o(sram_d_i),

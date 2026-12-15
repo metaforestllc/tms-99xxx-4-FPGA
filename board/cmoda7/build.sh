@@ -4,7 +4,9 @@
 #                                       (default 100 all; ila: build/<MHZ>mhz_ila/,
 #                                       perf: instruction timing ILA, build/<MHZ>mhz_perf/,
 #                                       perfbram: perf on 128 KB block RAM, build/<MHZ>mhz_perfbram/,
-#                                       bram: 192 KB block RAM, no ILA, build/<MHZ>mhz_bram/)
+#                                       bram: 192 KB block RAM, no ILA, build/<MHZ>mhz_bram/,
+#                                       probe: sw/board/flashprobe.asm as the boot ROM,
+#                                       build/<MHZ>mhz_probe/; needs asm990 on PATH)
 #   board/cmoda7/build.sh program [CORE_MHZ] [STEP]   load build/<MHZ>mhz[_STEP]/cmoda7.bit over JTAG
 #                                                     (volatile)
 #   board/cmoda7/build.sh flash [CORE_MHZ] [STEP] [CFGMEM_PART]
@@ -18,7 +20,7 @@ command -v vivado >/dev/null || source "$settings" >/dev/null
 cd "$here"
 stepdir() {                         # build directory of CORE_MHZ $1, step $2
     case "$2" in
-        ila|perf|perfbram|bram) echo build/${1}mhz_$2 ;;
+        ila|perf|perfbram|bram|probe) echo build/${1}mhz_$2 ;;
         *)                      echo build/${1}mhz ;;
     esac
 }
@@ -35,5 +37,10 @@ fi
 mhz=${1:-100}
 dir=$(stepdir "$mhz" "$2")
 mkdir -p $dir
+if [ "$2" = probe ]; then          # the probe ROM: asm990, then one word per line
+    asm990 -m 10A -I ../../sw/board -l $dir/flashprobe.lst -o $dir/flashprobe.obj ../../sw/board/flashprobe.asm >/dev/null
+    python3 ../../boot10a/obj2rom.py $dir/flashprobe.obj $dir/flashprobe.rom
+    python3 -c "import sys; d=open(sys.argv[1],'rb').read(); open(sys.argv[2],'w').write(''.join('%02X%02X\\n' % (d[i], d[i+1]) for i in range(0, len(d), 2)))" $dir/flashprobe.rom $dir/flashprobe.hex
+fi
 exec vivado -mode batch -nojournal -log $dir/vivado.log \
     -source build.tcl -tclargs "$mhz" "${2:-all}"

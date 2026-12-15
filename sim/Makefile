@@ -3,7 +3,7 @@
 #   make unit     build and run every unit test; fails if any does not PASS
 #   make lint     Verilator --lint-only -Wall on every RTL module
 #   make check    lint + unit
-#   make tb_alu   one unit test (also tb_muldiv, tb_mapper, tb_sram16, tb_con_uart, tb_sdspi, tb_sdbus, tb_disk)
+#   make tb_alu   one unit test (also tb_muldiv, tb_mapper, tb_sram16, tb_con_uart, tb_sdspi, tb_sdbus, tb_disk, tb_spiflash)
 #   make core     sw/core tests on sim990 and the RTL, compared (core-waits: slow SRAM)
 #   make m2       privtest on the RTL, checked against the spec (M2)
 #   make m3       boot10a loads uboot from the V6 disk image on the RTL (M3)
@@ -26,7 +26,7 @@ VVP      := vvp -n
 VERILATOR := verilator --lint-only -Wall -I$(RTL)
 
 # Unit test -> RTL files it needs.
-UNITS        := tb_alu tb_muldiv tb_mapper tb_sram16 tb_con_uart tb_sdspi tb_sdbus tb_disk tb_memsys
+UNITS        := tb_alu tb_muldiv tb_mapper tb_sram16 tb_con_uart tb_sdspi tb_sdbus tb_disk tb_memsys tb_spiflash
 tb_alu_SRC    := $(RTL)/alu.v $(RTL)/jcond.v
 tb_muldiv_SRC := $(RTL)/muldiv.v
 tb_mapper_SRC := $(RTL)/mapper.v
@@ -36,14 +36,15 @@ tb_sdspi_SRC := $(RTL)/sdspi.v ../tb/models/sdcard.v
 tb_sdbus_SRC := $(RTL)/sdbus.v ../tb/models/sdcard4.v
 tb_disk_SRC  := $(RTL)/disk.v $(RTL)/sdspi.v ../tb/models/sdcard.v
 tb_memsys_SRC := $(RTL)/memsys.v $(RTL)/sram16.v ../tb/models/sram8.v
+tb_spiflash_SRC := $(RTL)/spiflash.v ../tb/models/spiflash_mx.v
 
 # RTL modules linted on their own (top = file name), and the core with its submodules.
-LINT_MODULES := alu jcond muldiv mapper sram16 crusys intctl rtclock tms9902 eia irqroute con_uart disk sdspi sdbus
+LINT_MODULES := alu jcond muldiv mapper sram16 crusys intctl rtclock tms9902 eia irqroute con_uart disk sdspi sdbus spiflash
 MEM_RTL      := $(RTL)/memsys.v $(RTL)/sram16.v
 CORE_RTL     := $(RTL)/core.v $(RTL)/alu.v $(RTL)/jcond.v $(RTL)/muldiv.v
 TOP_RTL      := $(RTL)/tms99k_top.v $(CORE_RTL) $(RTL)/mapper.v $(MEM_RTL) $(RTL)/crusys.v \
                 $(RTL)/intctl.v $(RTL)/rtclock.v $(RTL)/tms9902.v $(RTL)/eia.v $(RTL)/console.v \
-                $(RTL)/irqroute.v $(RTL)/con_uart.v \
+                $(RTL)/irqroute.v $(RTL)/spiflash.v $(RTL)/con_uart.v \
                 $(RTL)/disk.v $(RTL)/sdspi.v $(RTL)/sdbus.v
 
 # Core tests against sim990 (asm990 sources).
@@ -79,7 +80,7 @@ lint:
 	@$(VERILATOR) --top-module tms99k_top $(TOP_RTL) && echo "lint tms99k_top: clean"
 
 # Core testbench with the simple test memory and the mapper.
-TB_CORE_SRC := ../tb/tb_core.v ../tb/models/sram8.v $(CORE_RTL) $(RTL)/mapper.v $(MEM_RTL) $(RTL)/crusys.v $(RTL)/intctl.v $(RTL)/rtclock.v $(RTL)/tms9902.v $(RTL)/eia.v $(RTL)/console.v $(RTL)/irqroute.v $(RTL)/disk.v ../tb/models/blkimg.v
+TB_CORE_SRC := ../tb/tb_core.v ../tb/models/sram8.v $(CORE_RTL) $(RTL)/mapper.v $(MEM_RTL) $(RTL)/crusys.v $(RTL)/intctl.v $(RTL)/rtclock.v $(RTL)/tms9902.v $(RTL)/eia.v $(RTL)/console.v $(RTL)/irqroute.v $(RTL)/spiflash.v $(RTL)/disk.v ../tb/models/blkimg.v ../tb/models/spiflash_mx.v
 
 $(BUILD)/tb_core.vvp: $(TB_CORE_SRC) $(wildcard $(RTL)/*.vh) | $(BUILD)
 	$(IVERILOG) -s tb_core -o $@ $(TB_CORE_SRC)
@@ -174,7 +175,7 @@ vl-tests: $(VL_BINS)
 # The board's system top on pin-level models (tb/tb_top.v): SRAM, SD card
 # (SPI) and UART bit by bit. The Icarus build holds the first 8192 card
 # blocks, enough for M3; the Verilator build the whole V6 card.
-TB_TOP_SRC := ../tb/tb_top.v ../tb/models/sdcard.v ../tb/models/sdcard4.v $(TOP_RTL)
+TB_TOP_SRC := ../tb/tb_top.v ../tb/models/sdcard.v ../tb/models/sdcard4.v ../tb/models/spiflash_mx.v $(TOP_RTL)
 
 $(BUILD)/top/tb_top_m3.vvp: $(TB_TOP_SRC) ../tb/models/sram8.v $(wildcard $(RTL)/*.vh)
 	mkdir -p $(BUILD)/top

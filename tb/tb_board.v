@@ -40,7 +40,8 @@ module tb_board #(
         .sysclk(sysclk), .btn(btn), .led(led), .led0_r(led0_r), .led0_g(led0_g),
         .led0_b(led0_b), .uart_txd_in(uart_txd_in), .uart_rxd_out(uart_rxd_out),
         .MemAdr(MemAdr), .MemDB(MemDB), .RamCEn(RamCEn), .RamOEn(RamOEn), .RamWEn(RamWEn),
-        .sd_dat(sd_dat), .sd_cmd(sd_cmd), .sd_clk(sd_clk));
+        .sd_dat(sd_dat), .sd_cmd(sd_cmd), .sd_clk(sd_clk),
+        .QspiCSn(), .QspiDB0(), .QspiDB1(1'b1), .QspiDB2(), .QspiDB3());   // flash not modelled here
 
     sram8 #(.T_AA(10.0)) u_ram (.a(MemAdr), .dq(MemDB), .ce_n(RamCEn), .oe_n(RamOEn),
                                 .we_n(RamWEn), .bus_ext(1'b0));

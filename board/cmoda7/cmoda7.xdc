@@ -66,6 +66,13 @@ set_property -dict { PACKAGE_PIN P19 IOSTANDARD LVCMOS33 } [get_ports RamOEn]
 set_property -dict { PACKAGE_PIN R19 IOSTANDARD LVCMOS33 } [get_ports RamWEn]
 set_property -dict { PACKAGE_PIN N19 IOSTANDARD LVCMOS33 } [get_ports RamCEn]
 
+## Configuration flash (spiflash; the clock pin is CCLK through STARTUPE2)
+set_property -dict { PACKAGE_PIN K19 IOSTANDARD LVCMOS33 } [get_ports QspiCSn]
+set_property -dict { PACKAGE_PIN D18 IOSTANDARD LVCMOS33 } [get_ports QspiDB0]
+set_property -dict { PACKAGE_PIN D19 IOSTANDARD LVCMOS33 } [get_ports QspiDB1]
+set_property -dict { PACKAGE_PIN G18 IOSTANDARD LVCMOS33 } [get_ports QspiDB2]
+set_property -dict { PACKAGE_PIN F18 IOSTANDARD LVCMOS33 } [get_ports QspiDB3]
+
 ## SRAM registers in the I/O blocks, so pad timing is fixed and the same in
 ## every build. sram16 registers every SRAM output; the SRAM cycle is
 ## SRAM_WAIT clocks long by design, so the pins are not timed as one-clock
@@ -77,7 +84,9 @@ set_property IOB TRUE [get_ports {MemAdr[*] RamCEn RamOEn RamWEn}]
 ## SRAM (above), UART (synchronised, many clocks per bit), SD (the card clock
 ## is a register; outputs change at its fall, half a card clock before the
 ## card samples them, and inputs are taken 1 system clock after its rise,
-## well inside the card's output window; spec §11.3), buttons
+## well inside the card's output window; spec §11.3), the flash (its clock
+## is a register at clk / 4; MOSI changes at its fall, MISO is taken at the
+## next fall, a whole flash clock after the flash drove it; spec §10.7), buttons
 ## (synchronised), LEDs.
-set_false_path -from [get_ports {btn[*] uart_txd_in MemDB[*] sd_cmd sd_dat[*]}]
-set_false_path -to   [get_ports {led[*] led0_r led0_g led0_b uart_rxd_out MemAdr[*] MemDB[*] RamCEn RamOEn RamWEn sd_clk sd_cmd sd_dat[*]}]
+set_false_path -from [get_ports {btn[*] uart_txd_in MemDB[*] sd_cmd sd_dat[*] QspiDB1}]
+set_false_path -to   [get_ports {led[*] led0_r led0_g led0_b uart_rxd_out MemAdr[*] MemDB[*] RamCEn RamOEn RamWEn sd_clk sd_cmd sd_dat[*] QspiCSn QspiDB0 QspiDB2 QspiDB3}]

@@ -27,6 +27,12 @@
 //   SD bus mode, 4-bit (sdbus); 0: SPI mode (sdspi). JA9 (card detect) and
 //   JA10 unused.
 //
+// Configuration flash (Macronix MX25L3273F, 4 MB; the bitstream is at its
+// start): spiflash (CRU >7F80, spec §10.7) in single-bit SPI. The clock pin
+// is the FPGA's CCLK, reached through STARTUPE2 (USRCCLKO); DQ0 is MOSI, DQ1
+// MISO, and DQ2 (WP#) and DQ3 (HOLD#) are driven high. The flash clock is
+// clk / 4: 30 MHz at 120 MHz, inside the READ command's 50 MHz.
+//
 // Lights:
 //   led[0]   heartbeat: the core clock runs and reset is over
 //   led[1]   SD card: on = volume header read (on the 4-bit bus; on 1 bit or
@@ -61,7 +67,12 @@ module cmoda7_top #(
     output wire        RamWEn,
     inout  wire [3:0]  sd_dat,          // JA3 DAT0, JA7 DAT1, JA8 DAT2, JA1 DAT3
     inout  wire        sd_cmd,          // JA2
-    output wire        sd_clk           // JA4
+    output wire        sd_clk,          // JA4
+    output wire        QspiCSn,
+    output wire        QspiDB0,         // MOSI
+    input  wire        QspiDB1,         // MISO
+    output wire        QspiDB2,         // WP#
+    output wire        QspiDB3          // HOLD#
 );
 
     localparam integer SRAM_WAIT = (CORE_MHZ * 22 + 999) / 1000;
@@ -139,12 +150,23 @@ module cmoda7_top #(
     wire [3:0]  sd_dat_o, sd_dat_oe;
     wire        dbg_start, dbg_mack, dbg_wshit;
     wire [15:0] dbg_pc, dbg_ir;
+    wire        spi_sck;
+
+    // the flash clock goes out on CCLK; the first three USRCCLKO clocks
+    // after configuration are lost there, which spiflash's start-up clocks
+    // cover
+    STARTUPE2 #(.PROG_USR("FALSE"), .SIM_CCLK_FREQ(0.0)) u_startup (
+        .CFGCLK(), .CFGMCLK(), .EOS(), .PREQ(),
+        .CLK(1'b0), .GSR(1'b0), .GTS(1'b0), .KEYCLEARB(1'b1), .PACK(1'b0),
+        .USRCCLKO(spi_sck), .USRCCLKTS(1'b0), .USRDONEO(1'b1), .USRDONETS(1'b1));
+    assign QspiDB2 = 1'b1;
+    assign QspiDB3 = 1'b1;
 
     tms99k_top #(
         .SRAM_WAIT(SRAM_WAIT), .RTC_DIV(RTC_DIV), .UART_DIV(UART_DIV), .TIM_UNIT(TIM_UNIT),
         .SD_SLOW_HALF(SD_SLOW), .SD_FAST_HALF(SD_FAST), .SD_MODE(SD_MODE), .SD_BUS_HALF(SD_BUS),
         .SD_PWRUP(SD_PWRUP),
-        .SD_BASE(SD_BASE), .BOOTROM_FILE(BOOTROM_FILE), .MEM_KB(MEM_KB)
+        .SD_BASE(SD_BASE), .BOOTROM_FILE(BOOTROM_FILE), .MEM_KB(MEM_KB), .SPI_HALF(2)
     ) u_sys (
         .clk(clk), .rst(rst), .nmi_in(load),
         .sram_a(MemAdr), .sram_d_o(sram_d_o), .sram_d_i(MemDB), .sram_d_oe(sram_d_oe),
@@ -155,6 +177,7 @@ module cmoda7_top #(
         .lights(lights), .cpu_idle(cpu_idle), .sd_ready(sd_ready), .sd_failed(sd_failed),
         .sd_volume(sd_volume), .disk_busy(disk_busy), .disk_write(disk_write),
         .con_rx_ovf(rx_ovf), .con_rx_ferr(rx_ferr),
+        .spi_sck(spi_sck), .spi_cs_n(QspiCSn), .spi_mosi(QspiDB0), .spi_miso(QspiDB1),
         .dbg_start(dbg_start), .dbg_pc(dbg_pc), .dbg_ir(dbg_ir), .dbg_mack(dbg_mack),
         .dbg_wshit(dbg_wshit));
 

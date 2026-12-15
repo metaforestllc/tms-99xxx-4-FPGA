@@ -250,8 +250,8 @@ module tb_core #(
     reg  [15:1] testreq;                // test device, CRU >0C00 (bits >0600->060F)
     wire        rtc_req, rtc_en;
     reg         nmi_in;
-    wire [15:0] x_rdata, x_rdata_t, x_rdata_c;
-    assign x_rdata = x_rdata_t | x_rdata_c;
+    wire [15:0] x_rdata, x_rdata_t, x_rdata_c, x_rdata_f;
+    assign x_rdata = x_rdata_t | x_rdata_c | x_rdata_f;
 
     // read: the field from c_addr, bit k = CRU bit c_addr + k
     genvar g;
@@ -267,6 +267,15 @@ module tb_core #(
             testreq <= 15'd0;
         else if (wb_we && wb_addr[14:4] == 11'h060 && wb_addr[3:0] != 4'd0)
             testreq[wb_addr[3:0]] <= wb_d;
+
+    // ---------------- configuration flash (CRU >7F80) and the flash model ----------------
+    wire spi_sck, spi_cs_n, spi_mosi, spi_miso;
+    spiflash #(.HALF(2)) u_flash (
+        .clk(clk), .rst(rst),
+        .wb_we(wb_we), .wb_addr(wb_addr), .wb_d(wb_d), .c_addr(c_addr), .x_rdata(x_rdata_f),
+        .sck(spi_sck), .cs_n(spi_cs_n), .mosi(spi_mosi), .miso(spi_miso));
+    spiflash_mx #(.SIZE(65536), .BUSY_CLKS(300)) u_flashmem (
+        .clk(clk), .sck(spi_sck), .cs_n(spi_cs_n), .mosi(spi_mosi), .miso(spi_miso));
 
     rtclock #(.DIV(RTC_DIV)) u_rtc (
         .clk(clk), .rst(rst), .level(clk_lvl), .ckon(xi_ckon), .ckof(xi_ckof), .rset(xi_rset),

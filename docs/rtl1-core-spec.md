@@ -49,6 +49,7 @@ tms99k_top            (system shell for simulation and later the board)
 │   ├── panel         front-panel stub, CRU >1FE0
 │   ├── extinstr      external-instruction decode (CKON, CKOF, LREX, IDLE, RSET)
 │   ├── ctlblk        core control block, CRU >7F00–>7FFE (core ID, metaregister)
+├── spiflash          configuration flash, SPI master at CRU >7F80 (§10.7)
 │   └── console       the console by personality (§10.4): tms9902 at CRU >1700 (+ 10A latch >1740)
 │                     or eia, the TTY/EIA interface at CRU >0000 (§10.6)
 ├── con_uart          console bridge: tms9902 bytes to the USB-UART pins, 8N1 (decision 50)
@@ -369,7 +370,8 @@ Decoded from the full 15-bit CRU address in every personality, never wrapped. Pr
 - **The active copy drives:** the CPU ID in error-register bits 0–3 (code 0 >0002, 1 >0001, 2 >0000; §10.1), the console model (`console.v`), and the levels (`irqroute.v`; `rtclock` takes its level as an input).
 - **`irqroute.v`** picks the highest-priority request among the internal devices (line clock, 9902, EIA, disk) and merges it with `intctl`'s. `intctl` keeps NMI and its 15 request lines, which only the testbench's test device uses; in `tms99k_top` they are 0 and its encoder folds away. The levels and each pair's priority order are registered, since they change only at a restart. The device requests are registered too, so a request reaches the core a clock after the device changes it. That is safe because software can drop a request only in ways that leave the register time to follow before the core's next instruction boundary: CRU writes (crusys now acknowledges a write two clocks after the last bit's strobe, one more than before), memory writes to the disk's registers (memsys spends a clock in `M_DONE` after `d_ack`), and taking the clock's level (the new mask blocks it). All of this keeps the interrupt path into the core short enough for 120 MHz (§17.20).
 - **Not yet:** the active code doesn't change the instruction set (§14 step 11) or the boot ROM (step 10), and a restart doesn't change `CRUIN990`.
-- >7F00–>7F9E: reserved, read 0, writes ignored.
+- >7F80–>7F9E: the flash controller (§10.7).
+- >7F00–>7F7E: reserved, read 0, writes ignored.
 
 ### 10.5 TMS9902 console, CRU >1700 (interrupt 8)
 
@@ -424,6 +426,26 @@ The console of the 990/10 and 990/12, selected by the active device map (§10.4)
 - The interrupt is requested while enabled and (RRQ or WRQ).
 - `rx_ready` is high while RRQ is clear, so the bridge's FIFO holds input until software clears RRQ (decision 54).
 - Differences from sim990: all 8 bits are sent (sim990 sends 7); WRQ is set when the character has left, not at once; bits are applied one at a time, so a 16-bit LDCR of control bits sends no NUL; STCR 16 returns the character and the status (sim990: >6000 plus RRQ).
+
+### 10.7 Configuration flash, CRU >7F80 (§14 step 10)
+
+`rtl/spiflash.v`, a byte-level SPI master for the board's configuration flash, where the BIOS will keep its settings (decision 64; `boot-sequence.md`). It is in the control block, so it is privileged (§7.2) in every personality. The design is Claude's.
+
+Software runs the flash's commands itself, a byte at a time, in single-bit SPI mode 0 (clock idle low, data out at the falling edge, sampled at the rising one).
+
+| Bit | Write | Read |
+|---|---|---|
+| 0–7 | the byte to send; writing bit 7 starts the exchange (LDCR 8) | the byte received by the last exchange (STCR 8) |
+| 8 | chip select: 1 drives CS# low | chip select as written |
+| 9 | — | BUSY: an exchange, or the start-up clocks, in progress |
+| 10–14 | — | 0 |
+| 15 | — | 1: the controller is present |
+
+- A command: SBO 8, then for each byte LDCR 8 and wait while TB 9 is set, then SBZ 8. The byte received comes from STCR 8 after each exchange. A byte written while BUSY is lost.
+- The flash clock is the core clock / (2 × `SPI_HALF`); the board uses 2, so 30 MHz at 120 MHz, inside the 50 MHz of the plain READ command (>03). The input is taken at the end of each high half, so the flash has a whole flash clock from its output edge.
+- After reset the controller sends eight clocks with CS# high and shows BUSY meanwhile. On the Cmod A7 the clock pin is the FPGA's CCLK, reached through STARTUPE2 in the board wrapper, and the first three clocks after configuration are lost there.
+- Cmod A7 pins: CS# K19, DQ0 (MOSI) D18, DQ1 (MISO) D19; DQ2 (WP#) and DQ3 (HOLD#) are driven high. The part is the Macronix MX25L3273F, 4 MB; the bitstream takes about the first 0.8 MB.
+- The testbenches use `tb/models/spiflash_mx.v`, a behavioural model of that part's single-bit commands (RDID, READ, FAST READ, RDSR, WREN, WRDI, PP, SE, BE32, BE, CE), with program and erase times and a count of protocol errors.
 
 ## 11. Internal peripherals
 
@@ -593,7 +615,7 @@ Run each test ROM in sim990 3.6.0 (`-m 10A`, config as in `sim990-tests/priv.cfg
 After RTL 1 (decision 64; the steps are numbered on from RTL 1's):
 
 9. **Personality mechanism** (decision 63): the metaregister field with active and pending copies, the setup register at >7FA0, the restart that applies them, the CPU ID that follows the active code, interrupt levels routed by the active map, and the TTY/EIA console interface at CRU >0000 beside the 9902, one of them on the console UART. Tested in the testbench with an RTL-only test program. Register detail in §10.4 and §10.6; design notes in `compatibility-modes.md`, "Personality field".
-10. **First BIOS:** an SPI flash controller in the control block (STARTUPE2 in the board wrapper), a BIOS in block RAM in place of the 1 KB boot ROM with a setup menu, boot entries that name a personality, settings saved to the flash, and `boot10a`'s disk path inside it (`boot-sequence.md`, "Personalities and the BIOS").
+10. **First BIOS:** an SPI flash controller in the control block (STARTUPE2 in the board wrapper; done, §10.7, §17.21), a BIOS in block RAM in place of the 1 KB boot ROM with a setup menu, boot entries that name a personality, settings saved to the flash, and `boot10a`'s disk path inside it (`boot-sequence.md`, "Personalities and the BIOS").
 11. **990/12 instructions** (decision 35 groups): the system features first (illegal opcode instead of MID, LIM, EMD/EINT/DINT, STPC, map protect bits, breakpoint register), then the integer extended instructions, then floating point; each tested against sim990 `-m 12`. First system test: V6's /12 build.
 
 ## 15. Out of scope for RTL 1 (interfaces must not preclude them)
@@ -1061,3 +1083,24 @@ Decision 63 (the personality field), decision 64 (the order of work). Register d
 - **Simulation:** lint clean; all unit tests PASS; the 15 core tests match sim990 at both SRAM speeds; M2, M3, all 7 RTL-only tests at both speeds, `make top` and `make top-date` (V6 to `Year:` over the pins) PASS. M4 not rerun.
 - **Timing:** `build.sh 120` meets timing with +0.036 ns, 5,214 LUTs (25%). On the way: with combinational routing the build missed by 0.19–0.48 ns. The full 15-level priority encoder, which had folded down to three fixed levels before, was back in the interrupt path. It was followed by the DMA acknowledge into `disk.v`, then each device's request in turn. The worst path is now the core's memory acknowledge through the workspace cache.
 - **Board, 120 MHz over JTAG:** V6 booted from the card. The M4 smoke steps all passed (date, login, `cc`, `make`, `romans`, `ps`, `sync`). Then a 10-minute loop of compiles, runs, `ls`, `ps` and `sync` gave 210 commands with no failure or hang. The loop is not the one of §17.19, so the counts don't compare. The flash still holds the §17.19 build (decision 62).
+
+### 17.21 Step 10 of §14, first part: the flash controller (2026-12-15)
+
+Register detail in §10.7. The design is Claude's.
+
+| File | Change |
+|---|---|
+| `rtl/spiflash.v` (new) | Byte-level SPI master at CRU >7F80: byte, chip select, BUSY, present bit; eight start-up clocks after reset |
+| `rtl/tms99k_top.v` | Ports `spi_sck`, `spi_cs_n`, `spi_mosi`, `spi_miso`; parameter `SPI_HALF`; the controller's CRU read OR-ed with the console's |
+| `board/cmoda7/cmoda7_top.v`, `cmoda7.xdc` | STARTUPE2 for the clock on CCLK; CS# K19, DQ0 D18, DQ1 D19, DQ2 and DQ3 driven high; the pins are false paths, as the SD pins are |
+| `board/cmoda7/build.tcl`, `build.sh` | `spiflash.v` in the file list; new step `probe`: a build with `sw/board/flashprobe.asm` as the boot ROM, in `build/<MHZ>mhz_probe/` |
+| `tb/models/spiflash_mx.v` (new) | Behavioural MX25L3273F (§10.7) |
+| `tb/unit/tb_spiflash.v` (new) | Start-up clocks, RDID, RDSR, WREN, sector erase polled to its end, page program and read back, FAST READ, a byte lost while BUSY, a page program without WREN refused. Mutations caught: no start-up clocks, bits received in the wrong order, no BUSY guard, input sampled at the wrong edge |
+| `tb/tb_core.v`, `tb/tb_top.v`, `tb/tb_board.v` | The controller (`tb_core`) and the model; `tb_board` ties the pins off |
+| `sw/rtl/t_flash.asm` (new) | The same protocol as software drives it, on the core bench |
+| `sw/board/flashprobe.asm` (new) | Read-only board probe: prints the ID, the status, the bitstream's first 32 bytes and 16 bytes of the last sector on the 9902 console. It sends only RDID, RDSR and READ |
+
+- **Simulation:** lint clean; all 10 unit tests PASS; the 15 core tests match sim990 at both SRAM speeds and on the Verilator build; M2, M3, all 8 RTL-only tests at both speeds, `make top` and `make top-date` PASS. The suites were run in parallel, one process per test.
+- **Timing at 120 MHz:** the normal build meets timing with +0.009 ns, 5,335 LUTs; the probe build +0.107 ns. The worst path is the core's memory acknowledge, as in §17.20; no flash path is among the 20 worst.
+- **Board, over JTAG:** the probe build printed `FLASH ID C22016 SR 40` (status bit 6 is Quad Enable, set when Vivado wrote the x4 configuration image), 32 bytes of `FF` at >000000, `00 00 00 BB 11 22 00 44 FF…` at >000020, the same bytes as the image written to the flash (§17.18), and `FF` at >3FF000. So the clock reaches the flash through STARTUPE2, and commands, addresses and data all pass. The normal build then ran V6: the smoke steps passed, except that `make` printed nothing: the card already held `hello` and `romans` from the run of §17.20, so the step's check (which wants `romans` in the output) is only good on a fresh card. `romans` ran correctly on the next line. The 10-minute loop gave 210 commands with no failure. The flash still holds the §17.19 build (decision 62); nothing was written to it.
+- **Not yet:** writing the flash from the core (erase and program are tested only on the model), and the BIOS that will use it.

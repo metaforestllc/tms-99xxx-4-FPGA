@@ -9,7 +9,10 @@
 # build/<CORE_MHZ>mhz_perf/; perfbram: perf with 128 KB of block RAM as main
 # memory instead of the SRAM, MEM_KB = 128, in build/<CORE_MHZ>mhz_perfbram/;
 # bram: a normal build, no ILA, with 192 KB of block RAM as main memory,
-# MEM_KB = 192, in build/<CORE_MHZ>mhz_bram/)
+# MEM_KB = 192, in build/<CORE_MHZ>mhz_bram/; probe: a normal build with
+# sw/board/flashprobe.asm as the boot ROM, a read-only test of the
+# configuration flash, in build/<CORE_MHZ>mhz_probe/, ROM image made there
+# by build.sh)
 # probes file cmoda7.ltx; state machines are kept as written so the probes
 # show the RTL's state numbers).
 # Output in build/<CORE_MHZ>mhz/: cmoda7.bit, reports (utilization, timing
@@ -20,13 +23,13 @@ set here   [file normalize [file dirname [info script]]]
 set root   [file normalize $here/../..]
 set mhz    [expr {[llength $argv] > 0 ? [lindex $argv 0] : 100}]
 set step   [expr {[llength $argv] > 1 ? [lindex $argv 1] : "all"}]
-set out    $here/build/${mhz}mhz[expr {$step eq "ila" ? "_ila" : $step eq "perf" ? "_perf" : $step eq "perfbram" ? "_perfbram" : $step eq "bram" ? "_bram" : ""}]
+set out    $here/build/${mhz}mhz[expr {$step eq "ila" ? "_ila" : $step eq "perf" ? "_perf" : $step eq "perfbram" ? "_perfbram" : $step eq "bram" ? "_bram" : $step eq "probe" ? "_probe" : ""}]
 set part   xc7a35tcpg236-1
 file mkdir $out
 
 set rtl {
     core.v alu.v jcond.v muldiv.v mapper.v memsys.v sram16.v crusys.v
-    intctl.v rtclock.v tms9902.v eia.v console.v irqroute.v con_uart.v disk.v sdspi.v sdbus.v tms99k_top.v
+    intctl.v rtclock.v tms9902.v eia.v console.v irqroute.v spiflash.v con_uart.v disk.v sdspi.v sdbus.v tms99k_top.v
 }
 foreach f $rtl { read_verilog $root/rtl/$f }
 read_verilog $here/cmoda7_top.v
@@ -34,6 +37,7 @@ read_xdc $here/cmoda7.xdc
 
 # The boot ROM image (one word per line), by absolute path for $readmemh.
 set rom $root/boot10a/boot10a.hex
+if {$step eq "probe"} { set rom $out/flashprobe.hex }
 
 set extra {}
 if {$step eq "ila"} { set extra {-fsm_extraction off} }

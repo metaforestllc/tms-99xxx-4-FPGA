@@ -50,6 +50,7 @@ module tms99k_top #(
     parameter [31:0]  SD_BASE      = 32'd0,
     parameter         BOOTROM_FILE = "boot10a.hex",
     parameter integer MEM_KB       = 0,         // 0: SRAM; else block RAM main memory (memsys, spec §9.2)
+    parameter integer SPI_HALF     = 2,          // flash clock: clk / (2 * SPI_HALF)
     parameter [7:0]   PERS_OK      = 8'h01
 ) (
     input  wire        clk,
@@ -74,6 +75,11 @@ module tms99k_top #(
     output wire [3:0]  sd_dat_o,
     output wire [3:0]  sd_dat_oe,
     input  wire [3:0]  sd_dat_i,
+    // configuration flash (spiflash, CRU >7F80; spec §10.7)
+    output wire        spi_sck,
+    output wire        spi_cs_n,
+    output wire        spi_mosi,
+    input  wire        spi_miso,
     // status for lights
     output wire [15:0] lights,          // front panel >1FE0
     output wire        cpu_idle,
@@ -244,8 +250,9 @@ module tms99k_top #(
     // ---------------- CRU ----------------
     wire        wb_we, wb_d;
     wire [14:0] wb_addr;
-    wire [15:0] x_rdata;
+    wire [15:0] x_rdata, x_rdata_c, x_rdata_f;
     wire        cru_rd;
+    assign x_rdata = x_rdata_c | x_rdata_f;
 
     wire [2:0]  pers;
     wire        eia_sel;
@@ -278,10 +285,16 @@ module tms99k_top #(
     console #(.TIM_UNIT(TIM_UNIT), .RX_HOLD(RX_HOLD)) u_con (
         .clk(clk), .rst(srst), .rst_io(xi_rset), .eia_sel(eia_sel),
         .wb_we(wb_we), .wb_addr(wb_addr), .wb_d(wb_d), .c_addr(c_addr), .rd_stb(cru_rd),
-        .rd_cnt(c_cnt), .x_rdata(x_rdata),
+        .rd_cnt(c_cnt), .x_rdata(x_rdata_c),
         .tty_irq(tty_irq), .eia_irq(eia_irq),
         .tx_valid(con_tx_valid), .tx_byte(con_tx_byte), .tx_ready(con_tx_ready),
         .rx_valid(con_rx_valid), .rx_byte(con_rx_byte), .rx_ready(con_rx_ready));
+
+    // ---------------- configuration flash ----------------
+    spiflash #(.HALF(SPI_HALF)) u_flash (
+        .clk(clk), .rst(srst),
+        .wb_we(wb_we), .wb_addr(wb_addr), .wb_d(wb_d), .c_addr(c_addr), .x_rdata(x_rdata_f),
+        .sck(spi_sck), .cs_n(spi_cs_n), .mosi(spi_mosi), .miso(spi_miso));
 
     con_uart #(.CLKS_PER_BIT(UART_DIV)) u_uart (
         .clk(clk), .rst(srst),
