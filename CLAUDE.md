@@ -15,6 +15,7 @@ This repo was exported on 2026-12-11 from the claude.ai Project "TMS99105A in a 
 | `docs/compatibility-modes.md` | 990 vs 99000 conflicts, CRU rules, metaregister placement (CRU >7FE0) and reset behaviour |
 | `docs/boot-sequence.md` | BIOS-style boot firmware (stage 0/1, settings, boot order, platform ROMs) |
 | `docs/first-target-platform.md`, `docs/v6-boot-contract.md` | The 990/10A + V6 Unix target and what the boot path must provide |
+| `docs/other-os-support.md` | What DX10, DNOS, TX990 and the floppy systems need beyond V6 (Claude's findings from sim990) |
 | `docs/sim990-reference-model.md` | sim990 3.6.0 as the executable reference, its known differences (privilege violations) |
 | `docs/990-family-reference-findings.md`, `docs/tms99000-flowchart-decisions.md`, `docs/lds-ldd-hardware-design-note.md`, `docs/macrostore.md`, `docs/tms99105a-consolidated-design-plan.md` | Background findings and earlier plans (the decision log overrides them where they conflict) |
 | `boot10a/` | Our 990/10A boot ROM (asm990), ROM converter, V6 patch, sim990 test drivers. See `boot10a/README.md`. |
