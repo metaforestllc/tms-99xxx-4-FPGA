@@ -58,7 +58,8 @@ module tb_top #(
         .sd_sclk(sd_sclk), .sd_mosi(sd_mosi), .sd_miso(sd_miso), .sd_cs_n(sd_cs_n),
         .lights(lights), .cpu_idle(cpu_idle), .sd_ready(sd_ready), .sd_failed(sd_failed),
         .sd_volume(sd_volume), .disk_busy(disk_busy), .disk_write(disk_write),
-        .con_rx_ovf(rx_ovf), .con_rx_ferr(rx_ferr));
+        .con_rx_ovf(rx_ovf), .con_rx_ferr(rx_ferr),
+        .dbg_start(), .dbg_pc(), .dbg_ir(), .dbg_mack(), .dbg_wshit());
 
 `ifdef VERILATOR
     sram8_fast u_ram (.clk(clk), .a(sram_a), .d_i(sram_d_o), .d_o(sram_d_i),

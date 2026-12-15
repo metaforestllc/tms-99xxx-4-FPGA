@@ -66,7 +66,13 @@ module tms99k_top #(
     output wire        disk_busy,       // a block request is in progress
     output wire        disk_write,      // ... and it is a write
     output wire        con_rx_ovf,      // pulse: console FIFO overflow
-    output wire        con_rx_ferr      // pulse: console framing error
+    output wire        con_rx_ferr,     // pulse: console framing error
+    // debug, for the board's instruction timing build (cmoda7_top PERF)
+    output wire        dbg_start,       // one clock per instruction, at its decode
+    output wire [15:0] dbg_pc,          // ... its address
+    output wire [15:0] dbg_ir,          // ... its opcode word
+    output wire        dbg_mack,        // the core's memory access completes
+    output wire        dbg_wshit        // a workspace read answered by the cache
 );
 
     // ---------------- reset ----------------
@@ -99,8 +105,8 @@ module tms99k_top #(
     wire [1:0]  ml_file;
     wire [3:0]  irq_lvl;
     wire        irq_pend, nmi_pend;
-    wire        dbg_start, dbg_retire;
-    wire [15:0] dbg_pc, dbg_ir, dbg_wp, dbg_st;
+    wire        dbg_retire;
+    wire [15:0] dbg_wp, dbg_st;
     wire [15:0] errbits;
     wire [15:0] metareg;
     wire        err_irq;
@@ -158,7 +164,9 @@ module tms99k_top #(
         .d_req(d_req), .d_we(d_we), .d_wa(d_wa), .d_wdata(d_wdata),
         .d_rdata(d_rdata), .d_ack(d_ack), .d_nodev(d_nodev),
         .sram_a(sram_a), .sram_d_o(sram_d_o), .sram_d_i(sram_d_i), .sram_d_oe(sram_d_oe),
-        .sram_ce_n(sram_ce_n), .sram_oe_n(sram_oe_n), .sram_we_n(sram_we_n));
+        .sram_ce_n(sram_ce_n), .sram_oe_n(sram_oe_n), .sram_we_n(sram_we_n),
+        .wc_hitp(dbg_wshit));
+    assign dbg_mack = m_ack;
 
     // ---------------- disk controller on the SD card ----------------
     wire        g_ok;
@@ -249,7 +257,7 @@ module tms99k_top #(
 
     // Outputs of the parts that the system doesn't use (debug, trace, and
     // status kept for later); the name keeps Verilator's unused check quiet.
-    wire unused_ok = &{1'b0, m_byte, dbg_start, dbg_retire, dbg_pc, dbg_ir, dbg_wp, dbg_st,
+    wire unused_ok = &{1'b0, m_byte, dbg_retire, dbg_wp, dbg_st,
                        errbits, metareg[15:1], tpcs, map_rd, xi_idle, xi_lrex, dma_tlto,
                        card_hc, rtc_en};
 

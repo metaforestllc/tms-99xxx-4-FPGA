@@ -37,7 +37,8 @@
 module cmoda7_top #(
     parameter integer CORE_MHZ     = 100,
     parameter         BOOTROM_FILE = "boot10a.hex",
-    parameter [31:0]  SD_BASE      = 32'd0
+    parameter [31:0]  SD_BASE      = 32'd0,
+    parameter integer PERF         = 0      // 1: instruction timing registers (build step perf)
 ) (
     input  wire        sysclk,
     input  wire [1:0]  btn,
@@ -128,6 +129,8 @@ module cmoda7_top #(
     wire        sram_d_oe;
     wire [15:0] lights;
     wire        cpu_idle, sd_ready, sd_failed, sd_volume, disk_busy, disk_write, rx_ovf, rx_ferr;
+    wire        dbg_start, dbg_mack, dbg_wshit;
+    wire [15:0] dbg_pc, dbg_ir;
 
     tms99k_top #(
         .SRAM_WAIT(SRAM_WAIT), .RTC_DIV(RTC_DIV), .UART_DIV(UART_DIV), .TIM_UNIT(TIM_UNIT),
@@ -141,7 +144,40 @@ module cmoda7_top #(
         .sd_sclk(sd_sclk), .sd_mosi(sd_mosi), .sd_miso(sd_miso), .sd_cs_n(sd_cs_n),
         .lights(lights), .cpu_idle(cpu_idle), .sd_ready(sd_ready), .sd_failed(sd_failed),
         .sd_volume(sd_volume), .disk_busy(disk_busy), .disk_write(disk_write),
-        .con_rx_ovf(rx_ovf), .con_rx_ferr(rx_ferr));
+        .con_rx_ovf(rx_ovf), .con_rx_ferr(rx_ferr),
+        .dbg_start(dbg_start), .dbg_pc(dbg_pc), .dbg_ir(dbg_ir), .dbg_mack(dbg_mack),
+        .dbg_wshit(dbg_wshit));
+
+    // ---------------- instruction timing (PERF = 1 only) ----------------
+    // For the ILA build "perf" (ila.tcl): at each instruction's decode
+    // (dbg_start), p_* take the record of the instruction before it: its
+    // address and opcode, the clocks from its decode to this one (so its
+    // execution plus the next instruction's fetch, and any interrupt
+    // context switch between them), the core's memory accesses in that
+    // time and how many workspace reads the cache answered, and whether
+    // the CPU idled. p_smp is high for one clock with each new record.
+    generate if (PERF != 0) begin : g_perf
+        (* keep = "true" *) reg [15:0] p_pc = 0, p_ir = 0, p_clk = 0;
+        (* keep = "true" *) reg [7:0]  p_acc = 0, p_hit = 0;
+        (* keep = "true" *) reg        p_idle = 0, p_smp = 0;
+        reg [15:0] c_pc = 0, c_ir = 0, c_clk = 0;
+        reg [7:0]  c_acc = 0, c_hit = 0;
+        reg        c_idle = 0;
+        always @(posedge clk) begin
+            p_smp <= dbg_start;
+            if (dbg_start) begin
+                p_pc  <= c_pc;  p_ir  <= c_ir;  p_clk <= c_clk;
+                p_acc <= c_acc; p_hit <= c_hit; p_idle <= c_idle;
+                c_pc  <= dbg_pc; c_ir <= dbg_ir; c_clk <= 16'd1;
+                c_acc <= {7'd0, dbg_mack}; c_hit <= {7'd0, dbg_wshit}; c_idle <= cpu_idle;
+            end else begin
+                if (c_clk != 16'hFFFF) c_clk <= c_clk + 16'd1;
+                if (dbg_mack  && c_acc != 8'hFF) c_acc <= c_acc + 8'd1;
+                if (dbg_wshit && c_hit != 8'hFF) c_hit <= c_hit + 8'd1;
+                c_idle <= c_idle | cpu_idle;
+            end
+        end
+    end endgenerate
 
     // the SRAM data pins: the only tri-states in the design
     assign MemDB = sram_d_oe ? sram_d_o : 8'hzz;

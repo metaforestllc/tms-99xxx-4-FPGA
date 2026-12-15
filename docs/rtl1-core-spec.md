@@ -881,3 +881,20 @@ The user asked how fast the design runs. Measured with the M4 smoke test (§17.1
 
 - **Gain: 16% at board timing, 11% with fast SRAM.** Almost every workspace read hits, but workspace reads are under a quarter of the accesses. The other three quarters are instruction fetches, operands and all writes, register writes included, which still pay the full SRAM cost (about 10.9 clocks per access on average at board timing).
 - **What would help next** (`docs/tomorrow.md`): the tighter memory handshake (estimated 12.8 → 7 clocks per SRAM access), block RAM for the kernel, and the write-back form of the cache for register writes.
+
+### 17.16 Board runs with the cache, and measured instruction times (2026-12-14)
+
+- **Stress test** (normal bitstream with the cache, card rewritten): `icheck` clean, then 640 commands in 25 minutes with no hang (580 without the cache, §17.13).
+- **Instruction timing build** (the user's request): `build.sh 100 perf` adds per-instruction records to the wrapper (`PERF` = 1) and an ILA that stores one sample per instruction (board README). The system top gained debug outputs for it (`dbg_start`, `dbg_pc`, `dbg_ir`, `dbg_mack`, `dbg_wshit`; `memsys` has `wc_hitp`). Setup slack +0.187 ns.
+- **Run:** 12 captures of 8192 instructions, 15 s apart, while V6 ran `date`, `ls -l /bin`, `cc` and the compiled programs in a loop (98,212 instructions; 80 records that idled are left out):
+
+| | Board, measured | Verilator M4 (§17.15) |
+|---|---|---|
+| Clocks per instruction | 49.9 | 50.1 |
+| Instruction rate at 100 MHz | 2.00 M/s | 2.00 M/s |
+| Memory accesses per instruction | 3.72 | 3.72 |
+
+  Single captures ranged from 41 to 67 clocks per instruction.
+- **Where the time goes** (share of clocks, clocks per instruction, memory accesses): `LDS @` 11.0% (116 clocks, 8 accesses), `LDD @` 8.4% (116, 8), `MOV R,*R+` 8.2% (63, 5), `AI` 5.7% (50, 4), `MOV *R+,R` 5.6% (72, 5), `MOV *R,R` 4.6% (55, 4), `CI` 4.6% (34, 3), `MOV R,R` 3.6% (42, 3). A jump takes 16 clocks; a register-to-register `MOV` 42; each memory access adds about 10 to 13 at board timing.
+- **LDS and LDD take a fifth of the time.** The two slowest captures (67 clocks per instruction) are V6's cross-map word copy at >07B0: `LDS @`, `MOV *R2,R0`, `LDD @`, `MOV R0,*R2+`, `CI`, `JL`: about 400 clocks per word copied, 58% of it in LDS and LDD, each reading its six map words from memory every time. Parked in `docs/tomorrow.md`.
+- **Boot ROM capture** (right after loading): 44.4 clocks per instruction, mostly `MOV *R+,R` and `MOV R,*R+`.

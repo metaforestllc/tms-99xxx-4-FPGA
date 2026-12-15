@@ -86,7 +86,9 @@ module memsys #(
     output wire        sram_d_oe,
     output wire        sram_ce_n,
     output wire        sram_oe_n,
-    output wire        sram_we_n
+    output wire        sram_we_n,
+    // debug: a workspace read answered by the cache (one clock)
+    output wire        wc_hitp
 );
 
     localparam [2:0] M_IDLE = 3'd0, M_SRAM = 3'd1, M_ROM0 = 3'd2, M_ROM = 3'd3,
@@ -145,6 +147,7 @@ module memsys #(
                                 ((!own && rws) || (rwe && wc_hit));
     wire [15:0]        wc_d   = rwe ? rwd : s_rd;
     always @(posedge clk) if (wc_we) wc[wi] <= {ra[18:WSC_AW+1], wc_d};
+    assign wc_hitp = (state == M_LOOK) && wc_hit;
 
     // ---------------- device window ----------------
     assign d_req   = (state == M_DEV);

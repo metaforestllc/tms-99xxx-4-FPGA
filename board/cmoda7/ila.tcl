@@ -39,6 +39,34 @@ proc q1 {cell} { return [qnet ${cell}_reg] }
 proc obuf {port} { return [get_nets -of [get_pins ${port}_OBUF_inst/I]] }
 proc ibuf {port} { return [get_nets -of [get_pins ${port}_IBUF_inst/O]] }
 
+# a register inside a generate block (Vivado names it block.name_reg[i])
+proc gbus {name hi lo} {
+    set l {}
+    for {set i $lo} {$i <= $hi} {incr i} {
+        set c [get_cells -quiet -hier -regexp ".*g_perf\\.${name}_reg\\\[$i\\\]"]
+        if {[llength $c] != 1} { error "ila.tcl: no single cell g_perf.${name}_reg\[$i\] ($c)" }
+        lappend l [get_nets -of [get_pins $c/Q]]
+    }
+    return $l
+}
+proc g1 {name} {
+    set c [get_cells -quiet -hier -regexp ".*g_perf\\.${name}_reg"]
+    if {[llength $c] != 1} { error "ila.tcl: no single cell g_perf.${name}_reg ($c)" }
+    return [get_nets -of [get_pins $c/Q]]
+}
+
+if {$step eq "perf"} {
+# instruction timing (cmoda7_top PERF = 1): one record per instruction
+set probes [list \
+    p_smp     [g1 p_smp] \
+    p_pc      [gbus p_pc 15 0] \
+    p_ir      [gbus p_ir 15 0] \
+    p_clk     [gbus p_clk 15 0] \
+    p_acc     [gbus p_acc 7 0] \
+    p_hit     [gbus p_hit 7 0] \
+    p_idle    [g1 p_idle] \
+]
+} else {
 set probes [list \
     sd_st     [qbus u_sys/u_sd/st 5 0] \
     sd_rxb    [qbus u_sys/u_sd/rxb 7 0] \
@@ -63,6 +91,7 @@ set probes [list \
     pin_miso  [ibuf sd_miso] \
     rd_long   [q1 dbg_rd_long] \
 ]
+}
 
 set clk [get_nets -of [get_pins -of [get_cells -hier -filter {REF_NAME == BUFG}] -filter {DIRECTION == OUT}]]
 if {[llength $clk] != 1} { error "ila.tcl: expected one BUFG clock net, got $clk" }

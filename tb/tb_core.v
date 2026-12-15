@@ -142,7 +142,7 @@ module tb_core #(
         .d_req(d_req), .d_we(d_we), .d_wa(d_wa), .d_wdata(d_wdata),
         .d_rdata(d_rdata), .d_ack(d_ack), .d_nodev(d_nodev),
         .sram_a(sram_a), .sram_d_o(sram_d_o), .sram_d_i(sram_dq), .sram_d_oe(sram_d_oe),
-        .sram_ce_n(sram_ce_n), .sram_oe_n(sram_oe_n), .sram_we_n(sram_we_n));
+        .sram_ce_n(sram_ce_n), .sram_oe_n(sram_oe_n), .sram_we_n(sram_we_n), .wc_hitp());
 
 `ifdef VERILATOR
     // the build for Verilator (sim/Makefile, vl targets): untimed two-state SRAM

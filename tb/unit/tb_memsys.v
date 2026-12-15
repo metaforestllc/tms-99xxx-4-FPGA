@@ -52,7 +52,7 @@ module tb_memsys;
         .d_req(u_dr0), .d_we(u_dw0), .d_wa(u_da0), .d_wdata(u_dd0),
         .d_rdata(16'h0000), .d_ack(1'b0), .d_nodev(1'b0),
         .sram_a(sa0), .sram_d_o(so0), .sram_d_i(dq0), .sram_d_oe(oe0),
-        .sram_ce_n(ce0), .sram_oe_n(ro0), .sram_we_n(we0));
+        .sram_ce_n(ce0), .sram_oe_n(ro0), .sram_we_n(we0), .wc_hitp());
     memsys #(.SRAM_WAIT(1)) d1 (
         .clk(clk), .rst(rst),
         .m_req(m_req[1]), .m_we(m_we[1]), .m_lock(1'b0), .m_ws(m_ws[1]), .m_wdata(m_wd[1]),
@@ -63,7 +63,7 @@ module tb_memsys;
         .d_req(u_dr1), .d_we(u_dw1), .d_wa(u_da1), .d_wdata(u_dd1),
         .d_rdata(16'h0000), .d_ack(1'b0), .d_nodev(1'b0),
         .sram_a(sa1), .sram_d_o(so1), .sram_d_i(dq1), .sram_d_oe(oe1),
-        .sram_ce_n(ce1), .sram_oe_n(ro1), .sram_we_n(we1));
+        .sram_ce_n(ce1), .sram_oe_n(ro1), .sram_we_n(we1), .wc_hitp());
 
     assign dq0 = oe0 ? so0 : 8'hzz;
     assign dq1 = oe1 ? so1 : 8'hzz;

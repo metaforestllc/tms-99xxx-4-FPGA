@@ -5,6 +5,8 @@
 # CORE_MHZ defaults to 100. step: synth (stop after synthesis and its
 # timing estimate), all (default: through the bitstream) or ila (a debug
 # bitstream with the ILA of ila.tcl, in build/<CORE_MHZ>mhz_ila/, with its
+# (perf: the same with the instruction timing probes, PERF = 1, in
+# build/<CORE_MHZ>mhz_perf/)
 # probes file cmoda7.ltx; state machines are kept as written so the probes
 # show the RTL's state numbers).
 # Output in build/<CORE_MHZ>mhz/: cmoda7.bit, reports (utilization, timing
@@ -15,7 +17,7 @@ set here   [file normalize [file dirname [info script]]]
 set root   [file normalize $here/../..]
 set mhz    [expr {[llength $argv] > 0 ? [lindex $argv 0] : 100}]
 set step   [expr {[llength $argv] > 1 ? [lindex $argv 1] : "all"}]
-set out    $here/build/${mhz}mhz[expr {$step eq "ila" ? "_ila" : ""}]
+set out    $here/build/${mhz}mhz[expr {$step eq "ila" ? "_ila" : $step eq "perf" ? "_perf" : ""}]
 set part   xc7a35tcpg236-1
 file mkdir $out
 
@@ -32,12 +34,13 @@ set rom $root/boot10a/boot10a.hex
 
 set extra {}
 if {$step eq "ila"} { set extra {-fsm_extraction off} }
+if {$step eq "perf"} { set extra {-generic PERF=1} }
 synth_design -top cmoda7_top -part $part -include_dirs $root/rtl \
     -generic CORE_MHZ=$mhz -generic "BOOTROM_FILE=\"$rom\"" {*}$extra
 write_checkpoint -force $out/synth.dcp
 report_utilization -file $out/synth_util.rpt
 report_timing_summary -file $out/synth_timing.rpt
-if {$step eq "ila"} { source $here/ila.tcl }
+if {$step eq "ila" || $step eq "perf"} { source $here/ila.tcl }
 if {$step eq "synth"} { exit }
 
 opt_design
@@ -59,5 +62,5 @@ if {$wns < 0} {
     exit 1
 }
 write_bitstream -force $out/cmoda7.bit
-if {$step eq "ila"} { write_debug_probes -force $out/cmoda7.ltx }
+if {$step eq "ila" || $step eq "perf"} { write_debug_probes -force $out/cmoda7.ltx }
 puts "BUILD: wrote $out/cmoda7.bit"

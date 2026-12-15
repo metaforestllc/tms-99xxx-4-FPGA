@@ -7,6 +7,10 @@
 # load, triggers at once and keeps a sample only while b_done is high (snap: trigger at once, every clock, 82 us): the next 500 or so requests (b_lba, b_we, b_err,
 # and sdspi's tries at the end: the bytes waited for a read token), to see
 # what a busy disk is doing.
+# perf (the perf build, build.sh 100 perf): does not load; triggers at the
+# next instruction record (p_smp) and keeps one sample per record: 8192
+# consecutive instructions with their clocks (perf_report.py reads the CSV).
+# perfload: loads BIT first, then as perf.
 #
 # Trigger (either): a disk read in progress for over 100 ms (dbg_rd_long),
 # or sdspi ending a request with an error (b_err).
@@ -27,7 +31,7 @@ current_hw_device $dev
 set_property PROGRAM.FILE $bit $dev
 set_property PROBES.FILE $ltx $dev
 set_property FULL_PROBES.FILE $ltx $dev
-if {$mode eq "load"} {
+if {$mode eq "load" || $mode eq "perfload"} {
     program_hw_devices $dev
     puts "ILA_RUN: loaded $bit"
 }
@@ -44,7 +48,16 @@ proc pr {n} {
 }
 foreach p [get_hw_probes -of $ila] { puts "ILA_RUN: [get_property MAP $p] = $p" }
 
-if {$mode eq "snap"} {
+if {$mode eq "perf" || $mode eq "perfload"} {
+    # trigger and keep: p_smp (0) == 1, one sample per instruction record
+    set_property TRIGGER_COMPARE_VALUE eq1'b1 [pr 0]
+    set_property CONTROL.TRIGGER_CONDITION OR $ila
+    set_property CAPTURE_COMPARE_VALUE eq1'b1 [pr 0]
+    set_property CONTROL.CAPTURE_MODE BASIC $ila
+    set_property CONTROL.CAPTURE_CONDITION OR $ila
+    set_property CONTROL.DATA_DEPTH 8192 $ila
+    set_property CONTROL.TRIGGER_POSITION 0 $ila
+} elseif {$mode eq "snap"} {
     # trigger at once (any value of rd_long); keep every clock
     set_property TRIGGER_COMPARE_VALUE eq1'bX [pr 21]
     set_property CONTROL.TRIGGER_CONDITION OR $ila
