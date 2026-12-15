@@ -102,6 +102,8 @@ Recovered on 2026-12-09 from the two earlier chats in this project. This log sep
 
 60. **The configuration flash holds the normal SRAM build** (2026-12-14). The user chose that the Cmod A7's quad-SPI flash, which the FPGA loads at power-on without JTAG, gets the normal build: SRAM main memory with the workspace cache and the 4-bit SD bus, not a block-RAM or ILA build.
 
+61. **SD card detect stays on the list** (2026-12-15). The user: leave card detect in place; it will be needed for other OS environments. V6 does not need it, but the PmodMicroSD's card-detect pin (pin 9) is to be wired and handled later (`docs/tomorrow.md`), so later work should keep room for it rather than drop it.
+
 ## Proposals by Claude (not explicitly confirmed by the user)
 
 - Cycle-exact timing as an optional, low-priority parameter (ISA-exact behaviour is now decision 47).
