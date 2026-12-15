@@ -16,12 +16,14 @@ The RTL 1 system (`rtl/tms99k_top.v`) on the Digilent Cmod A7-35T (decision 50):
 
 ```
 board/cmoda7/build.sh                 # 100 MHz core, through the bitstream (about 5 minutes)
+board/cmoda7/build.sh 120             # 120 MHz core (meets timing since 2026-12-15; the SD clock is then 20 MHz)
 board/cmoda7/build.sh 75              # another core clock (MHz; 600 / MHz must be a valid MMCM divider)
 board/cmoda7/build.sh 100 synth       # synthesis and its timing estimate only
 board/cmoda7/build.sh 100 bram        # 192 KB of block RAM as main memory instead of the SRAM, build/100mhz_bram/
 board/cmoda7/build.sh program         # load build/100mhz/cmoda7.bit into the board over USB
 board/cmoda7/build.sh program 100 bram   # the same for another build step's bitstream
 board/cmoda7/build.sh flash           # write build/100mhz/cmoda7.bit to the configuration flash
+board/cmoda7/build.sh flash 120       # the 120 MHz build: what the flash holds (decision 62)
 ```
 
 ### Starting from the flash

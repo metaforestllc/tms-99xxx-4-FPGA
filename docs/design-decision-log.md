@@ -104,6 +104,8 @@ Recovered on 2026-12-09 from the two earlier chats in this project. This log sep
 
 61. **SD card detect stays on the list** (2026-12-15). The user: leave card detect in place; it will be needed for other OS environments. V6 does not need it, but the PmodMicroSD's card-detect pin (pin 9) is to be wired and handled later (`docs/tomorrow.md`), so later work should keep room for it rather than drop it.
 
+62. **The flash holds the 120 MHz build** (2026-12-15). The user asked to upgrade the flash image once 120 MHz met timing and ran V6 (spec §17.19): the configuration flash now holds `build.sh 120`'s normal SRAM build. Decision 60 otherwise stands.
+
 ## Proposals by Claude (not explicitly confirmed by the user)
 
 - Cycle-exact timing as an optional, low-priority parameter (ISA-exact behaviour is now decision 47).
