@@ -19,6 +19,6 @@ printf 'open_checkpoint %s\nwrite_verilog -mode funcsim -force cmoda7_funcsim.v\
     "$here/build/${mhz}mhz/route.dcp" > netlist.tcl
 vivado -mode batch -nojournal -log netlist.log -source netlist.tcl >/dev/null
 xvlog -log xvlog.log cmoda7_funcsim.v "$root/tb/tb_board.v" "$root/tb/models/sram8.v" \
-      "$root/tb/models/sdcard.v" "$XILINX_VIVADO/data/verilog/src/glbl.v" >/dev/null
+      "$root/tb/models/sdcard4.v" "$XILINX_VIVADO/data/verilog/src/glbl.v" >/dev/null
 xelab -log xelab.log -L unisims_ver -L secureip --relax -s tb_board_snap tb_board glbl >/dev/null
 xsim -log xsim.log tb_board_snap -R -testplusarg "card=$card"

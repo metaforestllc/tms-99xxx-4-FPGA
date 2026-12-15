@@ -7,7 +7,9 @@
 # bitstream with the ILA of ila.tcl, in build/<CORE_MHZ>mhz_ila/, with its
 # (perf: the same with the instruction timing probes, PERF = 1, in
 # build/<CORE_MHZ>mhz_perf/; perfbram: perf with 128 KB of block RAM as main
-# memory instead of the SRAM, MEM_KB = 128, in build/<CORE_MHZ>mhz_perfbram/)
+# memory instead of the SRAM, MEM_KB = 128, in build/<CORE_MHZ>mhz_perfbram/;
+# bram: a normal build, no ILA, with 192 KB of block RAM as main memory,
+# MEM_KB = 192, in build/<CORE_MHZ>mhz_bram/)
 # probes file cmoda7.ltx; state machines are kept as written so the probes
 # show the RTL's state numbers).
 # Output in build/<CORE_MHZ>mhz/: cmoda7.bit, reports (utilization, timing
@@ -18,13 +20,13 @@ set here   [file normalize [file dirname [info script]]]
 set root   [file normalize $here/../..]
 set mhz    [expr {[llength $argv] > 0 ? [lindex $argv 0] : 100}]
 set step   [expr {[llength $argv] > 1 ? [lindex $argv 1] : "all"}]
-set out    $here/build/${mhz}mhz[expr {$step eq "ila" ? "_ila" : $step eq "perf" ? "_perf" : $step eq "perfbram" ? "_perfbram" : ""}]
+set out    $here/build/${mhz}mhz[expr {$step eq "ila" ? "_ila" : $step eq "perf" ? "_perf" : $step eq "perfbram" ? "_perfbram" : $step eq "bram" ? "_bram" : ""}]
 set part   xc7a35tcpg236-1
 file mkdir $out
 
 set rtl {
     core.v alu.v jcond.v muldiv.v mapper.v memsys.v sram16.v crusys.v
-    intctl.v rtclock.v tms9902.v con_uart.v disk.v sdspi.v tms99k_top.v
+    intctl.v rtclock.v tms9902.v con_uart.v disk.v sdspi.v sdbus.v tms99k_top.v
 }
 foreach f $rtl { read_verilog $root/rtl/$f }
 read_verilog $here/cmoda7_top.v
@@ -37,6 +39,7 @@ set extra {}
 if {$step eq "ila"} { set extra {-fsm_extraction off} }
 if {$step eq "perf"} { set extra {-generic PERF=1} }
 if {$step eq "perfbram"} { set extra {-generic PERF=1 -generic MEM_KB=128} }
+if {$step eq "bram"} { set extra {-generic MEM_KB=192} }
 synth_design -top cmoda7_top -part $part -include_dirs $root/rtl \
     -generic CORE_MHZ=$mhz -generic "BOOTROM_FILE=\"$rom\"" {*}$extra
 write_checkpoint -force $out/synth.dcp

@@ -1,6 +1,6 @@
 # Cmod A7-35T board build
 
-The RTL 1 system (`rtl/tms99k_top.v`) on the Digilent Cmod A7-35T (decision 50): the 990/10A core with 512 KB of the board's SRAM, the console on the USB-UART, and the disk on an SD card on Pmod JA. The Cmod A7 is a test platform, not the target. The build uses Vivado 2022.2 on the development machine (decision 55).
+The RTL 1 system (`rtl/tms99k_top.v`) on the Digilent Cmod A7-35T (decision 50): the 990/10A core with 512 KB of the board's SRAM, the console on the USB-UART, and the disk on an SD card on Pmod JA in 4-bit SD bus mode (decision 59). The Cmod A7 is a test platform, not the target. The build uses Vivado 2022.2 on the development machine (decision 55).
 
 | File | What |
 |---|---|
@@ -8,6 +8,7 @@ The RTL 1 system (`rtl/tms99k_top.v`) on the Digilent Cmod A7-35T (decision 50):
 | `cmoda7.xdc` | Pins (from Digilent's `Cmod-A7-Master.xdc`, rev. B), the clock, I/O timing |
 | `build.tcl`, `build.sh` | Non-project Vivado build; output in `build/<MHz>mhz/` |
 | `program.tcl` | Loads a bitstream over JTAG (lost at power-off) |
+| `flash.tcl` | Writes a bitstream to the quad-SPI configuration flash, which the FPGA loads at power-on |
 | `ila.tcl`, `ila_run.tcl` | Debug build with a Vivado ILA on the SD controller and the disk block port, and the script that loads it, arms it and saves the capture |
 | `perf_run.tcl`, `perf_report.py` | Instruction timing: captures with the `perf` and `perfbram` builds, and the report by instruction |
 
@@ -17,8 +18,19 @@ The RTL 1 system (`rtl/tms99k_top.v`) on the Digilent Cmod A7-35T (decision 50):
 board/cmoda7/build.sh                 # 100 MHz core, through the bitstream (about 5 minutes)
 board/cmoda7/build.sh 75              # another core clock (MHz; 600 / MHz must be a valid MMCM divider)
 board/cmoda7/build.sh 100 synth       # synthesis and its timing estimate only
+board/cmoda7/build.sh 100 bram        # 192 KB of block RAM as main memory instead of the SRAM, build/100mhz_bram/
 board/cmoda7/build.sh program         # load build/100mhz/cmoda7.bit into the board over USB
+board/cmoda7/build.sh program 100 bram   # the same for another build step's bitstream
+board/cmoda7/build.sh flash           # write build/100mhz/cmoda7.bit to the configuration flash
 ```
+
+### Starting from the flash
+
+`build.sh flash [MHZ] [STEP] [PART]` writes that build's bitstream to the board's quad-SPI flash, verifies it, and has the FPGA load it from the flash at once, as it will at every power-on. No JTAG is needed after that. By decision 60 the flash holds the normal build (`build.sh` with no step: SRAM, workspace cache, 4-bit SD). Loading another bitstream over JTAG (`program`) doesn't change the flash; the flash bitstream comes back at the next power-on or after pressing the PROG button.
+
+After a power-on the boot ROM prints the memory size and the date prompt straight away. If the terminal was opened later, press Enter to see the prompt again.
+
+`PART` is Vivado's name for the flash chip. The default, `mx25l3273f-spi-x1_x2_x4` (Macronix MX25L3273F, 4 MB), is what Vivado read from this board's chip ID. Vivado checks the ID before it erases anything and stops if it doesn't match the part named, so a wrong name writes nothing; its error message names the part it found. The script lists candidates when the name is unknown. The bitstream is written for quad-SPI loading at 33 MHz (`cmoda7.xdc`), which takes well under a second.
 
 `build.sh` sources `~/settings64.sh` (or `$VIVADO_SETTINGS`) if `vivado` isn't on the PATH. The build stops before the bitstream if timing isn't met. The reports are `timing.rpt`, `util.rpt`, `util_hier.rpt`, `datasheet.rpt` (pad delays), `drc.rpt` and `io.rpt`.
 
@@ -32,7 +44,8 @@ See `sim/README.md`, "Writing a disk image to an SD card". The volume starts at 
 
 ## Board connections
 
-- **SD card on Pmod JA** (top row), PmodMicroSD pinout: JA1 CS, JA2 MOSI, JA3 MISO (internal pull-up), JA4 SCLK, 3.3 V and ground on JA6/JA5. Claude's choice; with another adapter, change the four `PACKAGE_PIN`s in `cmoda7.xdc`.
+- **SD card on Pmod JA**, Digilent PmodMicroSD (the user's adapter) in the 12-pin socket: JA1 DAT3, JA2 CMD, JA3 DAT0, JA4 CLK, JA7 DAT1, JA8 DAT2, 3.3 V and ground on JA6/JA5 and JA12/JA11. CMD and DAT0–DAT3 have the FPGA's internal pull-ups. JA9 (card detect) and JA10 aren't used. In SPI mode (`SD_MODE` = 0 in `cmoda7_top.v`) the same pins are CS, MOSI, MISO and SCLK. The SD clock is 25 MHz in 4-bit mode (`SD_BUS` = ceil(`CORE_MHZ` / 50) system clocks per half period) and 10 MHz in SPI mode.
+- **A card that has run in SPI mode stays in SPI mode until it loses power.** Loading a 4-bit bitstream over JTAG after an SPI one (`SD_MODE` = 0, or any build before 2026-12-14) leaves the card deselected: `sdbus` gets no answer to CMD8 and CMD55 and gives up (LED 2 blinks fast). Take the card out and put it back, then press btn0. A power-on start (from the flash, or after unplugging USB) has no such problem.
 - **Console:** the Cmod A7's USB serial port (the second interface of its FTDI chip, usually `/dev/ttyUSB1` on Linux), 115,200 baud, 8N1, no flow control (decision 54). For example `picocom -b 115200 /dev/ttyUSB1`.
 - **btn0:** reset of the whole system (the SD card is started again). **btn1:** LOAD, the 990 front-panel NMI: the boot ROM runs again.
 
@@ -41,7 +54,7 @@ See `sim/README.md`, "Writing a disk image to an SD card". The volume starts at 
 | Light | Meaning |
 |---|---|
 | LED 1 (`led[0]`) | heartbeat, about 0.75 Hz at 100 MHz: the clock runs and reset is over |
-| LED 2 (`led[1]`) | SD card: on = volume header read; slow blink = card started but no valid header; fast blink = card start-up failed; off = starting |
+| LED 2 (`led[1]`) | SD card: on = volume header read on the 4-bit bus; on with a short dark gap every 1.3 s = volume header read on the 1-bit bus (the 4-bit start failed, or SPI mode); slow blink = card started but no valid header; fast blink = card start-up failed; off = starting |
 | RGB red | disk write in progress |
 | RGB yellow | disk read in progress |
 | RGB green | the core is in IDLE (V6's idle loop) |
@@ -55,7 +68,7 @@ Each RGB event is stretched to about 50 ms. Red, yellow and green show one at a 
 board/cmoda7/build.sh 100 ila         # build/100mhz_ila/: cmoda7.bit and the probes file cmoda7.ltx
 ```
 
-`ila.tcl` adds an ILA (8192 samples) after synthesis. The probes are `sdspi`'s state, received byte, byte strobe, retry count, byte count and error; the block port (`b_req`, `b_we`, `b_done`, `b_err`, the handshakes, `b_lba`); `disk.v`'s state and memory request; the four SD pins; and the wrapper's `dbg_rd_long` (a disk read in progress for over 100 ms). The ILA build keeps state machines as written, so the state numbers are the RTL's.
+`ila.tcl` adds an ILA (8192 samples) after synthesis. With `sdbus` (the default), the SD probes are its command and data states, error, timeout count, nibble count, command index, bit count, data error, response check, bus width, and CMD and DAT as driven and as read. With `sdspi` they are its state, received byte, byte strobe, retry count, byte count and error. Then, for both: the block port (`b_req`, `b_we`, `b_done`, `b_err`, the handshakes, `b_lba`); `disk.v`'s state and memory request; the SD pins; and the wrapper's `dbg_rd_long` (a disk read in progress for over 100 ms). The ILA build keeps state machines as written, so the state numbers are the RTL's.
 
 ```
 cd board/cmoda7
@@ -83,11 +96,11 @@ The core and its devices stay in reset until `sdspi` has started the card and re
 
 ## Timing and the SRAM
 
-Clock: 12 MHz into the MMCM, VCO 600 MHz, divided by 600 / `CORE_MHZ`. The other timing parameters follow `CORE_MHZ` (`cmoda7_top.v` header): `SRAM_WAIT` = ceil(`CORE_MHZ` × 22 / 1000), the real-time clock at 120 Hz, the UART at 115,200 baud, the 9902 timer at 64 µs per unit, the SD clock at 400 kHz during start-up and then at most 10 MHz.
+Clock: 12 MHz into the MMCM, VCO 600 MHz, divided by 600 / `CORE_MHZ`. The other timing parameters follow `CORE_MHZ` (`cmoda7_top.v` header): `SRAM_WAIT` = ceil(`CORE_MHZ` × 22 / 1000), the real-time clock at 120 Hz, the UART at 115,200 baud, the 9902 timer at 64 µs per unit, the SD clock at 400 kHz during start-up and then at most 25 MHz on the SD bus (10 MHz in SPI mode).
 
 The SRAM, UART, SD and button pins are not timed by Vivado (false paths in `cmoda7.xdc`): their protocols are many clocks long by design. The SRAM address and strobe registers are placed in the I/O blocks, so their pad timing is fixed. Check the SRAM budget from `datasheet.rpt` after a build:
 
-- read: the address reaches the pins by *t*co (clock to pad, slowest `MemAdr`/`RamOEn`); the SRAM's access time (10 ns assumed; not yet confirmed for the board's part) brings data back; the input register needs it *t*su before the sampling edge, `SRAM_WAIT` clocks later. Required: *t*co + 10 ns + *t*su < `SRAM_WAIT` × period.
+- read: the address reaches the pins by *t*co (clock to pad, slowest `MemAdr`/`RamOEn`); the SRAM's access time (10 ns: the board's part is an ISSI IS61WV5128BLL-10BLI) brings data back; the input register needs it *t*su before the sampling edge, `SRAM_WAIT` clocks later. Required: *t*co + 10 ns + *t*su < `SRAM_WAIT` × period.
 - write: `RamWEn` is low for `SRAM_WAIT` clocks with address and data held one clock either side.
 
 ### Results, 2026-12-14 (100 MHz)

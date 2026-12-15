@@ -1,9 +1,12 @@
 # ila.tcl - add a Vivado ILA to the synthesized design for SD/disk debugging.
 # Sourced by build.tcl (step "ila") after synth_design, before opt_design.
 #
-# Probes: sdspi state, received byte, byte strobe, retry count, byte count,
-# error; the block port handshake and LBA; disk.v state and its memory
-# request; the SD pins; the wrapper's dbg_rd_long. Each probe has two
+# Probes, for sdbus (SD_MODE 1, the default): its command and data states,
+# command index, bit and nibble counts, timeout count, errors and bus width,
+# the CMD and DAT lines as driven and as registered; for sdspi (SD_MODE 0):
+# its state, received byte, byte strobe, retry count, byte count, error and
+# the SPI pins. Both: the block port handshake and LBA; disk.v state and its
+# memory request; the wrapper's dbg_rd_long. Each probe has two
 # comparators, so it can be used both for the trigger and for storage
 # qualification (see ila_run.tcl).
 
@@ -36,6 +39,15 @@ proc pbus {cell hi lo} {
     return $l
 }
 proc q1 {cell} { return [qnet ${cell}_reg] }
+# the fabric side (input) of a bidirectional pin's IOBUF, bit i of port
+proc iobuf_in {port i} {
+    set c {}
+    foreach b [get_cells -quiet -filter {REF_NAME == IOBUF}] {
+        if {[string match "${port}_IOBUF*" $b] && [string first "\[$i\]" $b] >= 0} { lappend c $b }
+    }
+    if {[llength $c] != 1} { error "ila.tcl: no single IOBUF for $port\[$i\] ($c)" }
+    return [get_nets -of [get_pins $c/O]]
+}
 proc obuf {port} { return [get_nets -of [get_pins ${port}_OBUF_inst/I]] }
 proc ibuf {port} { return [get_nets -of [get_pins ${port}_IBUF_inst/O]] }
 
@@ -66,29 +78,65 @@ set probes [list \
     p_hit     [gbus p_hit 7 0] \
     p_idle    [g1 p_idle] \
 ]
-} else {
+} elseif {[llength [get_cells -quiet u_sys/g_sdbus.u_sd/st_reg[0]]] == 1} {
+set sd u_sys/g_sdbus.u_sd
+# probe numbers 2, 6, 8-13, 16 and 21 as in the sdspi set: ila_run.tcl uses
+# them. sd_dat_oe bits 1 and 2 always equal bit 3, and synthesis merges them.
 set probes [list \
-    sd_st     [qbus u_sys/u_sd/st 5 0] \
-    sd_rxb    [qbus u_sys/u_sd/rxb 7 0] \
-    sd_bdone  [q1 u_sys/u_sd/bdone] \
-    sd_tries  [qbus u_sys/u_sd/tries 19 0] \
-    sd_bc     [qbus u_sys/u_sd/bc 9 0] \
-    sd_err    [q1 u_sys/u_sd/err] \
+    sd_st     [qbus $sd/st 5 0] \
+    sd_ds     [qbus $sd/ds 3 0] \
+    sd_err    [q1 $sd/err] \
+    sd_tcnt   [qbus $sd/tcnt 19 0] \
+    sd_dn     [qbus $sd/dn 11 0] \
+    sd_cidx   [qbus $sd/cidx 5 0] \
     b_req     [q1 u_sys/u_dsk/b_req] \
     b_we      [q1 u_sys/u_dsk/b_we] \
-    b_done    [q1 u_sys/u_sd/b_done] \
-    b_err     [q1 u_sys/u_sd/b_err] \
-    b_rvalid  [q1 u_sys/u_sd/b_rvalid] \
+    b_done    [q1 $sd/b_done] \
+    b_err     [q1 $sd/b_err] \
+    b_rvalid  [q1 $sd/b_rvalid] \
     b_rready  [q1 u_sys/u_dsk/b_rready] \
     b_wvalid  [q1 u_sys/u_dsk/b_wvalid] \
-    b_wready  [q1 u_sys/u_sd/b_wready] \
+    b_wready  [q1 $sd/b_wready] \
     b_lba     [pbus u_sys/u_dsk/b_lba_reg 23 0] \
     dk_st     [qbus u_sys/u_dsk/st 3 0] \
     x_req     [q1 u_sys/u_dsk/x_req] \
-    pin_cs    [obuf sd_cs_n] \
-    pin_sclk  [obuf sd_sclk] \
-    pin_mosi  [obuf sd_mosi] \
-    pin_miso  [ibuf sd_miso] \
+    pin_clk   [q1 $sd/sd_clk] \
+    cmd_o     [q1 $sd/sd_cmd_o] \
+    cmd_in    [q1 $sd/cmd_q] \
+    dat_in    [qbus $sd/dat_q 3 0] \
+    rd_long   [q1 dbg_rd_long] \
+    sd_cnt    [qbus $sd/cnt 7 0] \
+    sd_derr   [q1 $sd/derr] \
+    sd_rok    [q1 $sd/rok] \
+    sd_wide   [q1 $sd/wide] \
+    cmd_oe    [q1 $sd/sd_cmd_oe] \
+    dat_o     [qbus $sd/sd_dat_o 3 0] \
+    dat_oe03  [list [qnet "$sd/sd_dat_oe_reg\[0\]"] [qnet "$sd/sd_dat_oe_reg\[3\]"]] \
+]
+} else {
+set sd u_sys/g_sdspi.u_sd
+set probes [list \
+    sd_st     [qbus $sd/st 5 0] \
+    sd_rxb    [qbus $sd/rxb 7 0] \
+    sd_bdone  [q1 $sd/bdone] \
+    sd_tries  [qbus $sd/tries 19 0] \
+    sd_bc     [qbus $sd/bc 9 0] \
+    sd_err    [q1 $sd/err] \
+    b_req     [q1 u_sys/u_dsk/b_req] \
+    b_we      [q1 u_sys/u_dsk/b_we] \
+    b_done    [q1 $sd/b_done] \
+    b_err     [q1 $sd/b_err] \
+    b_rvalid  [q1 $sd/b_rvalid] \
+    b_rready  [q1 u_sys/u_dsk/b_rready] \
+    b_wvalid  [q1 u_sys/u_dsk/b_wvalid] \
+    b_wready  [q1 $sd/b_wready] \
+    b_lba     [pbus u_sys/u_dsk/b_lba_reg 23 0] \
+    dk_st     [qbus u_sys/u_dsk/st 3 0] \
+    x_req     [q1 u_sys/u_dsk/x_req] \
+    pin_cs    [q1 $sd/sd_cs_n] \
+    pin_sclk  [q1 $sd/sd_sclk] \
+    pin_mosi  [q1 $sd/sd_mosi] \
+    pin_miso  [iobuf_in sd_dat 0] \
     rd_long   [q1 dbg_rd_long] \
 ]
 }

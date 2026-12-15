@@ -9,7 +9,8 @@
 //   sysclk   12 MHz
 //   SRAM     sram8 on MemAdr/MemDB/Ram*n, T_AA 10 ns (the contention check
 //            is off: the netlist's output enable isn't visible here)
-//   SD card  sdcard on the Pmod JA pins, SDHC, NBLK blocks from +card
+//   SD card  sdcard4 (SD bus mode) on the Pmod JA pins with pull-ups, SDHC,
+//            NBLK blocks from +card
 //   console  a UART receiver on uart_rxd_out at BAUD; characters to stdout
 //
 // Plusargs: +card=FILE (required), +stopstr=TEXT (default "Mem."),
@@ -32,19 +33,32 @@ module tb_board #(
     wire [18:0] MemAdr;
     wire [7:0]  MemDB;
     wire        RamCEn, RamOEn, RamWEn;
-    wire        sd_cs_n, sd_mosi, sd_miso, sd_sclk;
+    wire        sd_clk, sd_cmd;
+    wire [3:0]  sd_dat;
 
     cmoda7_top u_dut (
         .sysclk(sysclk), .btn(btn), .led(led), .led0_r(led0_r), .led0_g(led0_g),
         .led0_b(led0_b), .uart_txd_in(uart_txd_in), .uart_rxd_out(uart_rxd_out),
         .MemAdr(MemAdr), .MemDB(MemDB), .RamCEn(RamCEn), .RamOEn(RamOEn), .RamWEn(RamWEn),
-        .sd_cs_n(sd_cs_n), .sd_mosi(sd_mosi), .sd_miso(sd_miso), .sd_sclk(sd_sclk));
+        .sd_dat(sd_dat), .sd_cmd(sd_cmd), .sd_clk(sd_clk));
 
     sram8 #(.T_AA(10.0)) u_ram (.a(MemAdr), .dq(MemDB), .ce_n(RamCEn), .oe_n(RamOEn),
                                 .we_n(RamWEn), .bus_ext(1'b0));
 
-    sdcard #(.NBLK(NBLK), .HC(1)) u_card (.sclk(sd_sclk), .mosi(sd_mosi), .cs_n(sd_cs_n),
-                                          .miso(sd_miso));
+    wire       c_cmd, c_cmdoe;
+    wire [3:0] c_dat, c_datoe;
+    pullup (sd_cmd);
+    pullup (sd_dat[0]);
+    pullup (sd_dat[1]);
+    pullup (sd_dat[2]);
+    pullup (sd_dat[3]);
+    assign sd_cmd    = c_cmdoe    ? c_cmd    : 1'bz;
+    assign sd_dat[0] = c_datoe[0] ? c_dat[0] : 1'bz;
+    assign sd_dat[1] = c_datoe[1] ? c_dat[1] : 1'bz;
+    assign sd_dat[2] = c_datoe[2] ? c_dat[2] : 1'bz;
+    assign sd_dat[3] = c_datoe[3] ? c_dat[3] : 1'bz;
+    sdcard4 #(.NBLK(NBLK), .HC(1)) u_card (.clk(sd_clk), .cmd(sd_cmd), .dat(sd_dat),
+        .cmd_c(c_cmd), .cmd_coe(c_cmdoe), .dat_c(c_dat), .dat_coe(c_datoe));
 
     // UART receiver
     localparam real BIT = 1.0e9 / BAUD;

@@ -4,7 +4,9 @@
 // as the board wrapper sees it, less the clock generator.
 //
 //   SRAM     sram8 (Icarus: timed, X when out of spec; Verilator: sram8_fast)
-//   SD card  sdcard, SDHC, loaded from a raw card file (tools/sdimg.py write)
+//   SD card  SD_MODE 1: sdcard4 on CMD/DAT0-3 (lines resolved here, with
+//            pull-ups; host and card driving at once is counted); SD_MODE 0:
+//            sdcard in SPI mode. SDHC, loaded from a raw card file (tools/sdimg.py write)
 //   console  a bit-level UART on the pins at UART_DIV clocks per bit:
 //            received characters go to stdout and +conout; +conin bytes are
 //            sent, one every +rxgap clocks after the previous stop bit
@@ -28,6 +30,7 @@ module tb_top #(
     parameter integer RTC_DIV   = 833333,
     parameter integer UART_DIV  = 868,
     parameter integer SD_PWRUP  = 100000,
+    parameter integer SD_MODE   = 1,
     parameter integer NBLK      = 160000,
     parameter         ROM       = "../boot10a/boot10a.hex"
 );
@@ -41,21 +44,23 @@ module tb_top #(
     wire        sram_d_oe, sram_ce_n, sram_oe_n, sram_we_n;
     wire        txd;
     reg         rxd = 1'b1;
-    wire        sd_sclk, sd_mosi, sd_miso, sd_cs_n;
+    wire        sd_clk, sd_cmd_o, sd_cmd_oe, sd_cmd, sd_wide;
+    wire [3:0]  sd_dat_o, sd_dat_oe, sd_dat;
     wire [15:0] lights;
     wire        cpu_idle, sd_ready, sd_failed, sd_volume, disk_busy, disk_write, rx_ovf, rx_ferr;
     reg         nmi = 1'b0;
 
     tms99k_top #(
         .SRAM_WAIT(SRAM_WAIT), .RTC_DIV(RTC_DIV), .UART_DIV(UART_DIV), .TIM_UNIT(6400),
-        .SD_SLOW_HALF(125), .SD_FAST_HALF(5), .SD_PWRUP(SD_PWRUP),
+        .SD_SLOW_HALF(125), .SD_FAST_HALF(5), .SD_MODE(SD_MODE), .SD_BUS_HALF(2), .SD_PWRUP(SD_PWRUP),
         .SD_BASE(32'd0), .BOOTROM_FILE(ROM)
     ) u_sys (
         .clk(clk), .rst(rst), .nmi_in(nmi),
         .sram_a(sram_a), .sram_d_o(sram_d_o), .sram_d_i(sram_d_i), .sram_d_oe(sram_d_oe),
         .sram_ce_n(sram_ce_n), .sram_oe_n(sram_oe_n), .sram_we_n(sram_we_n),
         .uart_txd(txd), .uart_rxd(rxd),
-        .sd_sclk(sd_sclk), .sd_mosi(sd_mosi), .sd_miso(sd_miso), .sd_cs_n(sd_cs_n),
+        .sd_clk(sd_clk), .sd_cmd_o(sd_cmd_o), .sd_cmd_oe(sd_cmd_oe), .sd_cmd_i(sd_cmd),
+        .sd_dat_o(sd_dat_o), .sd_dat_oe(sd_dat_oe), .sd_dat_i(sd_dat), .sd_wide(sd_wide),
         .lights(lights), .cpu_idle(cpu_idle), .sd_ready(sd_ready), .sd_failed(sd_failed),
         .sd_volume(sd_volume), .disk_busy(disk_busy), .disk_write(disk_write),
         .con_rx_ovf(rx_ovf), .con_rx_ferr(rx_ferr),
@@ -71,8 +76,26 @@ module tb_top #(
                  .we_n(sram_we_n), .bus_ext(sram_d_oe));
 `endif
 
-    sdcard #(.NBLK(NBLK), .HC(1)) u_card (.sclk(sd_sclk), .mosi(sd_mosi), .cs_n(sd_cs_n),
-                                          .miso(sd_miso));
+    integer sd_clash = 0;
+    generate if (SD_MODE != 0) begin : g_card
+        wire       c_cmd, c_cmdoe;
+        wire [3:0] c_dat, c_datoe;
+        assign sd_cmd = sd_cmd_oe ? sd_cmd_o : c_cmdoe ? c_cmd : 1'b1;
+        assign sd_dat[0] = sd_dat_oe[0] ? sd_dat_o[0] : c_datoe[0] ? c_dat[0] : 1'b1;
+        assign sd_dat[1] = sd_dat_oe[1] ? sd_dat_o[1] : c_datoe[1] ? c_dat[1] : 1'b1;
+        assign sd_dat[2] = sd_dat_oe[2] ? sd_dat_o[2] : c_datoe[2] ? c_dat[2] : 1'b1;
+        assign sd_dat[3] = sd_dat_oe[3] ? sd_dat_o[3] : c_datoe[3] ? c_dat[3] : 1'b1;
+        always @(posedge clk)
+            if ((sd_cmd_oe && c_cmdoe) || (sd_dat_oe & c_datoe) != 4'h0) sd_clash = sd_clash + 1;
+        sdcard4 #(.NBLK(NBLK), .HC(1)) u_card (.clk(sd_clk), .cmd(sd_cmd), .dat(sd_dat),
+            .cmd_c(c_cmd), .cmd_coe(c_cmdoe), .dat_c(c_dat), .dat_coe(c_datoe));
+    end else begin : g_card
+        wire miso;
+        assign sd_cmd = sd_cmd_o;
+        assign sd_dat = {sd_dat_o[3], 2'b11, miso};
+        sdcard #(.NBLK(NBLK), .HC(1)) u_card (.sclk(sd_clk), .mosi(sd_cmd_o), .cs_n(sd_dat_o[3]),
+                                              .miso(miso));
+    end endgenerate
 
     // ---------------- console receiver (the host's side of txd) ----------------
     reg [63:0]  cycles = 0;
@@ -176,7 +199,7 @@ module tb_top #(
             $display("tb_top: need +card=FILE");
             $finish;
         end
-        u_card.load(fname, got);
+        g_card.u_card.load(fname, got);
         $display("tb_top: card %0d bytes loaded", got);
         if (!$value$plusargs("maxcycles=%d", maxcycles)) maxcycles = 20000000;
         if (!$value$plusargs("stoppc=%h", stoppc)) stoppc = -1;
@@ -196,14 +219,15 @@ module tb_top #(
             if (progress != 0 && cycles % progress == 0)
                 $display("\ntb_top: @%0d cycles %0d insts PC=%04x WP=%04x ST=%04x con=%0d sd=%0d/%0d",
                          cycles, insts, u_sys.dbg_pc, u_sys.dbg_wp, u_sys.dbg_st, nout,
-                         u_card.reads, u_card.writes);
+                         g_card.u_card.reads, g_card.u_card.writes);
         end
         $display("");
         $display("tb_top: %0d instructions, %0d cycles, %0s, PC=%04x WP=%04x ST=%04x lights=%04x",
                  insts, cycles, stopped == 1 ? "STOPPC" : stopped == 2 ? "STOPSTR" : "TIMEOUT",
                  u_sys.dbg_pc, u_sys.dbg_wp, u_sys.dbg_st, lights);
-        $display("tb_top: sd ready %b failed %b volume %b; card reads %0d writes %0d violations %0d",
-                 sd_ready, sd_failed, sd_volume, u_card.reads, u_card.writes, u_card.violations);
+        $display("tb_top: sd ready %b failed %b volume %b wide %b; card reads %0d writes %0d violations %0d",
+                 sd_ready, sd_failed, sd_volume, sd_wide, g_card.u_card.reads, g_card.u_card.writes,
+                 g_card.u_card.violations + sd_clash);
         $display("tb_top: console %0d characters out, %0d of %0d in, overflows %0d, framing %b",
                  nout, iin, nin, ovf, ferr_seen);
 `ifndef VERILATOR

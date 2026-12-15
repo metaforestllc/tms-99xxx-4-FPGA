@@ -5,6 +5,9 @@
 set_property CFGBVS VCCO [current_design]
 set_property CONFIG_VOLTAGE 3.3 [current_design]
 set_property BITSTREAM.GENERAL.COMPRESS TRUE [current_design]
+## configuration from the quad-SPI flash at power-on (build.sh flash)
+set_property BITSTREAM.CONFIG.SPI_BUSWIDTH 4 [current_design]
+set_property BITSTREAM.CONFIG.CONFIGRATE 33 [current_design]
 
 ## 12 MHz clock
 set_property -dict { PACKAGE_PIN L17 IOSTANDARD LVCMOS33 } [get_ports sysclk]
@@ -23,11 +26,13 @@ set_property -dict { PACKAGE_PIN C17 IOSTANDARD LVCMOS33 } [get_ports led0_r]
 set_property -dict { PACKAGE_PIN J18 IOSTANDARD LVCMOS33 } [get_ports uart_rxd_out]
 set_property -dict { PACKAGE_PIN J17 IOSTANDARD LVCMOS33 } [get_ports uart_txd_in]
 
-## Pmod JA: SD card, PmodMicroSD pinout (JA1 CS, JA2 MOSI, JA3 MISO, JA4 SCLK)
-set_property -dict { PACKAGE_PIN G17 IOSTANDARD LVCMOS33 } [get_ports sd_cs_n]
-set_property -dict { PACKAGE_PIN G19 IOSTANDARD LVCMOS33 } [get_ports sd_mosi]
-set_property -dict { PACKAGE_PIN N18 IOSTANDARD LVCMOS33 PULLUP TRUE } [get_ports sd_miso]
-set_property -dict { PACKAGE_PIN L18 IOSTANDARD LVCMOS33 } [get_ports sd_sclk]
+## Pmod JA: SD card, PmodMicroSD pinout (JA1 DAT3/CS, JA2 CMD/MOSI, JA3 DAT0/MISO, JA4 CLK, JA7 DAT1, JA8 DAT2)
+set_property -dict { PACKAGE_PIN G17 IOSTANDARD LVCMOS33 PULLUP TRUE } [get_ports {sd_dat[3]}]
+set_property -dict { PACKAGE_PIN G19 IOSTANDARD LVCMOS33 PULLUP TRUE } [get_ports sd_cmd]
+set_property -dict { PACKAGE_PIN N18 IOSTANDARD LVCMOS33 PULLUP TRUE } [get_ports {sd_dat[0]}]
+set_property -dict { PACKAGE_PIN L18 IOSTANDARD LVCMOS33 } [get_ports sd_clk]
+set_property -dict { PACKAGE_PIN H17 IOSTANDARD LVCMOS33 PULLUP TRUE } [get_ports {sd_dat[1]}]
+set_property -dict { PACKAGE_PIN H19 IOSTANDARD LVCMOS33 PULLUP TRUE } [get_ports {sd_dat[2]}]
 
 ## SRAM, 512K x 8
 set_property -dict { PACKAGE_PIN M18 IOSTANDARD LVCMOS33 } [get_ports {MemAdr[0]}]
@@ -69,7 +74,10 @@ set_property -dict { PACKAGE_PIN N19 IOSTANDARD LVCMOS33 } [get_ports RamCEn]
 set_property IOB TRUE [get_ports {MemAdr[*] RamCEn RamOEn RamWEn}]
 
 ## All pins are asynchronous to the core clock or multicycle by design:
-## SRAM (above), UART (synchronised, many clocks per bit), SD (SPI clock is
-## a register, data many clocks per bit), buttons (synchronised), LEDs.
-set_false_path -from [get_ports {btn[*] uart_txd_in MemDB[*] sd_miso}]
-set_false_path -to   [get_ports {led[*] led0_r led0_g led0_b uart_rxd_out MemAdr[*] MemDB[*] RamCEn RamOEn RamWEn sd_cs_n sd_mosi sd_sclk}]
+## SRAM (above), UART (synchronised, many clocks per bit), SD (the card clock
+## is a register; outputs change at its fall, half a card clock before the
+## card samples them, and inputs are taken 1 system clock after its rise,
+## well inside the card's output window; spec §11.3), buttons
+## (synchronised), LEDs.
+set_false_path -from [get_ports {btn[*] uart_txd_in MemDB[*] sd_cmd sd_dat[*]}]
+set_false_path -to   [get_ports {led[*] led0_r led0_g led0_b uart_rxd_out MemAdr[*] MemDB[*] RamCEn RamOEn RamWEn sd_clk sd_cmd sd_dat[*]}]

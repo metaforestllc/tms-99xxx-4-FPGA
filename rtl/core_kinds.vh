@@ -10,4 +10,4 @@ localparam [3:0]
     K_DOP  = 4'd4,     // destination operand
     K_WS   = 4'd5,     // workspace register
     K_INTA = 4'd6,     // vector fetch: interrupts, traps, XOP, LOAD
-    K_GM   = 4'd7;     // general memory (LMF map-file words)
+    K_GM   = 4'd7;     // map-file words (LMF, LDS, LDD); cacheable (spec §9.1)

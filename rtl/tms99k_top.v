@@ -3,12 +3,15 @@
 // tms99k_top.v - the RTL 1 system (docs/rtl1-core-spec.md §3): the core, the
 // 990 segment mapper, memsys with the SRAM wrapper and the boot ROM, crusys,
 // intctl, the real-time clock, the TMS9902 console with its UART bridge, and
-// the disk controller on an SD card in SPI mode.
+// the disk controller on an SD card, in SD bus mode (sdbus, 4-bit or 1-bit
+// data) or in SPI mode (sdspi), chosen by SD_MODE.
 //
 // Vendor-neutral: the board wrapper (board/cmoda7/) supplies the clock and
-// a synchronous reset, resolves the SRAM data pins (an _o/_i/_oe triple)
-// and synchronises nothing else: uart_rxd is synchronised in con_uart, and
-// sd_miso is sampled by sdspi on its own SCLK schedule.
+// a synchronous reset, resolves the SRAM data pins and the SD card's CMD and
+// DAT0-3 (each an _o/_i/_oe set) and synchronises nothing else: uart_rxd is
+// synchronised in con_uart, and the SD inputs are sampled by the SD
+// controller on its own card clock schedule. In SPI mode CMD is MOSI, DAT0
+// MISO and DAT3 the chip select; DAT1 and DAT2 are not driven.
 //
 // The same parts as tb/tb_core.v, which keeps its own copy of this wiring
 // because it needs the byte-level console, the image-file disk and the
@@ -20,8 +23,10 @@
 //   UART_DIV      clocks per console bit (clock / baud rate)
 //   TIM_UNIT      clocks per 9902 interval-timer unit (64 us on a 990/10A)
 //   RX_HOLD       9902: clocks before an unread character is released
-//   SD_SLOW_HALF  SPI half period during card start-up (<= 400 kHz)
-//   SD_FAST_HALF  SPI half period afterwards
+//   SD_MODE       1: SD bus mode (sdbus), 0: SPI mode (sdspi)
+//   SD_SLOW_HALF  card clock half period during card start-up (<= 400 kHz)
+//   SD_FAST_HALF  SPI half period afterwards (<= 25 MHz in SPI mode)
+//   SD_BUS_HALF   SD bus half period afterwards (>= 2 clocks, <= 25 MHz)
 //   SD_PWRUP      clocks to wait after reset before talking to the card
 //   SD_BASE       card block of the volume header (decisions 52, 53)
 //   BOOTROM_FILE  $readmemh image of the 1 KB boot ROM
@@ -34,6 +39,8 @@ module tms99k_top #(
     parameter integer RX_HOLD      = 1048576,
     parameter integer SD_SLOW_HALF = 125,        // 100 MHz / 250 = 400 kHz
     parameter integer SD_FAST_HALF = 5,          // 100 MHz / 10 = 10 MHz
+    parameter integer SD_MODE      = 1,          // 1: SD bus mode, 0: SPI mode
+    parameter integer SD_BUS_HALF  = 2,          // 100 MHz / 4 = 25 MHz
     parameter integer SD_PWRUP     = 100000,     // 1 ms at 100 MHz
     parameter [31:0]  SD_BASE      = 32'd0,
     parameter         BOOTROM_FILE = "boot10a.hex",
@@ -53,17 +60,21 @@ module tms99k_top #(
     // console, 8N1
     output wire        uart_txd,
     input  wire        uart_rxd,
-    // SD card, SPI mode 0
-    output wire        sd_sclk,
-    output wire        sd_mosi,
-    input  wire        sd_miso,
-    output wire        sd_cs_n,
+    // SD card: clock, CMD and DAT0-3 (lines with pull-ups on the board)
+    output wire        sd_clk,
+    output wire        sd_cmd_o,
+    output wire        sd_cmd_oe,
+    input  wire        sd_cmd_i,
+    output wire [3:0]  sd_dat_o,
+    output wire [3:0]  sd_dat_oe,
+    input  wire [3:0]  sd_dat_i,
     // status for lights
     output wire [15:0] lights,          // front panel >1FE0
     output wire        cpu_idle,
     output wire        sd_ready,
     output wire        sd_failed,
     output wire        sd_volume,       // a valid volume header was read
+    output wire        sd_wide,         // SD bus mode with 4 data lines
     output wire        disk_busy,       // a block request is in progress
     output wire        disk_write,      // ... and it is a write
     output wire        con_rx_ovf,      // pulse: console FIFO overflow
@@ -156,7 +167,7 @@ module tms99k_top #(
 
     memsys #(.SRAM_WAIT(SRAM_WAIT), .BOOTROM_FILE(BOOTROM_FILE), .MEM_KB(MEM_KB)) u_ms (
         .clk(clk), .rst(srst),
-        .m_req(m_req), .m_we(m_we), .m_lock(m_kind == 4'd3), .m_ws(m_kind == 4'd5), .m_wdata(m_wdata),
+        .m_req(m_req), .m_we(m_we), .m_lock(m_kind == 4'd3), .m_ws(m_kind == 4'd5 || m_kind == 4'd7), .m_wdata(m_wdata),
         .pa(pa), .perr(perr),
         .m_rdata(m_rdata), .m_ack(m_ack), .m_err(m_err), .m_tlto(m_tlto),
         .tl_timeout(tl_timeout),
@@ -192,14 +203,32 @@ module tms99k_top #(
         .b_rready(b_rready), .b_wvalid(b_wvalid), .b_wdata(b_wdata), .b_wready(b_wready),
         .b_done(b_done), .b_err(b_err), .irq(dsk_irq));
 
-    sdspi #(.SLOW_HALF(SD_SLOW_HALF), .FAST_HALF(SD_FAST_HALF), .PWRUP_CLKS(SD_PWRUP)) u_sd (
-        .clk(clk), .rst(rst), .base(SD_BASE), .ready(sd_ready), .failed(sd_failed),
-        .card_hc(card_hc),
-        .g_ok(g_ok), .g_cyls(g_cyls), .g_heads(g_heads), .g_spt(g_spt), .g_ovh(g_ovh),
-        .b_req(b_req), .b_we(b_we), .b_lba(b_lba), .b_rvalid(b_rvalid), .b_rdata(b_rdata),
-        .b_rready(b_rready), .b_wvalid(b_wvalid), .b_wdata(b_wdata), .b_wready(b_wready),
-        .b_done(b_done), .b_err(b_err),
-        .sd_sclk(sd_sclk), .sd_mosi(sd_mosi), .sd_miso(sd_miso), .sd_cs_n(sd_cs_n));
+    generate if (SD_MODE != 0) begin : g_sdbus
+        sdbus #(.SLOW_HALF(SD_SLOW_HALF), .FAST_HALF(SD_BUS_HALF), .PWRUP_CLKS(SD_PWRUP)) u_sd (
+            .clk(clk), .rst(rst), .base(SD_BASE), .ready(sd_ready), .failed(sd_failed),
+            .card_hc(card_hc), .wide(sd_wide),
+            .g_ok(g_ok), .g_cyls(g_cyls), .g_heads(g_heads), .g_spt(g_spt), .g_ovh(g_ovh),
+            .b_req(b_req), .b_we(b_we), .b_lba(b_lba), .b_rvalid(b_rvalid), .b_rdata(b_rdata),
+            .b_rready(b_rready), .b_wvalid(b_wvalid), .b_wdata(b_wdata), .b_wready(b_wready),
+            .b_done(b_done), .b_err(b_err),
+            .sd_clk(sd_clk), .sd_cmd_o(sd_cmd_o), .sd_cmd_oe(sd_cmd_oe), .sd_cmd_i(sd_cmd_i),
+            .sd_dat_o(sd_dat_o), .sd_dat_oe(sd_dat_oe), .sd_dat_i(sd_dat_i));
+    end else begin : g_sdspi
+        wire cs_n;
+        sdspi #(.SLOW_HALF(SD_SLOW_HALF), .FAST_HALF(SD_FAST_HALF), .PWRUP_CLKS(SD_PWRUP)) u_sd (
+            .clk(clk), .rst(rst), .base(SD_BASE), .ready(sd_ready), .failed(sd_failed),
+            .card_hc(card_hc),
+            .g_ok(g_ok), .g_cyls(g_cyls), .g_heads(g_heads), .g_spt(g_spt), .g_ovh(g_ovh),
+            .b_req(b_req), .b_we(b_we), .b_lba(b_lba), .b_rvalid(b_rvalid), .b_rdata(b_rdata),
+            .b_rready(b_rready), .b_wvalid(b_wvalid), .b_wdata(b_wdata), .b_wready(b_wready),
+            .b_done(b_done), .b_err(b_err),
+            .sd_sclk(sd_clk), .sd_mosi(sd_cmd_o), .sd_miso(sd_dat_i[0]), .sd_cs_n(cs_n));
+        assign sd_cmd_oe = 1'b1;
+        assign sd_dat_o  = {cs_n, 3'b111};
+        assign sd_dat_oe = 4'b1000;
+        assign sd_wide   = 1'b0;
+        wire unused_spi = &{1'b0, sd_cmd_i, sd_dat_i[3:1]};
+    end endgenerate
 
     assign sd_volume = g_ok;
     assign disk_busy  = b_req;

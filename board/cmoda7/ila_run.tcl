@@ -7,6 +7,9 @@
 # load, triggers at once and keeps a sample only while b_done is high (snap: trigger at once, every clock, 82 us): the next 500 or so requests (b_lba, b_we, b_err,
 # and sdspi's tries at the end: the bytes waited for a read token), to see
 # what a busy disk is doing.
+# init (sdbus builds): does not load; triggers when sdbus gives up (S_FAIL)
+# and keeps a sample per command sent and per response check before it
+# (press btn0 after arming, to start the card again).
 # perf (the perf build, build.sh 100 perf): does not load; triggers at the
 # next instruction record (p_smp) and keeps one sample per record: 8192
 # consecutive instructions with their clocks (perf_report.py reads the CSV).
@@ -57,6 +60,17 @@ if {$mode eq "perf" || $mode eq "perfload"} {
     set_property CONTROL.CAPTURE_CONDITION OR $ila
     set_property CONTROL.DATA_DEPTH 8192 $ila
     set_property CONTROL.TRIGGER_POSITION 0 $ila
+} elseif {$mode eq "init"} {
+    # sdbus only: trigger when it gives up (sd_st (0) == S_FAIL, 25); keep a
+    # sample when cmd_oe (26), the response check sd_rok (24) or sd_err (2)
+    # changes: two samples per command, the last 1000 before the failure
+    set_property TRIGGER_COMPARE_VALUE eq6'd25 [pr 0]
+    set_property CONTROL.TRIGGER_CONDITION OR $ila
+    foreach n {2 24 26} { set_property CAPTURE_COMPARE_VALUE eq1'bB [pr $n] }
+    set_property CONTROL.CAPTURE_MODE BASIC $ila
+    set_property CONTROL.CAPTURE_CONDITION OR $ila
+    set_property CONTROL.DATA_DEPTH 1024 $ila
+    set_property CONTROL.TRIGGER_POSITION 1000 $ila
 } elseif {$mode eq "snap"} {
     # trigger at once (any value of rd_long); keep every clock
     set_property TRIGGER_COMPARE_VALUE eq1'bX [pr 21]

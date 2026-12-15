@@ -22,11 +22,11 @@ Run everything below from `sim/`. Outputs go to `sim/build/`, which `make clean`
 | `make check` | lint and the unit tests | Icarus, Verilator |
 | `make lint` | `verilator --lint-only -Wall` on every RTL module; each must print `clean` | Verilator |
 | `make unit` | every unit test in `tb/unit/` must print `PASS` | Icarus |
-| `make tb_alu` | one unit test (also `tb_muldiv`, `tb_mapper`, `tb_sram16`, `tb_con_uart`, `tb_sdspi`, `tb_disk`) | Icarus |
+| `make tb_alu` | one unit test (also `tb_muldiv`, `tb_mapper`, `tb_sram16`, `tb_con_uart`, `tb_sdspi`, `tb_sdbus`, `tb_disk`, `tb_memsys`) | Icarus |
 | `make core` | each `sw/core/t_*.asm` on sim990 and on the RTL; must print `MATCH` | asm990, sim990 |
 | `make core-waits` | the same with slow SRAM (`SRAM_WAIT` = 3) | asm990, sim990 |
 | `make rtl-tests` | each `sw/rtl/t_*.asm` on the RTL at both SRAM speeds, checked against its own expected values; must print `PASS` | asm990 |
-| `make top` | the board's system `rtl/tms99k_top.v` on pin-level models (SRAM, SD card over SPI, UART): M3 from a card | Icarus, V6 image |
+| `make top` | the board's system `rtl/tms99k_top.v` on pin-level models (SRAM, SD card on the 4-bit SD bus, UART): M3 from a card | Icarus, V6 image |
 | `make top-date` | the same on Verilator, V6 to `Year:` (about 4 minutes with the build) | Verilator 5, V6 image |
 | `make sdimg` | the SD host tool `tools/sdimg.py`, on card files and through `sdspi` (`tb_sdimg`); must print `PASS` | Icarus |
 | `make m2` | milestone M2: `sim990-tests/privtest.asm` against the privilege rules of decisions 11 and 15 | asm990 |
@@ -48,7 +48,7 @@ This takes a few minutes. A failing make target stops the run, so read the outpu
 
 ### Unit tests (`tb/unit/`)
 
-Self-checking testbenches for single modules. Each prints `PASS` or `FAIL` with a check count. Most compare against reference models written from sim990's C code, using random and directed cases. `tb_sdspi` runs the SD controller against the card model `tb/models/sdcard.v`, which also counts protocol violations; it takes about a minute. `tb_disk` runs `disk.v` on `sdspi` and the card model, including each way the card can fail.
+Self-checking testbenches for single modules. Each prints `PASS` or `FAIL` with a check count. Most compare against reference models written from sim990's C code, using random and directed cases. `tb_sdspi` runs the SD controller against the card model `tb/models/sdcard.v`, which also counts protocol violations; it takes about a minute. `tb_sdbus` does the same for the SD bus controller on `tb/models/sdcard4.v`, with five controller-card pairs; it takes about 7 minutes. `tb_disk` runs `disk.v` on `sdspi` and the card model, including each way the card can fail.
 
 ### Differential tests (`sw/core/`, `core_diff.py`)
 

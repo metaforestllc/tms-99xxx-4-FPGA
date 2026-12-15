@@ -916,7 +916,7 @@ module core (
                                 f_priv <= 1'b1;             // operand address evaluated only
                                 state  <= S_END;
                             end else
-                                ld_start(ea, 2'd2, ea_m2 && !ea_reg, ea_reg ? K_WS : K_SOP);
+                                ld_start(ea, 2'd2, ea_m2 && !ea_reg, ea_reg ? K_WS : K_GM);
                         end
                         F6_ABS:  op_read(K_SOPL, S_F6B);
                         default: op_read(K_SOP, S_F6B);

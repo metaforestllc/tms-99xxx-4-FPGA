@@ -8,7 +8,7 @@
 // 600 / CORE_MHZ for the core clock. CORE_MHZ must divide 600 into a
 // divider from 2 to 128 in steps of 0.125 (50, 60, 75, 80, 100, 120, 150...).
 // The system's timing parameters are computed from CORE_MHZ:
-//   SRAM_WAIT  ceil(CORE_MHZ x 22 ns / 1000): 10 ns SRAM access plus about
+//   SRAM_WAIT  ceil(CORE_MHZ x 22 ns / 1000): 10 ns SRAM access (IS61WV5128BLL-10) plus about
 //              12 ns for the FPGA's output and input pads and the board
 //   RTC_DIV    120 Hz real-time clock (decision 41)
 //   UART_DIV   115,200 baud on the USB-UART
@@ -21,12 +21,16 @@
 // btn[1] is LOAD: a debounced press is a rising edge on the NMI input (the
 // 990 front-panel LOAD switch).
 //
-// SD card on Pmod JA, Digilent PmodMicroSD pinout (Claude's choice):
-//   JA1 CS, JA2 MOSI, JA3 MISO (pulled up), JA4 SCLK; JA7-JA10 unused.
+// SD card on Pmod JA, Digilent PmodMicroSD pinout (the user's adapter):
+//   JA1 DAT3 (SPI CS), JA2 CMD (MOSI), JA3 DAT0 (MISO), JA4 CLK, JA7 DAT1,
+//   JA8 DAT2; CMD and DAT0-3 pulled up in the FPGA. SD_MODE 1 (default):
+//   SD bus mode, 4-bit (sdbus); 0: SPI mode (sdspi). JA9 (card detect) and
+//   JA10 unused.
 //
 // Lights:
 //   led[0]   heartbeat: the core clock runs and reset is over
-//   led[1]   SD card: on = volume header read; slow blink = card ready but
+//   led[1]   SD card: on = volume header read (on the 4-bit bus; on 1 bit or
+//            SPI it goes off briefly every 1.3 s); slow blink = card ready but
 //            no valid header; fast blink = card start-up failed; off =
 //            starting up
 //   RGB      active low; red = disk write, yellow = disk read, green = core
@@ -39,7 +43,8 @@ module cmoda7_top #(
     parameter         BOOTROM_FILE = "boot10a.hex",
     parameter [31:0]  SD_BASE      = 32'd0,
     parameter integer PERF         = 0,     // 1: instruction timing registers (build step perf)
-    parameter integer MEM_KB       = 0      // 0: the SRAM; else block RAM main memory (build step perfbram)
+    parameter integer MEM_KB       = 0,     // 0: the SRAM; else block RAM main memory (build steps perfbram, bram)
+    parameter integer SD_MODE      = 1      // 1: SD bus mode (4-bit); 0: SPI mode
 ) (
     input  wire        sysclk,
     input  wire [1:0]  btn,
@@ -54,10 +59,9 @@ module cmoda7_top #(
     output wire        RamCEn,
     output wire        RamOEn,
     output wire        RamWEn,
-    output wire        sd_cs_n,         // JA1
-    output wire        sd_mosi,         // JA2
-    input  wire        sd_miso,         // JA3
-    output wire        sd_sclk          // JA4
+    inout  wire [3:0]  sd_dat,          // JA3 DAT0, JA7 DAT1, JA8 DAT2, JA1 DAT3
+    inout  wire        sd_cmd,          // JA2
+    output wire        sd_clk           // JA4
 );
 
     localparam integer SRAM_WAIT = (CORE_MHZ * 22 + 999) / 1000;
@@ -65,7 +69,8 @@ module cmoda7_top #(
     localparam integer UART_DIV  = (CORE_MHZ * 1000000 + 57600) / 115200;
     localparam integer TIM_UNIT  = CORE_MHZ * 64;
     localparam integer SD_SLOW   = (CORE_MHZ * 10 + 7) / 8;     // half period, <= 400 kHz
-    localparam integer SD_FAST   = (CORE_MHZ + 19) / 20;        // half period, <= 10 MHz
+    localparam integer SD_FAST   = (CORE_MHZ + 19) / 20;        // SPI half period, <= 10 MHz
+    localparam integer SD_BUS    = (CORE_MHZ + 49) / 50;        // SD bus half period, <= 25 MHz
     localparam integer SD_PWRUP  = CORE_MHZ * 1000;             // 1 ms
     localparam real    MMCM_DIV  = 600.0 / CORE_MHZ;
 
@@ -129,20 +134,24 @@ module cmoda7_top #(
     wire [7:0]  sram_d_o;
     wire        sram_d_oe;
     wire [15:0] lights;
-    wire        cpu_idle, sd_ready, sd_failed, sd_volume, disk_busy, disk_write, rx_ovf, rx_ferr;
+    wire        cpu_idle, sd_ready, sd_failed, sd_volume, sd_wide, disk_busy, disk_write, rx_ovf, rx_ferr;
+    wire        sd_cmd_o, sd_cmd_oe;
+    wire [3:0]  sd_dat_o, sd_dat_oe;
     wire        dbg_start, dbg_mack, dbg_wshit;
     wire [15:0] dbg_pc, dbg_ir;
 
     tms99k_top #(
         .SRAM_WAIT(SRAM_WAIT), .RTC_DIV(RTC_DIV), .UART_DIV(UART_DIV), .TIM_UNIT(TIM_UNIT),
-        .SD_SLOW_HALF(SD_SLOW), .SD_FAST_HALF(SD_FAST), .SD_PWRUP(SD_PWRUP),
+        .SD_SLOW_HALF(SD_SLOW), .SD_FAST_HALF(SD_FAST), .SD_MODE(SD_MODE), .SD_BUS_HALF(SD_BUS),
+        .SD_PWRUP(SD_PWRUP),
         .SD_BASE(SD_BASE), .BOOTROM_FILE(BOOTROM_FILE), .MEM_KB(MEM_KB)
     ) u_sys (
         .clk(clk), .rst(rst), .nmi_in(load),
         .sram_a(MemAdr), .sram_d_o(sram_d_o), .sram_d_i(MemDB), .sram_d_oe(sram_d_oe),
         .sram_ce_n(RamCEn), .sram_oe_n(RamOEn), .sram_we_n(RamWEn),
         .uart_txd(uart_rxd_out), .uart_rxd(uart_txd_in),
-        .sd_sclk(sd_sclk), .sd_mosi(sd_mosi), .sd_miso(sd_miso), .sd_cs_n(sd_cs_n),
+        .sd_clk(sd_clk), .sd_cmd_o(sd_cmd_o), .sd_cmd_oe(sd_cmd_oe), .sd_cmd_i(sd_cmd),
+        .sd_dat_o(sd_dat_o), .sd_dat_oe(sd_dat_oe), .sd_dat_i(sd_dat), .sd_wide(sd_wide),
         .lights(lights), .cpu_idle(cpu_idle), .sd_ready(sd_ready), .sd_failed(sd_failed),
         .sd_volume(sd_volume), .disk_busy(disk_busy), .disk_write(disk_write),
         .con_rx_ovf(rx_ovf), .con_rx_ferr(rx_ferr),
@@ -180,8 +189,13 @@ module cmoda7_top #(
         end
     end endgenerate
 
-    // the SRAM data pins: the only tri-states in the design
+    // the SRAM data pins and the SD card's CMD and DAT lines: the only tri-states
     assign MemDB = sram_d_oe ? sram_d_o : 8'hzz;
+    assign sd_cmd    = sd_cmd_oe    ? sd_cmd_o    : 1'bz;
+    assign sd_dat[0] = sd_dat_oe[0] ? sd_dat_o[0] : 1'bz;
+    assign sd_dat[1] = sd_dat_oe[1] ? sd_dat_o[1] : 1'bz;
+    assign sd_dat[2] = sd_dat_oe[2] ? sd_dat_o[2] : 1'bz;
+    assign sd_dat[3] = sd_dat_oe[3] ? sd_dat_o[3] : 1'bz;
 
     // ---------------- lights ----------------
     reg [26:0] hb = 27'd0;
@@ -197,7 +211,7 @@ module cmoda7_top #(
     end
 
     assign led[0] = !rst && hb[26];
-    assign led[1] = sd_volume ? 1'b1 : sd_failed ? hb[23] : sd_ready ? hb[25] : 1'b0;
+    assign led[1] = sd_volume ? (sd_wide || hb[26:24] != 3'b111) : sd_failed ? hb[23] : sd_ready ? hb[25] : 1'b0;
     // write: red; read: red + green (yellow); idle: green; one at a time
     wire l_wr = s_wr != 0;
     wire l_rd = !l_wr && s_rd != 0;

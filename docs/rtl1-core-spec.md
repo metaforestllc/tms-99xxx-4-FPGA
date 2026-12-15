@@ -54,7 +54,8 @@ tms99k_top            (system shell for simulation and later the board)
 ├── rtclock           real-time clock timer (decision 41), interrupt level 5
 ├── intctl            interrupt controller (decision 40), 16 levels + NMI
 └── disk              TILINE-style disk controller, TPCS >F800, interrupt 13, DMA master
-    └── sdspi         SD card in SPI mode on Pmod JA (decision 50)
+    ├── sdbus         SD card in 4-bit SD bus mode on Pmod JA (decision 59; SD_MODE = 1, default)
+    └── sdspi         SD card in SPI mode on Pmod JA (decision 50; SD_MODE = 0)
 
 Board wrapper (not part of the core, decision 50): Cmod A7-35T, 12 MHz oscillator into a clock
 generator for the core clock, SRAM pins, USB-UART pins (the console), Pmod JA (the SD card).
@@ -295,6 +296,7 @@ RTL 1 has **no external bus** (decision 50). Main memory is the Cmod A7's on-boa
 - **Address map:** physical >000000–>07FFFF is SRAM (512 KB, the V6 minimum, decision 13). >1FF800–>1FFBFF is the TPCS device window (disk), >1FFC00–>1FFFFF the boot ROM (writes dropped, as in sim990).
 - **Missing memory** (any other physical address): **TILINE timeout**. The access completes with `m_tlto`, the core abandons the instruction (no later writes, no status update, as sim990's `inhibitwrite`), and error register bit 15 is set, so level 2 is requested. V6 depends on this: `clearimg` in `v6/mmu_990.s` sizes memory by writing each page through LDD and polling bit 15 with STCR. Claude's proposal, matching sim990 (`simops.c` `mapaddr`); checked by `sw/core/t_tilto.asm`. sim990 differs in one case: a *read* of missing memory with mask < 2 returns the word at the logical address (§13.4).
 - **Simulation:** a behavioural model of the async 512K × 8 SRAM on the wrapper's pins (§12.2), so every RAM access goes through the wrapper.
+- **Completion in memsys** (Claude's design, 2026-12-14): `m_ack` (or `x_ack` for DMA) comes on the clock the data is ready: with the SRAM wrapper's acknowledge, a workspace cache hit (§9.1) or the block RAM's output (§9.2). Read data comes with it, straight from that source. Only mapping errors, TILINE timeouts, the boot ROM and the device window still go through a separate done state, one clock later. Before this, every access spent one more clock there.
 
 The external bus of `external-bus.md` is out of scope for RTL 1 (§15); it remains the design for the 64-pin module.
 
@@ -302,9 +304,9 @@ The external bus of `external-bus.md` is out of scope for RTL 1 (§15); it remai
 
 - **Where:** in `memsys`, on physical addresses after the mapper. Mapping errors, TILINE timeouts and the map are checked before the cache, as for any access.
 - **What it holds:** SRAM words only, 2^`WSC_AW` of them (default 256), direct-mapped on physical word address bits `WSC_AW`:1, tagged with bits 18:`WSC_AW`+1, one valid bit each. The data and tags are an inferred memory (distributed RAM on the Artix-7); the valid bits are registers, cleared at reset. `WSC_EN` = 0 leaves the cache out.
-- **Filling:** the core marks workspace-register accesses (`m_kind` = WS) with `m_ws`. A WS read that misses fills its entry from the SRAM; a WS write fills or updates its entry.
+- **Filling:** the core marks workspace-register accesses (`m_kind` = WS) and the map-file words that LMF, LDS and LDD read (`m_kind` = GM) with `m_ws`. A WS read that misses fills its entry from the SRAM; a WS write fills or updates its entry. The map words were added on 2026-12-14 for the user's item "remember the last LDS/LDD map": when LDS and LDD load a map block they loaded before, its six words now hit (Claude's form of the item; it needs no new state in the core or mapper, and stays correct when the map words are written, because writes update the cache).
 - **Write-through:** every write still goes to the SRAM. Any SRAM write, from the core (any kind) or from DMA, also updates an entry that holds its address. So the SRAM is always current, and nothing has to happen on BLWP, RTWP, interrupts, LWPI, LMF, LDS/LDD or a map change: the cache is keyed by physical address, and another workspace simply uses other entries. A register reached by an ordinary memory address, by another map, or by the disk is seen correctly.
-- **Reads:** a WS read goes to a look-up state one clock after memsys accepts it. A hit completes from the cache (3 memsys clocks in all); a miss goes on to the SRAM, one clock later than without the cache. Other reads (instruction fetches, operands, DMA) go to the SRAM as before.
+- **Reads:** a WS read goes to a look-up state one clock after memsys accepts it. A hit completes from the cache in that state (2 memsys clocks in all); a miss goes on to the SRAM, one clock later than without the cache. Other reads (instruction fetches, operands, DMA) go to the SRAM as before.
 - **Words only:** RTL 1's core writes whole words (byte writes are read-modify-write in the core), so entries never need byte merging.
 - **Tests:** `tb/unit/tb_memsys.v` (random accesses from both masters on colliding addresses, with an 8-entry and a 256-entry cache), plus every core test and M2–M4.
 
@@ -314,9 +316,10 @@ The user asked for a perf build with block RAM in place of the 512 KB SRAM (2026
 
 - **Parameter:** `memsys` `MEM_KB` (passed through `tms99k_top`, `tb_core` and the Cmod A7 wrapper). 0, the default, is the SRAM, unchanged.
 - **Layout:** `MEM_KB` KB of 16-bit words at physical 0, one inferred memory (`g_bram`). Physical addresses from `MEM_KB` KB up to the boot ROM are no memory and get a TILINE timeout, so V6 sizes memory as usual (`Mem..128KB`). The memory is zeroed at start, as the FPGA's block RAM powers up.
-- **Timing:** a read takes 4 memsys clocks (accept, address, data, done), a write 3. Word access only, as with the SRAM.
-- **Workspace cache:** left out when `MEM_KB` is not 0 (a hit would save one clock).
+- **Timing:** a write takes 2 memsys clocks (accepted, then written and acknowledged, from the registered address and data), a read 3 (accepted, RAM addressed, acknowledged with its output). Until 2026-12-14 a read took 4 clocks and a write 3. Reading straight from the mapper's output as the access is accepted (2 clocks) was tried and missed timing at 192 KB, where the read address fans out to 48 RAM tiles. Word access only, as with the SRAM.
+- **Workspace cache:** left out when `MEM_KB` is not 0 (a hit could not be faster).
 - **Size chosen:** 128 KB (Claude's choice). V6 counts 64 KB slots, so 128 KB (kernel and one process slot, 32 RAMB36) or 192 KB (48 RAMB36) are the useful sizes. 192 KB leaves no room for the instruction-timing ILA (15 RAMB36 at 8192 samples). V6 1.3.1 runs the M4 smoke test in sim990 at both 128 KB and 192 KB.
+- **Builds:** `perfbram` (128 KB, with the instruction-timing ILA) and `bram` (192 KB, no ILA; the user chose it, 2026-12-14) in `board/cmoda7/build.sh`.
 - **Tests:** `tb_core` has a backdoor into the block RAM for loading and dumping (`g_mem`). The core tests match sim990 on `build/tb_core_b128.vvp` except `t_tilto`, which probes the 512 KB boundary. The V6 smoke test runs on `build/vl/tb_core_v6b128` (§17.17).
 
 ## 10. CRU devices and the control block
@@ -425,7 +428,7 @@ A register-compatible model of the TI TILINE disk controller as used by `boot10a
 - **Reset and RSET:** W0 = 0, W7 = >A100 (as sim990's `dskreset`).
 - **Data path:** DMA over the port of §4.4, one word at a time. A block interface (`b_req`, `b_we`, `b_lba`, a ready/valid word stream each way, `b_done`, `b_err`) keeps the register model independent of the card. It moves the first 144 words of a block, left byte first. The device may answer `b_done` before all the words have moved (it gave up); the sector then ends with W7 error and data error, as a `b_err` at the end does (decision 56).
 - **Geometry** comes in on inputs (`g_ok`, `g_cyls`, `g_heads`, `g_spt`, `g_ovh`) from whatever serves the block interface. In simulation that is the image model, from the sim990 image header. On the board it comes from `sdspi`, from the volume header on the card (decision 53).
-- **Backing store:** an **SD card on Pmod JA in SPI mode** (decision 50), behind the block interface. In simulation, `tb/models/blkimg.v` serves it straight from a sim990 disk image file: block *n* is the sector at byte 16 + *n* × (288 + overhead). This is sim990's own order, so images need no conversion. The model writes to the file, so tests give it a copy. A behavioural SD-card model on the SPI pins will be used for the `sdspi` unit test.
+- **Backing store:** an **SD card on Pmod JA** (decision 50), behind the block interface: in 4-bit SD bus mode through `sdbus` (§11.3, decision 59, the default), or in SPI mode through `sdspi` (`SD_MODE` = 0). In simulation, `tb/models/blkimg.v` serves it straight from a sim990 disk image file: block *n* is the sector at byte 16 + *n* × (288 + overhead). This is sim990's own order, so images need no conversion. The model writes to the file, so tests give it a copy. A behavioural SD-card model on the SPI pins will be used for the `sdspi` unit test.
 - **SD card interface (`rtl/sdspi.v`, as built 2026-12-13, Claude's design):** serves the block interface from a card in SPI mode 0.
   - **Initialisation:** a power-up wait, then 80 clocks with CS high, CMD0, CMD8 (to tell version 2 cards from version 1), CMD55 + ACMD41 until ready (HCS set on version 2), CMD58 (CCS: block or byte addressing), and CMD16 512 on byte-addressed cards. It all runs at the slow clock (at most 400 kHz); the fast clock follows.
   - **Clock rates:** `SLOW_HALF` and `FAST_HALF` set them; at the board's 12 MHz the defaults give 400 kHz and 6 MHz.
@@ -435,7 +438,7 @@ A register-compatible model of the TI TILINE disk controller as used by `boot10a
   - **Write (CMD24):** sends 288 bytes from the port and 224 zero bytes, checks the data response, and waits out busy.
   - **Errors:** a command error, a read error token, a token timeout, a rejected write or a busy timeout ends the request with `b_err`. If the card never answers or refuses initialisation, `failed` is set and every request ends with `b_err`.
   - **Timeouts (decision 56):** a read token is awaited for up to `TOKEN_TRIES` = 400,000 bytes (about 0.34 s at the board's 10 MHz SPI clock) and write busy for up to `BUSY_TRIES` = 1,000,000 bytes (about 0.85 s). The SD specification allows 100 ms for a read and 250 ms (SDHC) or 500 ms (SDXC) for a write.
-  - **Restart after an error (Claude's proposal, 2026-12-14; not yet confirmed by the user):** before it reports an error, `sdspi` resets the card and starts it again from the 80 clocks and CMD0, at the slow clock, without reading the volume header again. A card that answered late, or not at all, may still owe the host the rest of a read, and would answer the next command with it; CMD0 clears that. If the restart fails, `failed` is set as above.
+  - **Restart after an error (decision 58; Claude's proposal, kept by the user 2026-12-14):** before it reports an error, `sdspi` resets the card and starts it again from the 80 clocks and CMD0, at the slow clock, without reading the volume header again. A card that answered late, or not at all, may still owe the host the rest of a read, and would answer the next command with it; CMD0 clears that. If the restart fails, `failed` is set as above.
   - **CRC7** is sent on every command. Data CRCs are not checked (CRC is off in SPI mode).
 - **Sectors on the SD card (decision 52):** one 288-byte 990 sector per 512-byte SD block, in bytes 0–287; bytes 288–511 are unused (written as zero). Sector numbers are flat: block = (cylinder × heads + head) × sectors per track + sector. For the DS50 image (815 cylinders, 5 heads, 38 sectors) that is 154,850 blocks, about 76 MB. The host tool `tools/sdimg.py` copies a sim990 disk image onto a raw SD card in this layout, and back (§17.11).
 - **Volume header (decision 53: the geometry is stored with the image on the card).** Layout (Claude's proposal): the volume's first block, card block `base`, holds:
@@ -447,6 +450,22 @@ A register-compatible model of the TI TILINE disk controller as used by `boot10a
   | 24–511 | zero |
 
   Sector *n* of the volume is at card block `base` + 1 + *n*. The header is valid if the marker matches, the sector length is 288, and cylinders < 2048, heads < 32 and sectors per track < 256, none of them 0. `base` defaults to 0 (the board sets it).
+
+### 11.3 SD bus mode controller (`rtl/sdbus.v`; decision 59, the design is Claude's)
+
+`sdbus` serves the same block port as `sdspi`, with the same volume header, addressing (card block `base` + 1 + block number), 288 bytes per block and status outputs, plus `wide` (the 4-bit bus is in use). `tms99k_top` picks it with `SD_MODE` = 1 (the default) and brings out its pins as `sd_clk`, `sd_cmd_o/oe/i` and `sd_dat_o/oe/i[3:0]`; with `SD_MODE` = 0 the same pins carry SPI (CMD = MOSI, DAT0 = MISO, DAT3 = CS).
+
+- **Pins:** CMD and DAT0–DAT3 are open lines with pull-ups (the board's XDC; the card also pulls DAT3 up until ACMD42, which `sdbus` does not send). `sdbus` drives a line only while it sends. On the PmodMicroSD (the user's adapter): JA1 DAT3, JA2 CMD, JA3 DAT0, JA4 CLK, JA7 DAT1, JA8 DAT2.
+- **Card clock:** free-running, `SLOW_HALF` system clocks per half period during start-up (at most 400 kHz) and `FAST_HALF` after CMD3 (the board: ceil(`CORE_MHZ` / 50), 25 MHz at 100 MHz, the default-speed limit). `FAST_HALF` must be at least 2.
+- **Pin timing:** outputs change on the card clock's falling edge, half a card clock before the card samples them on the rising edge. Inputs are registered every system clock; the value used is the one registered one system clock after the rising edge. In default speed the card changes its outputs up to 14 ns after its falling edge, so at 25 MHz the input is taken 16 ns after the latest change plus pad delays, with 10 ns to spare before the next change. That margin is why the pins need no I/O-block registers; Vivado cannot put them there anyway, because the same registers feed the controller's logic.
+- **Start-up:** the power-up wait, 80 clocks, CMD0, CMD8 (no response: a version 1 card), CMD55 + ACMD41 until ready (HCS on version 2; OCR bit 30 gives block addressing), CMD2 (CID, 136-bit response), CMD3 (relative card address); then at the fast clock CMD7 (select; R1b, busy on DAT0), with the 4-bit bus CMD55 + ACMD6 (bus width 4), CMD16 512 on byte-addressed cards, and the volume header.
+- **4-bit fallback:** if the volume header read fails on the 4-bit bus, `sdbus` starts the card again and stays on the 1-bit bus (`wide` low). So a card or adapter with DAT1 or DAT2 not working still runs, at a quarter of the data rate.
+- **Commands and responses:** CRC7 is sent on every command and checked on every response that has one (not on R2's CID or R3's OCR, which carry none of their own). The response's command index is checked; card status error bits (mask >FDF90008) end the request with an error.
+- **Read (CMD17):** data may start before the response has ended. Each DAT line's CRC16 is checked; the 144 words go to a buffer and are passed on only after the CRCs check. Read data is awaited for `NAC_SLOTS` card clocks (160 ms at 25 MHz; SD: 100 ms).
+- **Write (CMD24):** the 144 words from the port are collected in the buffer first, then sent with 224 zero bytes and the CRC16 of each line; the card's CRC status must be "accepted", then busy on DAT0 is waited out for up to `BUSY_SLOTS` card clocks (1 s; SD: 250 ms SDHC, 500 ms SDXC).
+- **Errors:** no response, a response CRC or index error, a status error, no read data, a data CRC error, a rejected write or a busy timeout: the card is started again from CMD0 (decision 58) and the request ends with `b_err`. If the card does not start again, `failed` is set.
+- **Speed:** a 512-byte block moves in 1024 card clocks on the 4-bit bus (41 µs at 25 MHz), against 4096 SPI clocks at 10 MHz (410 µs) for `sdspi`.
+- **Tests:** `tb/unit/tb_sdbus.v` on `tb/models/sdcard4.v`, a behavioural bus-mode card (version 1, version 2 byte- and block-addressed, a card with DAT1–DAT2 open, no card), with faults planted in the card for each error path; §17.18.
 
 ## 12. Simulation environment (Icarus Verilog)
 
@@ -927,3 +946,31 @@ The user asked how fast the design runs. Measured with the M4 smoke test (§17.1
 
   Each memory access now costs about 4 clocks instead of 10 to 13, and LDS and LDD fall from a fifth of the time to 3.3% each. The rest of an instruction (decode, the ALU, sequencing) is about 9 to 10 clocks, as measured in §17.14.
 - **Simulation:** lint clean with `MEM_KB` 0 and 128; `tb_memsys` PASS; 12 of 13 core tests match sim990 on block RAM (`t_tilto` expects 512 KB). V6 smoke test (M4) on `tb_core_v6b128`: PASS, 99,857,954 instructions in 2,349,785,179 clocks, 29,622,209 of them in IDLE: 23.2 clocks per instruction outside IDLE (4.30 M/s at 100 MHz), against 50.1 for the SRAM with the cache at board timing (§17.15). 3.64 memory accesses per instruction; a memory request is open 58% of the clocks (83% on the SRAM before the cache, §17.14). Wall time 3718 s.
+
+### 17.18 4-bit SD bus, faster memory handshake, map words in the cache, flash start (2026-12-14)
+
+The user asked for 4-bit SD mode and the next-step items 1 to 3 (RTL loose ends, speed, start from flash).
+
+| File | What |
+|---|---|
+| `rtl/sdbus.v` | SD card in SD bus mode, 4-bit with 1-bit fallback (§11.3; decision 59) |
+| `tb/models/sdcard4.v` | Behavioural SD bus-mode card: version 1, version 2 byte- and block-addressed, DAT1–DAT2 open, absent; planted faults for each error path |
+| `tb/unit/tb_sdbus.v` | Five controller-card pairs (SDHC at half periods 2 and 3, SDSC v2, SDSC v1 with `WIDE` = 0, open DAT1–DAT2, no card), random reads and writes, every error path with its restart, line clash counting |
+| `rtl/tms99k_top.v`, `tb/tb_top.v`, `tb/tb_board.v`, `board/cmoda7/*` | `SD_MODE` (1: `sdbus`, default; 0: `sdspi`), the CMD/DAT pins, the PmodMicroSD pins with pull-ups, the ILA probes for `sdbus` and the `init` capture mode |
+| `rtl/memsys.v` | Completion on the clock the data is ready; block RAM reads in 3 clocks and writes in 2, through a simple dual-port RAM (§9, §9.2) |
+| `rtl/core.v`, `rtl/core_kinds.vh` | LDS and LDD read their map words as `K_GM`, which memsys caches (§9.1) |
+| `rtl/muldiv.v` | MPY and MPYS take 2 cycles, with the product registered |
+| `sw/core/t_ldsc.asm` | LDS and LDD with a map block in RAM that changes between loads (word, byte and workspace writes), in every operand mode |
+| `board/cmoda7/flash.tcl`, `build.sh` | `build.sh flash`, `program` by build step, build step `bram` (192 KB) |
+
+- **`tb_sdbus`:** PASS, 14,936 checks, no card-model violations, no line clashes (about 7 minutes in Icarus). Three planted faults are each caught: no data CRC check (8 errors), no restart after an error (20), no 1-bit fallback (81).
+- **System:** `make top` PASS over the SD bus (`wide` 1, 6 card reads); `make top-date` (Verilator) boots V6 to `Year:` with 258 card reads and 14 writes, no violations.
+- **Memory handshake:** all core tests match sim990 on the SRAM at both speeds; `t_smoke` takes 215 clocks instead of 251. On block RAM, 14 of 15 match (`t_tilto` expects 512 KB).
+- **Map words in the cache:** `t_ldsc` matches sim990 on the SRAM, with wait states, and on block RAM. A memsys that does not update cache entries on writes fails it (and still passes `t_map`).
+- **MPY:** `tb_muldiv` PASS; `t_fmt39` matches sim990 at both SRAM speeds.
+- **First board start on the 4-bit bus failed** with LED 2 blinking fast (`failed`). An ILA snapshot showed `sdbus` in `S_FAIL` after CMD55 had no response (80 clocks waited). The card had been started in SPI mode by the earlier bitstreams and stays in SPI mode until it loses power, so with DAT3 (its CS) high it ignored CMD. After the card was taken out and put back, V6 booted from it on the 4-bit bus. The board README records this.
+- **Board workload** (§17.16's loop of `date`, `ls -l /bin`, `cc` and the compiled programs): 300 commands in 10 minutes without a hang or error, against 101 on the SRAM build (§17.16) and on the 128 KB block RAM build (§17.17). The loop is mostly disk-bound, so most of the gain is the 4-bit bus.
+- **Timing at 100 MHz:** the normal build (before the MPY change) met timing by +0.032 ns; the worst path now runs from the mapper's limit registers to memsys's no-memory decode. At 120 MHz the normal build misses by 0.70 ns on that path and on `disk.v`'s LBA multiply. The 192 KB `bram` build missed by 0.99 ns with the block RAM read and written straight from the mapper's output, by 0.36 ns with only the write moved to the second clock, and by 0.07 ns with the RAM simple dual port; it meets timing (+0.096 ns, 48.5 of 50 RAM tiles) with the read address registered as well, so a block RAM read takes 3 clocks and a write 2.
+- **Final normal build** (with the MPY change): +0.187 ns at 100 MHz. On the board it booted V6 and ran the workload loop for 10 minutes: 300 commands, no hang.
+- **Flash:** `build.sh flash` wrote and verified the normal build. The board's flash is a Macronix MX25L3273F (Vivado's ID check refused the first guess, Micron N25Q032, with nothing written). Started from the flash, the board brought the card up on the 4-bit bus (LED 2 steady) and booted V6, which was waiting at the date prompt; after the date and login, `cc` and the compiled programs ran.
+- **Netlist simulation** of the earlier 4-bit bitstream (`netlist_sim.sh`): stopped by its 50-minute limit after 25 ms of board time, with 85 card reads and the card up, no console output yet. Not repeated for the final build; the board runs above cover it.

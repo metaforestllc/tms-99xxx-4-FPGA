@@ -6,8 +6,12 @@
 // change afterwards. Results are registered: done pulses for one cycle when
 // they are valid, and hi, lo, wr, f and fmask hold until the next start.
 //
-//   MPY   {hi,lo} = dhi * src, unsigned. No status. 1 cycle.
-//   MPYS  {hi,lo} = dhi * src, signed. L> A> EQ of the 32-bit product. 1 cycle.
+//   MPY   {hi,lo} = dhi * src, unsigned. No status. 2 cycles.
+//   MPYS  {hi,lo} = dhi * src, signed. L> A> EQ of the 32-bit product. 2 cycles.
+// The product is registered (S_MUL; the DSP block's own register on the
+// FPGA) before the results and flags are taken from it, so the multiplier
+// is not on one path with the core's operand registers and the status flags
+// (for a core clock above 100 MHz, 2026-12-14).
 //   DIV   {dhi,dlo} / src, unsigned: hi = quotient, lo = remainder.
 //         OV if src <= dhi (includes src = 0); then nothing is written (wr = 0).
 //   DIVS  {dhi,dlo} / src, signed, quotient rounded toward zero, remainder
@@ -42,7 +46,7 @@ module muldiv (
 
 `include "muldiv_ops.vh"
 
-    localparam [1:0] S_IDLE = 2'd0, S_DIV = 2'd1, S_FIX = 2'd2;
+    localparam [1:0] S_IDLE = 2'd0, S_DIV = 2'd1, S_FIX = 2'd2, S_MUL = 2'd3;
 
     reg [1:0]  state;
     reg [15:0] rem;     // partial remainder
@@ -60,7 +64,8 @@ module muldiv (
     wire signed [16:0] ma   = {msgn & dhi[15], dhi};
     wire signed [16:0] mb   = {msgn & src[15], src};
     wire signed [31:0] mp   = ma * mb;          // the product always fits in 32 bits
-    wire [31:0]        prod = mp;
+    reg  [31:0]        prod;                    // registered product
+    reg                psgn;                    // its operation was MPYS
 
     // Division set-up: magnitudes and the up-front overflow test. For DIV
     // this is exactly "src <= dhi"; for DIVS it catches quotients >= 65536.
@@ -96,21 +101,15 @@ module muldiv (
             sgn   <= 1'b0;
             qneg  <= 1'b0;
             rneg  <= 1'b0;
+            prod  <= 32'd0;
+            psgn  <= 1'b0;
         end else begin
             case (state)
                 S_IDLE: if (start) begin
                     if (op == MD_MPY || op == MD_MPYS) begin
-                        hi   <= prod[31:16];
-                        lo   <= prod[15:0];
-                        wr   <= 1'b1;
-                        done <= 1'b1;
-                        if (msgn) begin
-                            f     <= {|prod, ~prod[31] & |prod, ~|prod, 3'b000};
-                            fmask <= 6'b111000;
-                        end else begin
-                            f     <= 6'b000000;
-                            fmask <= 6'b000000;
-                        end
+                        prod  <= mp;
+                        psgn  <= msgn;
+                        state <= S_MUL;
                     end else if (op == MD_DIV || op == MD_DIVS) begin
                         sgn  <= dsgn;
                         qneg <= dhi[15] ^ src[15];
@@ -154,6 +153,20 @@ module muldiv (
                             f     <= 6'b000000;
                             fmask <= 6'b000010;
                         end
+                    end
+                end
+                S_MUL: begin
+                    hi    <= prod[31:16];
+                    lo    <= prod[15:0];
+                    wr    <= 1'b1;
+                    done  <= 1'b1;
+                    state <= S_IDLE;
+                    if (psgn) begin
+                        f     <= {|prod, ~prod[31] & |prod, ~|prod, 3'b000};
+                        fmask <= 6'b111000;
+                    end else begin
+                        f     <= 6'b000000;
+                        fmask <= 6'b000000;
                     end
                 end
                 default: state <= S_IDLE;
