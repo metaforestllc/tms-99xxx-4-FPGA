@@ -49,10 +49,12 @@ tms99k_top            (system shell for simulation and later the board)
 │   ├── panel         front-panel stub, CRU >1FE0
 │   ├── extinstr      external-instruction decode (CKON, CKOF, LREX, IDLE, RSET)
 │   ├── ctlblk        core control block, CRU >7F00–>7FFE (core ID, metaregister)
-│   └── tms9902       console UART model, CRU >1700 (+ 10A control latch >1740)
+│   └── console       the console by personality (§10.4): tms9902 at CRU >1700 (+ 10A latch >1740)
+│                     or eia, the TTY/EIA interface at CRU >0000 (§10.6)
 ├── con_uart          console bridge: tms9902 bytes to the USB-UART pins, 8N1 (decision 50)
-├── rtclock           real-time clock timer (decision 41), interrupt level 5
+├── rtclock           real-time clock timer (decision 41), level from the device map (5 on the 990s)
 ├── intctl            interrupt controller (decision 40), 16 levels + NMI
+├── irqroute          internal devices' levels by personality, merged with intctl (§10.4)
 └── disk              TILINE-style disk controller, TPCS >F800, interrupt 13, DMA master
     ├── sdbus         SD card in 4-bit SD bus mode on Pmod JA (decision 59; SD_MODE = 1, default)
     └── sdspi         SD card in SPI mode on Pmod JA (decision 50; SD_MODE = 0)
@@ -329,7 +331,7 @@ The user asked for a perf build with block RAM in place of the 512 KB SRAM (2026
 
 | Bit | Meaning | Set by | Cleared by |
 |---|---|---|---|
-| 0–1 | CPU ID: 10A = bit 1 set (STCR 16 reads >0002 in the low bits) | constant | — |
+| 0–1 | CPU ID of the active personality (§10.4): 10A >0002, /12 >0001, /10 >0000 in an STCR 16 | the active code | — |
 | 2–3 | 0 | — | — |
 | 4 | Arithmetic fault (AF) | OV with ST10 = 1 | SBZ 4 |
 | 11 | Mapping error | §8.4 | SBZ 11, or map control bit 4 |
@@ -351,12 +353,27 @@ Write: bits 0–15 latch the data lights (V6 writes them every clock tick); bit 
 Decoded from the full 15-bit CRU address in every personality, never wrapped. Privileged (user-mode access is a violation per §7.2).
 
 - **>7FC0, core ID, read-only (16 bits):** RTL 1 value **>3C1C**. Bits are numbered as the 990/10A numbers the error register (decision 51): CRU bit >7FC0 + 2*n* is value bit 2^*n* in an STCR 16, as the 10A's CPU ID reads >0002. Signature: bits 2 and 3 set (value >000C), which no 10A error-register read produces. The other bits (>3C10) are a version placeholder **[Open: version field layout]**. Writes ignored.
-- **>7FE0, metaregister (16 bits, read/write, zero on hard reset, kept on warm start):** RTL 1 defines only:
+- **>7FE0, metaregister (16 bits, zero on hard reset, kept on warm start):**
   - bit 0 `CRUIN990` (§7.2);
-  - all other bits: reserved, read as written, no effect in RTL 1 (so a loader writing a /12 preset sees it stored but gets 10A behaviour; **[Open]** RTL 1 may instead force reserved bits to 0).
-- >7F00–>7FA0: reserved, read 0, writes ignored.
+  - bits 1–12: reserved, read as written, no effect;
+  - bits 13–15 (CRU >7FFA–>7FFE, value >E000): **the personality field** (decision 63; step 9 of §14, design Claude's). It reads the **active** code. A write transaction that touches any of the three bits ends by checking the code it built (bits it didn't write keep the pending code's value). A code the build accepts (parameter `PERS_OK`, bit *n* for code *n*) becomes the **pending** code and loads that code's default device map into the pending map; any other code is refused and changes nothing. Codes: 0 990/10A, 1 990/12, 2 990/10, 4 99105A, 5 99110A, 3/6/7 reserved. `tms99k_top` accepts only 0 until the /12 and /10 instruction sets exist; `tb_core` accepts 0–2.
+- **>7FA0, setup register (16 bits, read/write):** the pending device map. Value bits (STCR 16):
+  - 0–3: line clock interrupt level;
+  - 4–7: console interrupt level;
+  - 8–11: disk interrupt level;
+  - 12: console model, 0 = TMS9902 at >1700 (§10.5), 1 = TTY/EIA at >0000 (§10.6);
+  - 13–15: the pending code, read-only.
+  
+  Level 0 disconnects the device. Defaults: code 0 >0D85 (9902, disk 13, console 8, clock 5); codes 1 and 2 >1D65 (EIA, disk 13, console 6, clock 5), plus the code in bits 13–15.
+- **Restart:** when the core takes NMI, from the LOAD pin or LREX, it pulses `restart` and crusys copies the pending code and map into the active ones, before the vector is fetched. Hard reset sets both to code 0 and its defaults. With nothing written since the last restart, pending equals active, so LOAD keeps the personality (decision 19).
+- **The active copy drives:** the CPU ID in error-register bits 0–3 (code 0 >0002, 1 >0001, 2 >0000; §10.1), the console model (`console.v`), and the levels (`irqroute.v`; `rtclock` takes its level as an input).
+- **`irqroute.v`** picks the highest-priority request among the internal devices (line clock, 9902, EIA, disk) and merges it with `intctl`'s. `intctl` keeps NMI and its 15 request lines, which only the testbench's test device uses; in `tms99k_top` they are 0 and its encoder folds away. The levels and each pair's priority order are registered, since they change only at a restart. The device requests are registered too, so a request reaches the core a clock after the device changes it. That is safe because software can drop a request only in ways that leave the register time to follow before the core's next instruction boundary: CRU writes (crusys now acknowledges a write two clocks after the last bit's strobe, one more than before), memory writes to the disk's registers (memsys spends a clock in `M_DONE` after `d_ack`), and taking the clock's level (the new mask blocks it). All of this keeps the interrupt path into the core short enough for 120 MHz (§17.20).
+- **Not yet:** the active code doesn't change the instruction set (§14 step 11) or the boot ROM (step 10), and a restart doesn't change `CRUIN990`.
+- >7F00–>7F9E: reserved, read 0, writes ignored.
 
 ### 10.5 TMS9902 console, CRU >1700 (interrupt 8)
+
+The console of the 990/10A personality (§10.4); the 990/10 and /12 personalities use the TTY/EIA interface of §10.6 instead.
 
 A register-level model of the TMS9902 ACC sufficient for V6's `drv_tty9902.c` and `boot10a` (`v6-boot-contract.md`): reset (SBO 31), control register load (LDCR 8 bits, >8300 by V6), interval register skip (SBZ 13), receive/transmit rate (>002B), RTS (SBO 16), receive and transmit interrupt enables (SBO 18/19), status bits 16 (rx int), 17 (tx int), 21 (receive buffer loaded), 22 (transmit buffer empty), transmit buffer load (LDCR 8 bits at bit 0 with the register-select flags clear), receive buffer read (STCR 8). Multi-bit writes are applied in ascending bit order (the select flags clear when the last bit of a register is written).
 - Interrupt 8 is requested while (rx int enable and receive buffer loaded) or (tx int enable and transmit buffer empty), as V6 expects.
@@ -387,6 +404,26 @@ As built (2026-12-13; Claude's choices where noted):
   - **`RX_HOLD`:** software that clears RBRL without reading, or reads and never writes RIENB again, gets the next character `RX_HOLD` clocks after the last step with RBRL clear (default 2^20; `tb_core` uses 100,000). Input can't stall.
   - **What software sees:** no difference from a 9902. The FIFO only changes when characters arrive.
   - **Tests:** `tb_con_uart` covers order through a slow sink, overflow, and arrivals in the same clock as departures. `sw/rtl/t_rxbuf.asm` takes input in V6's order with no gap between characters, and covers the `RX_HOLD` release.
+
+### 10.6 TTY/EIA interface, CRU >0000 (interrupt 6; §14 step 9)
+
+The console of the 990/10 and 990/12, selected by the active device map (§10.4). `rtl/eia.v`, from sim990's `simeia.c` and V6's `drv_ttyeia.c` and `low.s`; the design is Claude's. `rtl/console.v` holds it and the 9902 and connects the selected one to `con_uart`; the other is not decoded and sees an idle serial side.
+
+| Bit | Write | Read |
+|---|---|---|
+| 0–7 | the character; writing bit 7 sends it if RTS is set | the received character (TB 0, a 1-bit read, reads 1) |
+| 8 | | XMTING |
+| 9 | DTR (stored) | TIMERR, 0 |
+| 10 | RTS | RCR, 0 |
+| 11 | clear WRQ | WRQ: set when a character has left |
+| 12 | clear RRQ | RRQ: a character has arrived |
+| 13 | clear NSF (no state) | DCD, 1 |
+| 14 | interrupt enable | DSR, 1 |
+| 15 | diagnostic mode (stored) | INT = RRQ or WRQ |
+
+- The interrupt is requested while enabled and (RRQ or WRQ).
+- `rx_ready` is high while RRQ is clear, so the bridge's FIFO holds input until software clears RRQ (decision 54).
+- Differences from sim990: all 8 bits are sent (sim990 sends 7); WRQ is set when the character has left, not at once; bits are applied one at a time, so a 16-bit LDCR of control bits sends no NUL; STCR 16 returns the character and the status (sim990: >6000 plus RRQ).
 
 ## 11. Internal peripherals
 
@@ -553,9 +590,15 @@ Run each test ROM in sim990 3.6.0 (`-m 10A`, config as in `sim990-tests/priv.cfg
 8. Board wrapper for the Cmod A7: clock, pins, and a first run on hardware.
 7. M4: V6 boot and smoke test.
 
+After RTL 1 (decision 64; the steps are numbered on from RTL 1's):
+
+9. **Personality mechanism** (decision 63): the metaregister field with active and pending copies, the setup register at >7FA0, the restart that applies them, the CPU ID that follows the active code, interrupt levels routed by the active map, and the TTY/EIA console interface at CRU >0000 beside the 9902, one of them on the console UART. Tested in the testbench with an RTL-only test program. Register detail in §10.4 and §10.6; design notes in `compatibility-modes.md`, "Personality field".
+10. **First BIOS:** an SPI flash controller in the control block (STARTUPE2 in the board wrapper), a BIOS in block RAM in place of the 1 KB boot ROM with a setup menu, boot entries that name a personality, settings saved to the flash, and `boot10a`'s disk path inside it (`boot-sequence.md`, "Personalities and the BIOS").
+11. **990/12 instructions** (decision 35 groups): the system features first (illegal opcode instead of MID, LIM, EMD/EINT/DINT, STPC, map protect bits, breakpoint register), then the integer extended instructions, then floating point; each tested against sim990 `-m 12`. First system test: V6's /12 build.
+
 ## 15. Out of scope for RTL 1 (interfaces must not preclude them)
 
-The external bus of `external-bus.md` (decision 50: not on the RTL 1 platform); 99000 personalities and the metaregister presets beyond bit 0; 990/10 and 990/12 personalities; 990/12 extended instructions and floating point (decision 35 parameter groups); Macrostore, MID RAM and its load port (decision 34); the 990/12-style write-back workspace cache (RTL 1 has the write-through one of §9.1); prefetch; HOLD/HOLDA and snooping (decisions 39, 45, 46 beyond keeping the ABS pair adjacent); external CRU cycles; sidecar SRAM (decision 49); debug empty-cycle flag; debug unit and breakpoint register; BIOS stages 0/1 and SPI flash (decision 42; RTL 1 uses `boot10a`); USB beyond the Cmod A7's USB-UART; the 10A map chip registers at parallel CRU >9F80; mapper options (decisions 36–37); the TPCS window in 99000 personalities; watchdog; block-move DMA; 9902 modem control beyond the 10A latch.
+The external bus of `external-bus.md` (decision 50: not on the RTL 1 platform); 99000 personalities; the 990/10 and 990/12 instruction sets (their codes, device maps and CPU IDs are in, §14 step 9); 990/12 extended instructions and floating point (decision 35 parameter groups); Macrostore, MID RAM and its load port (decision 34); the 990/12-style write-back workspace cache (RTL 1 has the write-through one of §9.1); prefetch; HOLD/HOLDA and snooping (decisions 39, 45, 46 beyond keeping the ABS pair adjacent); external CRU cycles; sidecar SRAM (decision 49); debug empty-cycle flag; debug unit and breakpoint register; BIOS stages 0/1 and SPI flash (decision 42; RTL 1 uses `boot10a`); USB beyond the Cmod A7's USB-UART; the 10A map chip registers at parallel CRU >9F80; mapper options (decisions 36–37); the TPCS window in 99000 personalities; watchdog; block-move DMA; 9902 modem control beyond the 10A latch.
 
 ## 16. Open items collected
 
@@ -995,3 +1038,26 @@ The user asked for the fixes to the long paths that kept the board from 120 MHz 
 - **Timing:** `build.sh 120` meets timing with +0.097 ns; the worst paths are now `disk.v`'s state and counter enables from the DMA acknowledge. At 150 MHz the build misses by 1.23 ns with 749 failing endpoints (of 10,182), led by the same `disk.v` paths, so 150 MHz is broader work.
 - **Board, 120 MHz over JTAG:** V6 boots from the card and runs the 10-minute workload loop: 330 commands, no hang, against 300 at 100 MHz (§17.18). The SD clock is 20 MHz at 120 MHz (`SD_BUS` = 3 system clocks a half period) instead of 25, and the loop is mostly disk, so its gain is small.
 - **Flash** (decision 62): `build.sh flash 120` wrote and verified the 120 MHz build. Started from the flash, the board booted V6 from the card; after the date and login, `cc` and the compiled programs ran.
+
+### 17.20 Step 9 of §14: the personality mechanism (2026-12-15)
+
+Decision 63 (the personality field), decision 64 (the order of work). Register detail in §10.4 and §10.6; design notes in `compatibility-modes.md`, "Personality field". All of it is Claude's design.
+
+| File | Change |
+|---|---|
+| `rtl/crusys.v` | The metaregister field (bits 13–15) with active and pending codes, the setup register at >7FA0 with the pending device map, `restart` applying them, the CPU ID from the active code, `PERS_OK`; a CRU write is acknowledged one clock later (`C_WT`) |
+| `rtl/core.v` | New output `restart`: a pulse when NMI is taken, from the pin or LREX |
+| `rtl/eia.v` (new) | The TTY/EIA interface at CRU >0000 (§10.6) |
+| `rtl/console.v` (new) | The 9902 and the EIA, one of them on the console bridge by the active map |
+| `rtl/irqroute.v` (new) | Device interrupt levels by the active map, registered priorities and requests, merged with `intctl` |
+| `rtl/rtclock.v` | The level is an input, not a parameter |
+| `rtl/disk.v` | DMA completion split over two clocks (`S_DMA`, then `S_DMAD`): `x_ack` loads only `x_req`, the state and the read data |
+| `rtl/memsys.v` | `x_ack` and `x_rdata` are formed without the workspace-cache hit, which a DMA access can't have |
+| `rtl/tms99k_top.v`, `tb/tb_core.v` | Wiring; `PERS_OK` is >01 in the top (10A only) and >07 in the testbench |
+| `sw/rtl/t_pers.asm` (new) | Personality test, below |
+| `sw/rtl/t_meta.asm` | The metaregister read-back now shows the field: >A5A4 written reads >05A4 (code 5 refused, active code 0) |
+
+- **`t_pers`:** checks the 10A defaults and CPU ID, a reserved code refused, code 1 written with a 3-bit LDCR becoming pending only, an edit of the pending map, LREX to the /12 with its map and CPU ID, the 9902 not decoded, EIA output polled and by interrupt, input by interrupt on level 6, a warm restart keeping code 1, and the clock (level 5) taken before the EIA (level 6) when both are pending. Mutations caught: restart not applying the code, a wrong /12 default level, refused codes accepted, reversed priority, the winner not selected.
+- **Simulation:** lint clean; all unit tests PASS; the 15 core tests match sim990 at both SRAM speeds; M2, M3, all 7 RTL-only tests at both speeds, `make top` and `make top-date` (V6 to `Year:` over the pins) PASS. M4 not rerun.
+- **Timing:** `build.sh 120` meets timing with +0.036 ns, 5,214 LUTs (25%). On the way: with combinational routing the build missed by 0.19–0.48 ns. The full 15-level priority encoder, which had folded down to three fixed levels before, was back in the interrupt path. It was followed by the DMA acknowledge into `disk.v`, then each device's request in turn. The worst path is now the core's memory acknowledge through the workspace cache.
+- **Board, 120 MHz over JTAG:** V6 booted from the card. The M4 smoke steps all passed (date, login, `cc`, `make`, `romans`, `ps`, `sync`). Then a 10-minute loop of compiles, runs, `ls`, `ps` and `sync` gave 210 commands with no failure or hang. The loop is not the one of §17.19, so the counts don't compare. The flash still holds the §17.19 build (decision 62).

@@ -8,11 +8,14 @@
 // memory. SRAM_WAIT (parameter, -P on the iverilog line) sets the clocks per
 // SRAM byte cycle; the clock is 100 MHz.
 // CRU: crusys (error register >1FC0, map control >1FA0, front panel >1FE0,
-// core ID >7FC0, metaregister >7FE0, external instructions). Interrupts:
-// intctl, rtclock on level 5 (RTC_DIV clocks per tick), and a test device
+// setup register >7FA0, core ID >7FC0, metaregister >7FE0, external
+// instructions; PERS_OK sets the personality codes accepted, 990/10A, /12 and
+// /10 by default). Interrupts: intctl, irqroute with the levels of the
+// active personality, rtclock (RTC_DIV clocks per tick), and a test device
 // (simulation only) at CRU >0C00: writing bit n (1-15) sets or clears a
-// held request on level n; reading returns the requests. Console: tms9902
-// at CRU >1700 (10A latch >1740) on level 8, with a byte-level stand-in for
+// held request on level n; reading returns the requests. Console: the
+// console module (tms9902 at CRU >1700 with the 10A latch >1740, or the
+// TTY/EIA interface at CRU >0000, by personality), with a byte-level stand-in for
 // the UART bridge: each transmitted character takes TX_CLKS clocks and is
 // written to +conout; characters from +conin are offered whenever the 9902's
 // receive buffer is free, RX_GAP clocks apart.
@@ -38,7 +41,8 @@ module tb_core #(
     parameter integer SRAM_WAIT = 1,
     parameter integer RTC_DIV   = 2000,
     parameter integer RX_HOLD   = 100000,   // 9902: unread character released after this
-    parameter integer MEM_KB    = 0         // memsys: 0 SRAM, else block RAM main memory
+    parameter integer MEM_KB    = 0,        // memsys: 0 SRAM, else block RAM main memory
+    parameter [7:0]   PERS_OK   = 8'h07     // crusys: personality codes accepted (0-2)
 );
 
     reg clk = 0;
@@ -58,7 +62,7 @@ module tb_core #(
     wire [15:0] c_wdata;
     wire [15:0] c_rdata;
     wire        c_ack;
-    wire        irq_ack, nmi_ack;
+    wire        irq_ack, nmi_ack, restart;
     wire [3:0]  irq_ack_lvl;
     wire        err_privop, err_illop, err_map, err_af;
     wire        ml_we, ml_commit;
@@ -82,7 +86,7 @@ module tb_core #(
         .m_tlto(m_tlto), .c_req(c_req), .c_we(c_we), .c_addr(c_addr), .c_cnt(c_cnt), .c_wdata(c_wdata),
         .c_priv(c_priv), .c_rdata(c_rdata), .c_ack(c_ack),
         .irq_lvl(irq_lvl), .irq_pend(irq_pend), .nmi_pend(nmi_pend),
-        .irq_ack(irq_ack), .irq_ack_lvl(irq_ack_lvl), .nmi_ack(nmi_ack), .err_irq(err_irq),
+        .irq_ack(irq_ack), .irq_ack_lvl(irq_ack_lvl), .nmi_ack(nmi_ack), .restart(restart), .err_irq(err_irq),
         .err_privop(err_privop), .err_illop(err_illop), .err_map(err_map), .err_af(err_af),
         .meta_cruin990(metareg[0]),
         .ml_we(ml_we), .ml_idx(ml_idx), .ml_data(ml_data), .ml_commit(ml_commit),
@@ -225,7 +229,10 @@ module tb_core #(
     wire [14:0] wb_addr;
 
     wire        cru_rd;                     // crusys: a CRU read samples now
-    crusys u_cru (
+    wire [2:0]  pers;
+    wire        eia_sel;
+    wire [3:0]  clk_lvl, con_lvl, dsk_lvl;
+    crusys #(.PERS_OK(PERS_OK)) u_cru (
         .clk(clk), .rst(rst),
         .c_req(c_req), .c_we(c_we), .c_addr(c_addr), .c_cnt(c_cnt), .c_wdata(c_wdata),
         .c_priv(c_priv), .c_rdata(c_rdata), .c_ack(c_ack),
@@ -233,6 +240,8 @@ module tb_core #(
         .err_tlto(tl_timeout), .err_irq(err_irq), .errbits(errbits),
         .men_we(men_we), .men_d(men_d), .map_en(map_en),
         .panel_lights(lights), .meta(metareg),
+        .restart(restart), .pers(pers), .eia_sel(eia_sel),
+        .clk_lvl(clk_lvl), .con_lvl(con_lvl), .dsk_lvl(dsk_lvl),
         .xi_idle(xi_idle), .xi_rset(xi_rset), .xi_ckon(xi_ckon), .xi_ckof(xi_ckof),
         .xi_lrex(xi_lrex),
         .wb_we(wb_we), .wb_addr(wb_addr), .wb_d(wb_d), .x_rdata(x_rdata), .rd_stb(cru_rd));
@@ -259,20 +268,20 @@ module tb_core #(
         else if (wb_we && wb_addr[14:4] == 11'h060 && wb_addr[3:0] != 4'd0)
             testreq[wb_addr[3:0]] <= wb_d;
 
-    rtclock #(.DIV(RTC_DIV), .LEVEL(4'd5)) u_rtc (
-        .clk(clk), .rst(rst), .ckon(xi_ckon), .ckof(xi_ckof), .rset(xi_rset),
+    rtclock #(.DIV(RTC_DIV)) u_rtc (
+        .clk(clk), .rst(rst), .level(clk_lvl), .ckon(xi_ckon), .ckof(xi_ckof), .rset(xi_rset),
         .irq_ack(irq_ack), .irq_ack_lvl(irq_ack_lvl), .req(rtc_req), .enabled(rtc_en));
 
-    // ---------------- console: tms9902 and a byte-level bridge ----------------
-    wire       con_irq, con_tx_valid, con_rx_ready;
+    // ---------------- console: tms9902 or EIA, and a byte-level bridge ----------------
+    wire       tty_irq, eia_irq, con_tx_valid, con_rx_ready;
     wire [7:0] con_tx_byte;
     reg        con_tx_ready, con_rx_valid;
     reg  [7:0] con_rx_byte;
 
-    tms9902 #(.BASE(15'h0B80), .TIM_UNIT(64), .RX_HOLD(RX_HOLD)) u_con (
-        .clk(clk), .rst(rst), .rst_io(xi_rset),
+    console #(.TIM_UNIT(64), .RX_HOLD(RX_HOLD)) u_con (
+        .clk(clk), .rst(rst), .rst_io(xi_rset), .eia_sel(eia_sel),
         .wb_we(wb_we), .wb_addr(wb_addr), .wb_d(wb_d), .c_addr(c_addr), .rd_stb(cru_rd), .rd_cnt(c_cnt), .x_rdata(x_rdata_c),
-        .irq(con_irq),
+        .tty_irq(tty_irq), .eia_irq(eia_irq),
         .tx_valid(con_tx_valid), .tx_byte(con_tx_byte), .tx_ready(con_tx_ready),
         .rx_valid(con_rx_valid), .rx_byte(con_rx_byte), .rx_ready(con_rx_ready));
 
@@ -332,12 +341,18 @@ module tb_core #(
         end
     end
 
-    wire [15:1] ireq = testreq | ({14'd0, rtc_req} << 4)     // rtc_req on level 5
-                     | ({14'd0, con_irq} << 7)              // console on level 8
-                     | ({14'd0, dsk_irq} << 12);            // disk on level 13
+    // intctl: NMI, and the levels of the test device; irqroute: the internal
+    // devices' levels by personality, merged with intctl's (spec §10.4)
+    wire [3:0] ic_lvl;
+    wire       ic_pend;
     intctl u_ic (
-        .clk(clk), .rst(rst), .req(ireq), .nmi_in(nmi_in), .nmi_ack(nmi_ack),
-        .irq_lvl(irq_lvl), .irq_pend(irq_pend), .nmi_pend(nmi_pend));
+        .clk(clk), .rst(rst), .req(testreq), .nmi_in(nmi_in), .nmi_ack(nmi_ack),
+        .irq_lvl(ic_lvl), .irq_pend(ic_pend), .nmi_pend(nmi_pend));
+    irqroute u_ir (
+        .clk(clk), .rst(rst), .eia_sel(eia_sel),
+        .clk_req(rtc_req), .clk_lvl(clk_lvl), .tty_req(tty_irq), .eia_req(eia_irq),
+        .con_lvl(con_lvl), .dsk_req(dsk_irq), .dsk_lvl(dsk_lvl),
+        .ic_lvl(ic_lvl), .ic_pend(ic_pend), .irq_lvl(irq_lvl), .irq_pend(irq_pend));
 
     // ---------------- trace ----------------
     integer tf, i;

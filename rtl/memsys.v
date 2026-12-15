@@ -232,10 +232,23 @@ module memsys #(
                         (state == M_SRAM) ? s_rd :
                         (state == M_ROM)  ? rom_q :
                         acc ? (a_hit ? wc_q[15:0] : 16'h0000) : rdata;
+    // The DMA side's completion and data leave out the cache hit: rws is
+    // never set for a DMA access (own), so a_hit is 0 there. Spelled out so
+    // synthesis keeps the cache lookup out of x_ack and x_rdata (the 120 MHz
+    // build, spec §17.20).
+    wire   x_fin   = (acc && rerr) || a_nomem ||
+                     (a_ok && is_rom && rwe) ||
+                     ((MEM_KB != 0) && a_main && rwe) ||
+                     (state == M_DONE) || (state == M_B1) || (state == M_ROM) ||
+                     (state == M_SRAM && s_ack);
+    wire [15:0] x_d = (state == M_B1)   ? bram_q :
+                      (state == M_SRAM) ? s_rd :
+                      (state == M_ROM)  ? rom_q :
+                      acc ? 16'h0000 : rdata;
     wire   tlto    = a_nomem || ((state == M_DONE) && dnomem);
     assign m_ack   = fin && !own;
-    assign x_ack   = fin && own;
-    assign x_rdata = fin_d;
+    assign x_ack   = x_fin && own;
+    assign x_rdata = x_d;
     assign x_tlto  = tlto;
     assign m_err   = rerr;
     assign m_tlto  = tlto;

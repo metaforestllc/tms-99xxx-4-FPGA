@@ -2,7 +2,8 @@
 `default_nettype none
 // tms99k_top.v - the RTL 1 system (docs/rtl1-core-spec.md §3): the core, the
 // 990 segment mapper, memsys with the SRAM wrapper and the boot ROM, crusys,
-// intctl, the real-time clock, the TMS9902 console with its UART bridge, and
+// intctl, the real-time clock, the console (the TMS9902 or the TTY/EIA
+// interface, by personality) with its UART bridge, and
 // the disk controller on an SD card, in SD bus mode (sdbus, 4-bit or 1-bit
 // data) or in SPI mode (sdspi), chosen by SD_MODE.
 //
@@ -15,7 +16,8 @@
 //
 // The same parts as tb/tb_core.v, which keeps its own copy of this wiring
 // because it needs the byte-level console, the image-file disk and the
-// trace. Interrupt levels: real-time clock 5, console 8, disk 13 (spec §6.4).
+// trace. Interrupt levels come from the active personality's device map
+// (crusys, spec §10.4): on the 990/10A real-time clock 5, console 8, disk 13.
 //
 // Parameters (spec §3.1; the board wrapper computes them from its clock):
 //   SRAM_WAIT     clocks per SRAM byte cycle
@@ -30,6 +32,9 @@
 //   SD_PWRUP      clocks to wait after reset before talking to the card
 //   SD_BASE       card block of the volume header (decisions 52, 53)
 //   BOOTROM_FILE  $readmemh image of the 1 KB boot ROM
+//   PERS_OK       personality codes the build accepts (bit n = code n;
+//                 spec §10.4). Only the 990/10A until the 990/12 and 990/10
+//                 instruction sets exist (decision 64 step 3).
 
 module tms99k_top #(
     parameter integer SRAM_WAIT    = 2,
@@ -44,7 +49,8 @@ module tms99k_top #(
     parameter integer SD_PWRUP     = 100000,     // 1 ms at 100 MHz
     parameter [31:0]  SD_BASE      = 32'd0,
     parameter         BOOTROM_FILE = "boot10a.hex",
-    parameter integer MEM_KB       = 0          // 0: SRAM; else block RAM main memory (memsys, spec §9.2)
+    parameter integer MEM_KB       = 0,         // 0: SRAM; else block RAM main memory (memsys, spec §9.2)
+    parameter [7:0]   PERS_OK      = 8'h01
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -108,7 +114,7 @@ module tms99k_top #(
     wire [15:0] c_wdata;
     wire [15:0] c_rdata;
     wire        c_ack;
-    wire        irq_ack, nmi_ack;
+    wire        irq_ack, nmi_ack, restart;
     wire [3:0]  irq_ack_lvl;
     wire        err_privop, err_illop, err_map, err_af;
     wire        ml_we, ml_commit;
@@ -130,7 +136,8 @@ module tms99k_top #(
         .m_tlto(m_tlto), .c_req(c_req), .c_we(c_we), .c_addr(c_addr), .c_cnt(c_cnt), .c_wdata(c_wdata),
         .c_priv(c_priv), .c_rdata(c_rdata), .c_ack(c_ack),
         .irq_lvl(irq_lvl), .irq_pend(irq_pend), .nmi_pend(nmi_pend),
-        .irq_ack(irq_ack), .irq_ack_lvl(irq_ack_lvl), .nmi_ack(nmi_ack), .err_irq(err_irq),
+        .irq_ack(irq_ack), .irq_ack_lvl(irq_ack_lvl), .nmi_ack(nmi_ack), .restart(restart),
+        .err_irq(err_irq),
         .err_privop(err_privop), .err_illop(err_illop), .err_map(err_map), .err_af(err_af),
         .meta_cruin990(metareg[0]),
         .ml_we(ml_we), .ml_idx(ml_idx), .ml_data(ml_data), .ml_commit(ml_commit),
@@ -240,7 +247,11 @@ module tms99k_top #(
     wire [15:0] x_rdata;
     wire        cru_rd;
 
-    crusys u_cru (
+    wire [2:0]  pers;
+    wire        eia_sel;
+    wire [3:0]  clk_lvl, con_lvl, dsk_lvl;
+
+    crusys #(.PERS_OK(PERS_OK)) u_cru (
         .clk(clk), .rst(srst),
         .c_req(c_req), .c_we(c_we), .c_addr(c_addr), .c_cnt(c_cnt), .c_wdata(c_wdata),
         .c_priv(c_priv), .c_rdata(c_rdata), .c_ack(c_ack),
@@ -248,25 +259,27 @@ module tms99k_top #(
         .err_tlto(tl_timeout), .err_irq(err_irq), .errbits(errbits),
         .men_we(men_we), .men_d(men_d), .map_en(map_en),
         .panel_lights(lights), .meta(metareg),
+        .restart(restart), .pers(pers), .eia_sel(eia_sel),
+        .clk_lvl(clk_lvl), .con_lvl(con_lvl), .dsk_lvl(dsk_lvl),
         .xi_idle(xi_idle), .xi_rset(xi_rset), .xi_ckon(xi_ckon), .xi_ckof(xi_ckof),
         .xi_lrex(xi_lrex),
         .wb_we(wb_we), .wb_addr(wb_addr), .wb_d(wb_d), .x_rdata(x_rdata), .rd_stb(cru_rd));
 
     // ---------------- real-time clock ----------------
     wire rtc_req, rtc_en;
-    rtclock #(.DIV(RTC_DIV), .LEVEL(4'd5)) u_rtc (
-        .clk(clk), .rst(srst), .ckon(xi_ckon), .ckof(xi_ckof), .rset(xi_rset),
+    rtclock #(.DIV(RTC_DIV)) u_rtc (
+        .clk(clk), .rst(srst), .level(clk_lvl), .ckon(xi_ckon), .ckof(xi_ckof), .rset(xi_rset),
         .irq_ack(irq_ack), .irq_ack_lvl(irq_ack_lvl), .req(rtc_req), .enabled(rtc_en));
 
     // ---------------- console ----------------
-    wire       con_irq, con_tx_valid, con_tx_ready, con_rx_valid, con_rx_ready;
+    wire       tty_irq, eia_irq, con_tx_valid, con_tx_ready, con_rx_valid, con_rx_ready;
     wire [7:0] con_tx_byte, con_rx_byte;
 
-    tms9902 #(.BASE(15'h0B80), .TIM_UNIT(TIM_UNIT), .RX_HOLD(RX_HOLD)) u_con (
-        .clk(clk), .rst(srst), .rst_io(xi_rset),
+    console #(.TIM_UNIT(TIM_UNIT), .RX_HOLD(RX_HOLD)) u_con (
+        .clk(clk), .rst(srst), .rst_io(xi_rset), .eia_sel(eia_sel),
         .wb_we(wb_we), .wb_addr(wb_addr), .wb_d(wb_d), .c_addr(c_addr), .rd_stb(cru_rd),
         .rd_cnt(c_cnt), .x_rdata(x_rdata),
-        .irq(con_irq),
+        .tty_irq(tty_irq), .eia_irq(eia_irq),
         .tx_valid(con_tx_valid), .tx_byte(con_tx_byte), .tx_ready(con_tx_ready),
         .rx_valid(con_rx_valid), .rx_byte(con_rx_byte), .rx_ready(con_rx_ready));
 
@@ -278,17 +291,23 @@ module tms99k_top #(
         .txd(uart_txd), .rxd(uart_rxd));
 
     // ---------------- interrupts ----------------
-    wire [15:1] ireq = ({14'd0, rtc_req} << 4)       // level 5
-                     | ({14'd0, con_irq} << 7)       // level 8
-                     | ({14'd0, dsk_irq} << 12);     // level 13
+    // intctl: NMI, and the levels of no external requests (none in RTL 1; its encoder folds away); irqroute: the internal
+    // devices' levels by personality, merged with intctl's (spec §10.4)
+    wire [3:0] ic_lvl;
+    wire       ic_pend;
     intctl u_ic (
-        .clk(clk), .rst(srst), .req(ireq), .nmi_in(nmi_in), .nmi_ack(nmi_ack),
-        .irq_lvl(irq_lvl), .irq_pend(irq_pend), .nmi_pend(nmi_pend));
+        .clk(clk), .rst(srst), .req(15'd0), .nmi_in(nmi_in), .nmi_ack(nmi_ack),
+        .irq_lvl(ic_lvl), .irq_pend(ic_pend), .nmi_pend(nmi_pend));
+    irqroute u_ir (
+        .clk(clk), .rst(srst), .eia_sel(eia_sel),
+        .clk_req(rtc_req), .clk_lvl(clk_lvl), .tty_req(tty_irq), .eia_req(eia_irq),
+        .con_lvl(con_lvl), .dsk_req(dsk_irq), .dsk_lvl(dsk_lvl),
+        .ic_lvl(ic_lvl), .ic_pend(ic_pend), .irq_lvl(irq_lvl), .irq_pend(irq_pend));
 
     // Outputs of the parts that the system doesn't use (debug, trace, and
     // status kept for later); the name keeps Verilator's unused check quiet.
     wire unused_ok = &{1'b0, m_byte, dbg_retire, dbg_wp, dbg_st,
-                       errbits, metareg[15:1], tpcs, map_rd, xi_idle, xi_lrex, dma_tlto,
+                       errbits, metareg[15:1], pers, tpcs, map_rd, xi_idle, xi_lrex, dma_tlto,
                        card_hc, rtc_en};
 
 endmodule

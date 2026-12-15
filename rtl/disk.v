@@ -110,7 +110,7 @@ module disk (
 
     localparam [3:0] S_IDLE = 4'd0, S_CHECK = 4'd1, S_REGS = 4'd2, S_SEC = 4'd3,
                      S_RW = 4'd4, S_WF = 4'd5, S_DMA = 4'd6, S_BWAIT = 4'd7,
-                     S_NEXT = 4'd8, S_DONE = 4'd9;
+                     S_NEXT = 4'd8, S_DONE = 4'd9, S_DMAD = 4'd10;
 
     reg [15:0] w [0:7];
     reg        ireq;                        // completion request
@@ -340,8 +340,17 @@ module disk (
                         if (wi == LWORD) st <= S_BWAIT;
                     end
 
+                // x_ack ends the request and latches read data only; the rest
+                // follows in S_DMAD, a clock later, so the counters and the
+                // state don't load on memsys's combinational x_ack (the
+                // 120 MHz build, spec §17.20)
                 S_DMA: if (x_ack) begin
                     x_req <= 1'b0;
+                    if (!x_we) wbuf <= x_rdata;
+                    st    <= S_DMAD;
+                end
+
+                S_DMAD: begin
                     addr  <= addr + 21'd2;
                     if (left != 17'd0) left <= left - 17'd2;
                     case (cmd)
@@ -358,7 +367,6 @@ module disk (
                             end
                         end
                         default: begin                          // write
-                            wbuf    <= x_rdata;
                             wbuf_ok <= 1'b1;
                             st      <= S_WF;
                         end

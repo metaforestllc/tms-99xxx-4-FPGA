@@ -54,7 +54,7 @@ Kept as small as possible (target 2–4 KB of block RAM) because it can only cha
 
 Lives in the configuration flash, so it can be updated without rebuilding the FPGA; a build with spare block RAM may put it in ROM instead. It runs from internal fast RAM and is gone after hand-over, except for the resident part.
 
-- **Applies the settings** to the control block and devices: timer rates and levels (decision 41), interrupt level map (decision 40), disk controller placement (decision 31), console speed, external-master slave window (decision 39), debug empty-cycle flag, mapper options (decision 37), default personality.
+- **Applies the settings** to the control block and devices: timer rates and levels (decision 41), interrupt level map (decision 40), disk controller placement (decision 31), console speed, external-master slave window (decision 39), debug empty-cycle flag, mapper options (decision 37). The personality and its device map come from the boot entry (decision 63; "Personalities and the BIOS" below).
 - **Macrostore:** optionally loads a Macrostore image from flash through the load port and sets "Macrostore valid" (decision 34).
 - **Resident part:** installs a small 990-style loader/panel block at the 990 loader-ROM address (TPCS >FC00–>FFFF, physical >1FFC00) and write-protects it. It holds the LOAD/NMI vector at >FFFC, the front-panel monitor (decision 40 notes: display/enter WP, PC, ST, MA, memory, single-step) and the warm-boot loader. To 990 software it looks exactly like the loader ROM of a real 990. (In 99000 personalities the TPCS window is not decoded, so the platform owns >FFFC; decision 30's clean 64K stands.)
 - **Setup menu** on the console: edits and saves the settings, sets the boot order, shows what the build contains (instruction groups, address width, devices; from the control block's build readout), updates stage 1 from SD or the console.
@@ -80,6 +80,36 @@ Lives in the configuration flash, so it can be updated without rebuilding the FP
 
 With no probing, a module with empty settings doesn't know a platform ROM is there. Proposed defaults with no saved settings: boot order = SD card, then flash disk, then the setup console. So a module moved to a ROM-only platform needs one trip through setup (or comes preconfigured). If that proves annoying, an **optional** boot entry "platform ROM, either location" can be added to the boot order; it is still only tried because the settings name it.
 
+## Personalities and the BIOS (decisions 63, 64)
+
+Decision 63 makes the personality a 3-bit metaregister field that also chooses the device map and the loader. Decision 64 puts this mechanism first, then a first BIOS that uses it. How the two fit (Claude's proposal; register detail in `compatibility-modes.md`, "Personality field"):
+
+```
+hard reset ─► 990/10A, the reset ROM (stage 0, or the first BIOS in block RAM)
+               • console up; read the settings from the SPI flash (CRC; defaults if bad)
+               • key on the console in a short window ─► SETUP menu
+                    edit boot entries: device + personality + device-map changes
+                    save to the SPI flash
+               • take the first bootable entry:
+                    write its personality code    (pending; loads that code's default map)
+                    write its device-map changes  (setup register >7FA0, pending)
+                    install that personality's loader at its address
+                    restart (LREX → NMI)          (pending becomes active)
+            ─► the chosen machine: its loader boots the SD image, or hands over to a platform ROM
+```
+
+- **The settings choose the personality,** through the boot entry. The setup menu edits the entries; the settings record in the SPI flash keeps them.
+- **"The personality selects the boot ROM"** (decision 63): the BIOS installs that personality's loader before the restart. All 990 personalities can share one loader at >FC00–>FFFF; `boot10a` already uses only the 990/10 subset. A 99000 personality needs a loader entered through >0000.
+- **Device map:** each code loads its machine's defaults (for example, the /12 console on the TTY/EIA interface at >0000, level 6). A boot entry stores only its changes to those defaults.
+- **Warm start:** the active personality and map survive LOAD and LREX (decision 19). The resident loader's warm boot re-runs the boot entry without the BIOS, so a /12 stays a /12 across reboots.
+- **Getting back to the BIOS:** a hard reset always returns to 990/10A and the reset ROM. That needs a reset input that is clearly a hard reset, separate from LOAD (see `compatibility-modes.md`, "Reset and persistence").
+- **The first BIOS** (decision 64 step 2) lives in block RAM in place of `boot10a`'s 1 KB ROM, with `boot10a`'s disk code inside it. Splitting it into stage 0 and a stage 1 in flash comes later.
+
+### What the Cmod A7 has for this
+
+- **Flash space:** the board's flash is 4 MB and the compressed 120 MHz bitstream about 0.8 MB, so more than 3 MB is free above it for the settings, stage 1 slots, Macrostore images, and perhaps a small flash disk.
+- **Flash access:** the flash's clock pin is the FPGA configuration clock, which on 7-series parts is reached only through the STARTUPE2 primitive. That goes in the board wrapper. The core gets an SPI flash controller in the control block, privileged.
+
 ## Warm start and reboot
 
 - LOAD/NMI after hand-over goes to whoever owns >FFFC: the resident block in a 990 personality booted from storage, or the platform ROM's own vector.
@@ -103,6 +133,7 @@ To check per board: flash size against the bitstream size (Cmod A7 and the T20 b
 - Stage 0 ROM (small), internal fast RAM to run stage 1 from.
 - An SPI flash controller (read, program, erase), shared with the FPGA configuration flash; reachable from the control block, privileged.
 - The write-protectable resident block at TPCS >FC00–>FFFF (replaces the fixed loader ROM there).
+- The personality field, the pending device map and the setup register (decision 63; `compatibility-modes.md`).
 - Unchanged from before: overlay on/off bit, LREX → NMI in the 990 personalities, the 99000 hand-over command, no TPCS decode in the 99000 personalities.
 - No longer needed: the probe routine in scratch RAM, probing both locations. The 10A-style scratch RAM at >FA00 can stay as a convenience for stage 0 but isn't required.
 

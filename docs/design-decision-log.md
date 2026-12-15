@@ -106,6 +106,26 @@ Recovered on 2026-12-09 from the two earlier chats in this project. This log sep
 
 62. **The flash holds the 120 MHz build** (2026-12-15). The user asked to upgrade the flash image once 120 MHz met timing and ran V6 (spec §17.19): the configuration flash now holds `build.sh 120`'s normal SRAM build. Decision 60 otherwise stands.
 
+63. **A 3-bit personality field at the top of the metaregister** (2026-12-15). The user's direction:
+    - three bits at the top of the metaregister select the personality;
+    - each personality has an ID the CPU can read if it wants to know what it is;
+    - the personality selects the instruction sets available and the boot ROM;
+    - it puts the console and the SD card disk where that machine expects them, with the correct interrupt levels.
+    
+    This makes the personality one field. Its effects are:
+    - the per-conflict behaviour of `compatibility-modes.md`;
+    - the instruction groups (decision 35 still decides what a build contains);
+    - the device placement that decision 31 left to a flag.
+    
+    Hard reset still gives code 0 = 990/10A (decision 19). The user also set the 99105A Unix port aside for now: the kernel and compiler sources are available, so 99105A support can be added to them later. Proposed bit positions, codes and device maps in `compatibility-modes.md` ("Personality field").
+
+64. **Work order after RTL 1: personality mechanism, then a first BIOS, then the 990/12** (2026-12-15). The user asked how the personality field fits the BIOS configuration manager of decision 42, which is booted into, selects the configuration and saves it to the SPI flash. Claude proposed, and the user approved ("write that up and begin work"):
+    1. the personality field and a per-personality device map, applied at restart, tested in the testbench;
+    2. a first BIOS in block RAM with a setup menu, boot entries that each name a personality, and settings saved to the SPI flash; stage 0 and stage 1 in flash come after;
+    3. the 990/12 instruction groups.
+    
+    The BIOS chooses the personality from the saved boot entry, sets it and its device map, installs that personality's loader, and restarts. Details are Claude's proposals in `compatibility-modes.md` ("Personality field") and `boot-sequence.md` ("Personalities and the BIOS").
+
 ## Proposals by Claude (not explicitly confirmed by the user)
 
 - Cycle-exact timing as an optional, low-priority parameter (ISA-exact behaviour is now decision 47).
@@ -122,7 +142,7 @@ Recovered on 2026-12-09 from the two earlier chats in this project. This log sep
 - **memsys completes an access on the clock its data is ready** (Claude's design, 2026-12-14, for the user's item 2a): `m_ack` comes with the SRAM's acknowledge, a cache hit, or the block RAM's output, instead of one clock later from a separate done state; a block RAM read takes 3 memsys clocks instead of 4 and a write 2 instead of 3 (reading in 2, straight from the mapper's output, missed timing at 192 KB). Spec §9, §9.2.
 - **SD bus controller `sdbus`** (decision 59; the design is Claude's, spec §11.2): 4-bit SD bus mode at up to 25 MHz (default speed), CRC7 on commands and responses, CRC16 on every DAT line, checked on reads; a card that fails at 4 bits is run at 1 bit; restart after an error (decision 58).
 - **Configuration flash part** (Claude, 2026-12-14): `board/cmoda7/flash.tcl` defaults to Vivado's `mx25l3273f-spi-x1_x2_x4` (Macronix MX25L3273F, 4 MB), the part Vivado read from the board's chip ID. The first guess, Micron N25Q032, was refused by that ID check with nothing written.
-- Metaregister contents: per-conflict bits plus personality presets, readable so software can probe; the >1FC0 CPU ID follows the selected personality.
+- Metaregister contents: per-conflict bits plus personality presets, readable so software can probe; the >1FC0 CPU ID follows the selected personality. (Decision 63 makes the personality a 3-bit field; details proposed in `compatibility-modes.md`.)
 - Control block layout: read-only core ID, version and status (including the cold-start bit) at **>7FC0**; >7F00–>7FA0 reserved for core control, including the boot ROM overlay on/off bit, the 99000 platform hand-over command, the disk controller base address, the Macrostore load port and "Macrostore valid" bit, mapper option registers, and the build's parameters (instruction groups, address width, mapper options; read-only, so software can probe what was built).
 - **Check before writing the metaregister:** on a real 990/10 or /12, or sim990, >7FE0 wraps to the front panel (>1FE0) and >7FC0 to the error register (>1FC0). Loaders and platform ROMs read >7FC0 first and only write >7FE0 if the core ID signature matches. Signature has CRU bits 2 and 3 set (value >000C, numbered as the 10A error register, decision 51), which no error-register read produces (to confirm in the 990 and 99105A manuals).
 - Patch sim990 to decode the control block before its wrap, so personality switching can be tested.

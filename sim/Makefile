@@ -38,11 +38,12 @@ tb_disk_SRC  := $(RTL)/disk.v $(RTL)/sdspi.v ../tb/models/sdcard.v
 tb_memsys_SRC := $(RTL)/memsys.v $(RTL)/sram16.v ../tb/models/sram8.v
 
 # RTL modules linted on their own (top = file name), and the core with its submodules.
-LINT_MODULES := alu jcond muldiv mapper sram16 crusys intctl rtclock tms9902 con_uart disk sdspi sdbus
+LINT_MODULES := alu jcond muldiv mapper sram16 crusys intctl rtclock tms9902 eia irqroute con_uart disk sdspi sdbus
 MEM_RTL      := $(RTL)/memsys.v $(RTL)/sram16.v
 CORE_RTL     := $(RTL)/core.v $(RTL)/alu.v $(RTL)/jcond.v $(RTL)/muldiv.v
 TOP_RTL      := $(RTL)/tms99k_top.v $(CORE_RTL) $(RTL)/mapper.v $(MEM_RTL) $(RTL)/crusys.v \
-                $(RTL)/intctl.v $(RTL)/rtclock.v $(RTL)/tms9902.v $(RTL)/con_uart.v \
+                $(RTL)/intctl.v $(RTL)/rtclock.v $(RTL)/tms9902.v $(RTL)/eia.v $(RTL)/console.v \
+                $(RTL)/irqroute.v $(RTL)/con_uart.v \
                 $(RTL)/disk.v $(RTL)/sdspi.v $(RTL)/sdbus.v
 
 # Core tests against sim990 (asm990 sources).
@@ -78,7 +79,7 @@ lint:
 	@$(VERILATOR) --top-module tms99k_top $(TOP_RTL) && echo "lint tms99k_top: clean"
 
 # Core testbench with the simple test memory and the mapper.
-TB_CORE_SRC := ../tb/tb_core.v ../tb/models/sram8.v $(CORE_RTL) $(RTL)/mapper.v $(MEM_RTL) $(RTL)/crusys.v $(RTL)/intctl.v $(RTL)/rtclock.v $(RTL)/tms9902.v $(RTL)/disk.v ../tb/models/blkimg.v
+TB_CORE_SRC := ../tb/tb_core.v ../tb/models/sram8.v $(CORE_RTL) $(RTL)/mapper.v $(MEM_RTL) $(RTL)/crusys.v $(RTL)/intctl.v $(RTL)/rtclock.v $(RTL)/tms9902.v $(RTL)/eia.v $(RTL)/console.v $(RTL)/irqroute.v $(RTL)/disk.v ../tb/models/blkimg.v
 
 $(BUILD)/tb_core.vvp: $(TB_CORE_SRC) $(wildcard $(RTL)/*.vh) | $(BUILD)
 	$(IVERILOG) -s tb_core -o $@ $(TB_CORE_SRC)

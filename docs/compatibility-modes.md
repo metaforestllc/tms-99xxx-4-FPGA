@@ -160,6 +160,77 @@ How that works in practice (Claude's notes on the consequences):
 - **What counts as hard reset** needs pinning down for the FPGA: power-on and the RESET pin, and also FPGA reconfiguration (which clears everything anyway). A watchdog reset, if one is added, should probably count as hard.
 - **Reading it back:** the loader or OS can STCR the metaregister to see the current personality after a warm start, and the >1FC0 CPU ID follows it.
 
+### Personality field (decision 63)
+
+**The user decided (decision 63):**
+- three bits at the top of the metaregister select the personality;
+- each personality has an ID the CPU can read;
+- the personality selects the instruction sets, the boot ROM, and where the console and the SD disk appear, at which interrupt levels.
+
+Decision 64 sets the order of work: this mechanism first, then a first BIOS that chooses and saves a personality per boot entry (`boot-sequence.md`, "Personalities and the BIOS"), then the 990/12 instructions.
+
+Everything below is **Claude's proposal** until confirmed. Spec §10.4 holds the register-level detail as built.
+
+**Position.** The field is CRU bits >7FFA, >7FFC and >7FFE. In an STCR or LDCR 16 with R12 = >7FE0 these are the word's three most significant bits (TI bits 0–2, values >2000, >4000, >8000), so the code is `word >> 13`. "Top" is the same in CRU order and in the word. `CRUIN990` stays at bit >7FE0.
+
+**Codes.**
+
+| Code | Personality | Status |
+|---|---|---|
+| 0 | 990/10A | hard-reset value (decision 19); RTL 1 |
+| 1 | 990/12 | device map and CPU ID now; instructions are decision 64 step 3 |
+| 2 | 990/10 | device map and CPU ID now; the /10 instruction subset later |
+| 3 | reserved | |
+| 4 | 99105A | later (decision 63: Unix for it is deferred) |
+| 5 | 99110A | later; the 99105A plus single-precision floating point |
+| 6–7 | reserved | |
+
+**Active and pending.** The core keeps two copies of the personality and its device map:
+- the **active** copy, which the hardware uses;
+- the **pending** copy, which the next restart makes active. A restart is LOAD (the NMI pin) or LREX in a 990 personality, and later the hand-over command for a 99000 personality.
+
+Writing the metaregister field writes the pending code. It also loads the pending device map with that personality's defaults. Software may then change the pending device map through the setup register below. The restart copies both into the active copy at the moment NMI is taken, before the vector is fetched.
+
+The reason for the wait: the code that writes the field is usually the boot ROM or the BIOS, and the new personality may change the instruction set, the device map and the loader under it. With the change at restart, the new personality starts cleanly at its own LOAD vector.
+
+**Reading it.**
+- An STCR of the metaregister field reads the **active** code. This is the ID of decision 63.
+- The setup register reads the **pending** code and device map. With nothing written since the last restart, pending equals active.
+- Legacy 990 software sees its machine's CPU ID in the error register at >1FC0: >0000 for /10, >0002 for /10A, >0001 for /12 (the values sim990 gives). It follows the active code. The 99000 parts have no CPU ID register.
+- Whether the core ID word at >7FC0 should also carry the active code is open.
+
+**An unbuilt or reserved code is refused:** the write leaves the pending code and map unchanged. Software tests for a personality by writing its code and reading the setup register. Which codes a build accepts is a Verilog parameter (decision 35 decides a build's contents).
+
+**The setup register, CRU >7FA0** (16 bits, privileged like the rest of the control block). It holds the pending device map:
+
+| Value bits (STCR 16) | CRU bits | Contents |
+|---|---|---|
+| 0–3 (>000F) | >7FA0–>7FA6 | line clock interrupt level |
+| 4–7 (>00F0) | >7FA8–>7FAE | console interrupt level |
+| 8–11 (>0F00) | >7FB0–>7FB6 | disk interrupt level |
+| 12 (>1000) | >7FB8 | console model: 0 = TMS9902 at CRU >1700; 1 = TTY/EIA interface at CRU >0000 |
+| 13–15 (>E000) | >7FBA–>7FBE | pending personality code; read-only here |
+
+- Level 0 disconnects that device's interrupt.
+- The disk's address (TPCS >F800 in the 990 personalities) is not in the register yet; decision 31's question comes back with the 99000 personalities.
+
+**Defaults each code loads into the pending map.**
+
+| | 990/10A (0) | 990/12 (1) | 990/10 (2) | 99105A / 99110A (4, 5) |
+|---|---|---|---|---|
+| Instructions | 990/10 + 10A set; LDS/LDD 990 form; unknown opcodes → illegal-opcode error (MID once Macrostore exists) | 10A set + 990/12 groups (decision 35); unknown → illegal opcode | 990/10 set | 99105A set; 99110A adds single-precision floating point; LDS/LDD 99000 form; unknown → MID |
+| Loader ("boot ROM") | the 990 loader block at >FC00, LOAD vector >FFFC | the same; it uses only the 990/10 subset | the same | a 99000 loader entered through >0000 (decision 28); not designed |
+| Console | TMS9902, CRU >1700, level 8 | TTY/EIA, CRU >0000, level 6 | TTY/EIA, >0000, level 6 | open |
+| Disk | TILINE disk at >F800, level 13 | same | same | open: no TPCS window (decision 30) |
+| Line clock | level 5 | level 5 | level 5 | open |
+| CPU ID at >1FC0 | >0002 | >0001 | >0000 | none |
+
+Notes:
+- **Console for the /12 and /10.** Those machines had no on-board 9902. Their console was the TTY/EIA card at CRU >0000, level 6. V6's /12 build (`TI990_12-TTYEIA.cfg`), DX10 and DNOS all use it there. `other-os-support.md` gives the interface's CRU bits. A BIOS boot entry can still put a /12 console on the 9902 by editing the pending map.
+- **One USB-UART.** The board has one USB-UART. The console-model bit connects it to the 9902 model or to the EIA model; the other model is not decoded, so its CRU addresses read 0.
+- **Per-conflict bits** (`CRUIN990` and the conflict-table items as they are built) are not changed by a restart in this first form: the three 990 personalities all want them at 0. The 99000 personalities will need defaults; whether software may then still override them one by one is open.
+- **The loader.** In this first form all three 990 personalities share the boot ROM at >FC00. A per-personality loader comes with the BIOS (decision 64 step 2), which installs the loader before the restart.
+
 ### Why 990/10A as the zero state (decision 19; Claude's analysis recorded for context)
 
 - It *is* this chip's architecture: a TMS99000 plus a 990 mapper. TI already resolved most 990-versus-99000 conflicts in the 10A, so its behaviour is a documented design point, not our invention. (The 10A's 15-bit CRU and on-board parallel CRU, above, are another example.)

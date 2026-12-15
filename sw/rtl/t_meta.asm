@@ -7,7 +7,7 @@
 * >0240, clears the error register and returns.
 * DUMP >0200 48
 * EXPECT >0200 >3C1C	core ID >7FC0: signature >000C (decision 51)
-* EXPECT >0202 >A5A4	metaregister read back
+* EXPECT >0202 >05A4	bits 0-12 as written; field = active code 0 (5 refused)
 * EXPECT >0204 >0020	STCR 16 at >1FB8: map control bits 12-15, error bits 0-11
 * EXPECT >0206 >8002	LDCR 4 at >1FC8 leaves bit 15 set
 * EXPECT >0208 >0012	arithmetic fault recorded at mask 0

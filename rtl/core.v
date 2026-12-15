@@ -51,6 +51,8 @@ module core (
     output reg         irq_ack,     // pulse when a maskable level from intctl is taken
     output reg  [3:0]  irq_ack_lvl,
     output reg         nmi_ack,     // pulse when NMI is taken
+    output reg         restart,     // pulse when NMI is taken, from the pin or LREX:
+                                    // crusys applies the pending personality (§10.4)
     input  wire        err_irq,     // error register: any of bits 4-15 set (level 2);
                                     // must follow an err_* pulse by at most one cycle
     // error flags to the error register (one-cycle pulses)
@@ -458,6 +460,7 @@ module core (
         // one-cycle pulses
         irq_ack    <= 1'b0;
         nmi_ack    <= 1'b0;
+        restart    <= 1'b0;
         err_privop <= 1'b0;
         err_illop  <= 1'b0;
         err_map    <= 1'b0;
@@ -504,6 +507,7 @@ module core (
             S_BOUND: begin
                 if (!inh && (nmi_pend || lrex_nmi)) begin
                     idling <= 1'b0;
+                    restart <= 1'b1;
                     if (lrex_nmi) lrex_nmi <= 1'b0;
                     else          nmi_ack  <= 1'b1;
                     cs_start(CS_TRAP, 16'hFFFC, K_INTA, 2'd0, 4'd0);

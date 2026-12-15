@@ -26,7 +26,7 @@ file mkdir $out
 
 set rtl {
     core.v alu.v jcond.v muldiv.v mapper.v memsys.v sram16.v crusys.v
-    intctl.v rtclock.v tms9902.v con_uart.v disk.v sdspi.v sdbus.v tms99k_top.v
+    intctl.v rtclock.v tms9902.v eia.v console.v irqroute.v con_uart.v disk.v sdspi.v sdbus.v tms99k_top.v
 }
 foreach f $rtl { read_verilog $root/rtl/$f }
 read_verilog $here/cmoda7_top.v
