@@ -308,6 +308,17 @@ The external bus of `external-bus.md` is out of scope for RTL 1 (§15); it remai
 - **Words only:** RTL 1's core writes whole words (byte writes are read-modify-write in the core), so entries never need byte merging.
 - **Tests:** `tb/unit/tb_memsys.v` (random accesses from both masters on colliding addresses, with an 8-entry and a 256-entry cache), plus every core test and M2–M4.
 
+### 9.2 Block RAM main memory (`MEM_KB`; Claude's design, for measurement only)
+
+The user asked for a perf build with block RAM in place of the 512 KB SRAM (2026-12-14). It is a speed measurement build, not a platform: decision 13 still requires at least 512 KB.
+
+- **Parameter:** `memsys` `MEM_KB` (passed through `tms99k_top`, `tb_core` and the Cmod A7 wrapper). 0, the default, is the SRAM, unchanged.
+- **Layout:** `MEM_KB` KB of 16-bit words at physical 0, one inferred memory (`g_bram`). Physical addresses from `MEM_KB` KB up to the boot ROM are no memory and get a TILINE timeout, so V6 sizes memory as usual (`Mem..128KB`). The memory is zeroed at start, as the FPGA's block RAM powers up.
+- **Timing:** a read takes 4 memsys clocks (accept, address, data, done), a write 3. Word access only, as with the SRAM.
+- **Workspace cache:** left out when `MEM_KB` is not 0 (a hit would save one clock).
+- **Size chosen:** 128 KB (Claude's choice). V6 counts 64 KB slots, so 128 KB (kernel and one process slot, 32 RAMB36) or 192 KB (48 RAMB36) are the useful sizes. 192 KB leaves no room for the instruction-timing ILA (15 RAMB36 at 8192 samples). V6 1.3.1 runs the M4 smoke test in sim990 at both 128 KB and 192 KB.
+- **Tests:** `tb_core` has a backdoor into the block RAM for loading and dumping (`g_mem`). The core tests match sim990 on `build/tb_core_b128.vvp` except `t_tilto`, which probes the 512 KB boundary. The V6 smoke test runs on `build/vl/tb_core_v6b128` (§17.17).
+
 ## 10. CRU devices and the control block
 
 ### 10.1 Error status register, CRU >1FC0 (16 bits)
@@ -898,3 +909,21 @@ The user asked how fast the design runs. Measured with the M4 smoke test (§17.1
 - **Where the time goes** (share of clocks, clocks per instruction, memory accesses): `LDS @` 11.0% (116 clocks, 8 accesses), `LDD @` 8.4% (116, 8), `MOV R,*R+` 8.2% (63, 5), `AI` 5.7% (50, 4), `MOV *R+,R` 5.6% (72, 5), `MOV *R,R` 4.6% (55, 4), `CI` 4.6% (34, 3), `MOV R,R` 3.6% (42, 3). A jump takes 16 clocks; a register-to-register `MOV` 42; each memory access adds about 10 to 13 at board timing.
 - **LDS and LDD take a fifth of the time.** The two slowest captures (67 clocks per instruction) are V6's cross-map word copy at >07B0: `LDS @`, `MOV *R2,R0`, `LDD @`, `MOV R0,*R2+`, `CI`, `JL`: about 400 clocks per word copied, 58% of it in LDS and LDD, each reading its six map words from memory every time. Parked in `docs/tomorrow.md`.
 - **Boot ROM capture** (right after loading): 44.4 clocks per instruction, mostly `MOV *R+,R` and `MOV R,*R+`.
+
+### 17.17 Block RAM main memory on the board (2026-12-14)
+
+- **Build** (the user's request): `build.sh 100 perfbram` is the perf build with `MEM_KB` = 128 (§9.2), in `build/100mhz_perfbram/`. Setup slack +0.677 ns; 47.5 of 50 block RAM tiles (32 RAMB36 for memory, 15 for the ILA, the boot ROM and console FIFO in the rest).
+- **Board run:** V6 boots with `Mem..128KB`, and the 10-minute workload of §17.16 (`date`, `ls -l /bin`, `cc` and the compiled programs in a loop) ran 101 commands without a hang or error. 12 captures, 98,059 instructions (233 idle records left out):
+
+| | SRAM and cache (§17.16) | Block RAM, 128 KB |
+|---|---|---|
+| Clocks per instruction | 49.9 | 22.2 |
+| Instruction rate at 100 MHz | 2.00 M/s | 4.51 M/s |
+| Memory accesses per instruction | 3.72 | 3.50 |
+| `LDS @`, `LDD @` | 116 clocks | 52 clocks |
+| `MOV R,*R+`, `MOV *R+,R` | 63, 72 | 31, 31 |
+| `MOV R,R` | 42 | 22 |
+| Boot ROM capture | 44.4 | 22.1 |
+
+  Each memory access now costs about 4 clocks instead of 10 to 13, and LDS and LDD fall from a fifth of the time to 3.3% each. The rest of an instruction (decode, the ALU, sequencing) is about 9 to 10 clocks, as measured in §17.14.
+- **Simulation:** lint clean with `MEM_KB` 0 and 128; `tb_memsys` PASS; 12 of 13 core tests match sim990 on block RAM (`t_tilto` expects 512 KB). V6 smoke test (M4) on `tb_core_v6b128`: PASS, 99,857,954 instructions in 2,349,785,179 clocks, 29,622,209 of them in IDLE: 23.2 clocks per instruction outside IDLE (4.30 M/s at 100 MHz), against 50.1 for the SRAM with the cache at board timing (§17.15). 3.64 memory accesses per instruction; a memory request is open 58% of the clocks (83% on the SRAM before the cache, §17.14). Wall time 3718 s.

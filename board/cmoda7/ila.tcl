@@ -55,7 +55,7 @@ proc g1 {name} {
     return [get_nets -of [get_pins $c/Q]]
 }
 
-if {$step eq "perf"} {
+if {$step eq "perf" || $step eq "perfbram"} {
 # instruction timing (cmoda7_top PERF = 1): one record per instruction
 set probes [list \
     p_smp     [g1 p_smp] \

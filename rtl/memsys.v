@@ -21,6 +21,12 @@
 //                    bit 15). V6 sizes memory this way (mmu_990.s clearimg);
 //                    sim990 does the same. For DMA: x_tlto, nothing else.
 //
+// Internal memory (MEM_KB != 0, spec §9.2): main memory is MEM_KB KB of
+// block RAM at physical 0 instead of the SRAM; addresses from MEM_KB KB up
+// are no memory (TILINE timeout), so V6 sizes it as usual. A read takes
+// 4 clocks (M_IDLE, M_B0, M_B1, M_DONE), a write 3. The workspace cache is
+// left out: a hit would save one clock.
+//
 // Workspace cache (Claude's design, spec §9.1): a direct-mapped,
 // write-through cache of SRAM words, 2^WSC_AW entries, tagged by physical
 // address. Only the core's workspace-register accesses (m_ws) fill it: a WS
@@ -42,7 +48,8 @@ module memsys #(
     parameter integer SRAM_WAIT    = 2,
     parameter         BOOTROM_FILE = "",
     parameter integer WSC_EN       = 1,     // workspace cache on
-    parameter integer WSC_AW       = 8      // its index bits: 2^WSC_AW words
+    parameter integer WSC_AW       = 8,     // its index bits: 2^WSC_AW words
+    parameter integer MEM_KB       = 0      // 0: SRAM; else block RAM of this many KB (spec §9.2)
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -91,10 +98,13 @@ module memsys #(
     output wire        wc_hitp
 );
 
-    localparam [2:0] M_IDLE = 3'd0, M_SRAM = 3'd1, M_ROM0 = 3'd2, M_ROM = 3'd3,
-                     M_DEV  = 3'd4, M_DONE = 3'd5, M_LOOK = 3'd6;
+    localparam [3:0] M_IDLE = 4'd0, M_SRAM = 4'd1, M_ROM0 = 4'd2, M_ROM = 4'd3,
+                     M_DEV  = 4'd4, M_DONE = 4'd5, M_LOOK = 4'd6, M_B0 = 4'd7,
+                     M_B1   = 4'd8;
+    localparam integer WSC_ON = (WSC_EN != 0 && MEM_KB == 0) ? 1 : 0;
+    localparam integer MEM_W  = (MEM_KB == 0) ? 1 : MEM_KB * 512;   // words
 
-    reg  [2:0]  state;
+    reg  [3:0]  state;
     reg         own;                    // 0 core, 1 DMA
     /* verilator lint_off UNUSEDSIGNAL */
     reg  [20:1] ra;                     // bits 20-19 only decoded before latching
@@ -108,7 +118,7 @@ module memsys #(
 
     wire        take_x  = x_req && !locked;
     wire [20:1] sel_a   = take_x ? x_pa[20:1] : pa[20:1];
-    wire        is_sram = (sel_a[20:19] == 2'b00);
+    wire        is_main = (MEM_KB == 0) ? (sel_a[20:19] == 2'b00) : ({12'd0, sel_a} < MEM_W);
     wire        is_rom  = (sel_a[20:10] == 11'h7FF);
     wire        is_dev  = (sel_a[20:10] == 11'h7FE);
 
@@ -122,6 +132,32 @@ module memsys #(
         for (i = 0; i < 512; i = i + 1) rom[i] = 16'h0000;
         if (BOOTROM_FILE != "") $readmemh(BOOTROM_FILE, rom);
     end
+
+    // ---------------- internal memory (MEM_KB != 0) ----------------
+    function integer clog2;
+        input integer v;
+        integer t;
+        begin
+            clog2 = 0;
+            for (t = v - 1; t > 0; t = t >> 1) clog2 = clog2 + 1;
+        end
+    endfunction
+    localparam integer MEM_AW = (MEM_W > 1) ? clog2(MEM_W) : 1;     // word address bits
+
+    wire [15:0] bram_q;
+    generate if (MEM_KB != 0) begin : g_bram
+        reg [15:0] bram [0:MEM_W-1];
+        reg [15:0] q;
+        integer k;
+        initial for (k = 0; k < MEM_W; k = k + 1) bram[k] = 16'h0000;   // as the FPGA powers up
+        always @(posedge clk) begin
+            if (state == M_B0 && rwe) bram[ra[MEM_AW:1]] <= rwd;
+            q <= bram[ra[MEM_AW:1]];
+        end
+        assign bram_q = q;
+    end else begin : g_nobram
+        assign bram_q = 16'h0000;
+    end endgenerate
 
     // ---------------- SRAM ----------------
     wire [15:0] s_rd;
@@ -140,10 +176,10 @@ module memsys #(
     reg  [WSC_N-1:0]   wv;                              // valid
     wire [WSC_AW-1:0]  wi     = ra[WSC_AW:1];
     wire [WSC_TW+15:0] wc_q   = wc[wi];
-    wire               wc_hit = (WSC_EN != 0) && wv[wi] && (wc_q[WSC_TW+15:16] == ra[18:WSC_AW+1]);
+    wire               wc_hit = (WSC_ON != 0) && wv[wi] && (wc_q[WSC_TW+15:16] == ra[18:WSC_AW+1]);
     // fill or update at the end of an SRAM access: a WS access fills; any
     // write updates an entry holding its address
-    wire               wc_we  = (WSC_EN != 0) && (state == M_SRAM) && s_ack &&
+    wire               wc_we  = (WSC_ON != 0) && (state == M_SRAM) && s_ack &&
                                 ((!own && rws) || (rwe && wc_hit));
     wire [15:0]        wc_d   = rwe ? rwd : s_rd;
     always @(posedge clk) if (wc_we) wc[wi] <= {ra[18:WSC_AW+1], wc_d};
@@ -195,8 +231,9 @@ module memsys #(
                     if (!take_x && perr) begin
                         m_err <= 1'b1;
                         state <= M_DONE;
-                    end else if (is_sram)
-                        state <= (WSC_EN != 0 && !take_x && m_ws && !m_we) ? M_LOOK : M_SRAM;
+                    end else if (is_main)
+                        state <= (MEM_KB != 0) ? M_B0 :
+                                 (WSC_ON != 0 && !take_x && m_ws && !m_we) ? M_LOOK : M_SRAM;
                     else if (is_rom)
                         state <= (take_x ? x_we : m_we) ? M_DONE : M_ROM0;  // ROM writes dropped
                     else if (is_dev)
@@ -219,6 +256,11 @@ module memsys #(
                     state <= M_DONE;
                 end else
                     state <= M_SRAM;
+                M_B0:   state <= rwe ? M_DONE : M_B1;   // block RAM: written, or bram_q follows ra
+                M_B1: begin
+                    rdata <= bram_q;
+                    state <= M_DONE;
+                end
                 M_ROM0: state <= M_ROM;             // rom_q follows ra
                 M_ROM: begin
                     rdata <= rom_q;

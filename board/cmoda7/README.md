@@ -9,7 +9,7 @@ The RTL 1 system (`rtl/tms99k_top.v`) on the Digilent Cmod A7-35T (decision 50):
 | `build.tcl`, `build.sh` | Non-project Vivado build; output in `build/<MHz>mhz/` |
 | `program.tcl` | Loads a bitstream over JTAG (lost at power-off) |
 | `ila.tcl`, `ila_run.tcl` | Debug build with a Vivado ILA on the SD controller and the disk block port, and the script that loads it, arms it and saves the capture |
-| `perf_run.tcl`, `perf_report.py` | Instruction timing: captures with the `perf` build, and the report by instruction |
+| `perf_run.tcl`, `perf_report.py` | Instruction timing: captures with the `perf` and `perfbram` builds, and the report by instruction |
 
 ## Build and load
 
@@ -72,6 +72,8 @@ cd board/cmoda7
 vivado -mode batch -source perf_run.tcl -tclargs build/100mhz_perf/cmoda7.bit build/100mhz_perf/cmoda7.ltx PREFIX COUNT GAP_S [load]
 python3 perf_report.py PREFIX_*.csv [--top N]
 ```
+
+`build.sh 100 perfbram` is the same build with 128 KB of block RAM as main memory in place of the SRAM (`MEM_KB` = 128, spec §9.2), in `build/100mhz_perfbram/`. V6 boots with `Mem..128KB`; it is for speed measurements only (spec §17.17).
 
 With `PERF` = 1 the wrapper keeps one record per instruction, taken at each decode (`dbg_start` from the system top): the instruction's address and opcode, the clocks until the next instruction's decode (its execution, the next fetch, and any interrupt context switch in between), the core's memory accesses in that time, the workspace reads the cache answered, and whether the CPU idled. The ILA stores one sample per record, so a capture is 8192 consecutive instructions. `perf_run.tcl` takes COUNT captures GAP_S seconds apart (with `load` it loads the bitstream first); `perf_report.py` groups them by mnemonic and addressing mode. The clock count stops at 65,535, so records that idled are counted apart and their waiting is a lower bound.
 

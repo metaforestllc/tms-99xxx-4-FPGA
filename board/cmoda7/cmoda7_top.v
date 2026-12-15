@@ -38,7 +38,8 @@ module cmoda7_top #(
     parameter integer CORE_MHZ     = 100,
     parameter         BOOTROM_FILE = "boot10a.hex",
     parameter [31:0]  SD_BASE      = 32'd0,
-    parameter integer PERF         = 0      // 1: instruction timing registers (build step perf)
+    parameter integer PERF         = 0,     // 1: instruction timing registers (build step perf)
+    parameter integer MEM_KB       = 0      // 0: the SRAM; else block RAM main memory (build step perfbram)
 ) (
     input  wire        sysclk,
     input  wire [1:0]  btn,
@@ -135,7 +136,7 @@ module cmoda7_top #(
     tms99k_top #(
         .SRAM_WAIT(SRAM_WAIT), .RTC_DIV(RTC_DIV), .UART_DIV(UART_DIV), .TIM_UNIT(TIM_UNIT),
         .SD_SLOW_HALF(SD_SLOW), .SD_FAST_HALF(SD_FAST), .SD_PWRUP(SD_PWRUP),
-        .SD_BASE(SD_BASE), .BOOTROM_FILE(BOOTROM_FILE)
+        .SD_BASE(SD_BASE), .BOOTROM_FILE(BOOTROM_FILE), .MEM_KB(MEM_KB)
     ) u_sys (
         .clk(clk), .rst(rst), .nmi_in(load),
         .sram_a(MemAdr), .sram_d_o(sram_d_o), .sram_d_i(MemDB), .sram_d_oe(sram_d_oe),

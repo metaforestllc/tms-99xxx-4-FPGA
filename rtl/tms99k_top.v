@@ -36,7 +36,8 @@ module tms99k_top #(
     parameter integer SD_FAST_HALF = 5,          // 100 MHz / 10 = 10 MHz
     parameter integer SD_PWRUP     = 100000,     // 1 ms at 100 MHz
     parameter [31:0]  SD_BASE      = 32'd0,
-    parameter         BOOTROM_FILE = "boot10a.hex"
+    parameter         BOOTROM_FILE = "boot10a.hex",
+    parameter integer MEM_KB       = 0          // 0: SRAM; else block RAM main memory (memsys, spec §9.2)
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -153,7 +154,7 @@ module tms99k_top #(
     wire [20:0] dma_pa;
     wire [15:0] dma_wdata, dma_rdata;
 
-    memsys #(.SRAM_WAIT(SRAM_WAIT), .BOOTROM_FILE(BOOTROM_FILE)) u_ms (
+    memsys #(.SRAM_WAIT(SRAM_WAIT), .BOOTROM_FILE(BOOTROM_FILE), .MEM_KB(MEM_KB)) u_ms (
         .clk(clk), .rst(srst),
         .m_req(m_req), .m_we(m_we), .m_lock(m_kind == 4'd3), .m_ws(m_kind == 4'd5), .m_wdata(m_wdata),
         .pa(pa), .perr(perr),

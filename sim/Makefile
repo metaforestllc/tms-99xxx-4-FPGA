@@ -86,6 +86,10 @@ $(BUILD)/tb_core.vvp: $(TB_CORE_SRC) $(wildcard $(RTL)/*.vh) | $(BUILD)
 $(BUILD)/tb_core_w3.vvp: $(TB_CORE_SRC) $(wildcard $(RTL)/*.vh) | $(BUILD)
 	$(IVERILOG) -s tb_core -Ptb_core.SRAM_WAIT=3 -o $@ $(TB_CORE_SRC)
 
+# Main memory in block RAM, 128 KB (memsys MEM_KB, spec §9.2).
+$(BUILD)/tb_core_b128.vvp: $(TB_CORE_SRC) $(wildcard $(RTL)/*.vh) | $(BUILD)
+	$(IVERILOG) -s tb_core -Ptb_core.MEM_KB=128 -o $@ $(TB_CORE_SRC)
+
 # For V6 runs: the real-time clock at 120 Hz of a 12 MHz board clock.
 $(BUILD)/tb_core_v6.vvp: $(TB_CORE_SRC) $(wildcard $(RTL)/*.vh) | $(BUILD)
 	$(IVERILOG) -s tb_core -Ptb_core.RTC_DIV=100000 -o $@ $(TB_CORE_SRC)
@@ -144,6 +148,12 @@ $(BUILD)/vl/tb_core_v6: $(VL_SRC) $(wildcard $(RTL)/*.vh)
 	mkdir -p $(BUILD)/vl/obj_v6
 	$(VL_BUILD) -GRTC_DIV=100000 -Mdir $(BUILD)/vl/obj_v6 -o tb_core_v6 $(VL_SRC) >$(BUILD)/vl_v6.log 2>&1 || (tail -20 $(BUILD)/vl_v6.log; exit 1)
 	cp $(BUILD)/vl/obj_v6/tb_core_v6 $@
+
+# The V6 build with 128 KB of block RAM as main memory (spec §9.2).
+$(BUILD)/vl/tb_core_v6b128: $(VL_SRC) $(wildcard $(RTL)/*.vh)
+	mkdir -p $(BUILD)/vl/obj_v6b128
+	$(VL_BUILD) -GRTC_DIV=100000 -GMEM_KB=128 -Mdir $(BUILD)/vl/obj_v6b128 -o tb_core_v6b128 $(VL_SRC) >$(BUILD)/vl_v6b128.log 2>&1 || (tail -20 $(BUILD)/vl_v6b128.log; exit 1)
+	cp $(BUILD)/vl/obj_v6b128/tb_core_v6b128 $@
 
 # The V6 build with the board's SRAM timing (3 clocks per byte cycle at 100 MHz).
 $(BUILD)/vl/tb_core_v6w3: $(VL_SRC) $(wildcard $(RTL)/*.vh)

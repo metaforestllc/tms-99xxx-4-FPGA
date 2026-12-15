@@ -89,6 +89,7 @@ Things parked on purpose, to pick up when they start to matter. Newest at the bo
   - **Notes:**
     - memsys already decodes by physical address (spec §9), so a BRAM region is a decode change plus a second memory port.
     - The Cmod A7 is only a test platform (decision 50), not the target. The memory layout chosen here serves testing and needn't match the target's.
+  - **Measured 2026-12-14** (spec §17.17): the all-block-RAM perf build (`perfbram`, 128 KB, option (a) at 2 slots) runs V6 at 22.2 clocks per instruction against 49.9 on the SRAM with the cache. Options (b) and (c), and a normal (non-perf) build with 192 KB, are still open.
 
 - **Board bring-up items** (parked 2026-12-14, from step 8; all Claude's notes):
   - **Confirm the SRAM part and its access time** on the board. The build assumes 10 ns; the decision 50 entry has 8 ns from a third-party copy, not verified. `SRAM_WAIT` and the read budget in `board/cmoda7/README.md` depend on it.

@@ -37,7 +37,8 @@
 module tb_core #(
     parameter integer SRAM_WAIT = 1,
     parameter integer RTC_DIV   = 2000,
-    parameter integer RX_HOLD   = 100000    // 9902: unread character released after this
+    parameter integer RX_HOLD   = 100000,   // 9902: unread character released after this
+    parameter integer MEM_KB    = 0         // memsys: 0 SRAM, else block RAM main memory
 );
 
     reg clk = 0;
@@ -131,7 +132,7 @@ module tb_core #(
     wire [7:0]  sram_d_o, sram_dq;
     wire        sram_d_oe, sram_ce_n, sram_oe_n, sram_we_n;
 
-    memsys #(.SRAM_WAIT(SRAM_WAIT)) u_ms (
+    memsys #(.SRAM_WAIT(SRAM_WAIT), .MEM_KB(MEM_KB)) u_ms (
         .clk(clk), .rst(rst),
         .m_req(m_req), .m_we(m_we), .m_lock(m_kind == 4'd3), .m_ws(m_kind == 4'd5), .m_wdata(m_wdata),
         .pa(pa), .perr(perr),
@@ -180,12 +181,38 @@ module tb_core #(
         .b_rready(b_rready), .b_wvalid(b_wvalid), .b_wdata(b_wdata), .b_wready(b_wready),
         .b_done(b_done), .b_err(b_err));
 
+    // Main memory backdoor: the SRAM model, or memsys's block RAM (MEM_KB).
+    generate if (MEM_KB != 0) begin : g_mem
+        function [15:0] rd;
+            input [17:0] w;
+            rd = (w < MEM_KB * 512) ? u_ms.g_bram.bram[w] : 16'h0000;
+        endfunction
+        task wr;
+            input [17:0] w;
+            input [15:0] d;
+            if (w < MEM_KB * 512) u_ms.g_bram.bram[w] = d;
+        endtask
+    end else begin : g_mem
+        function [15:0] rd;
+            input [17:0] w;
+            rd = {u_ram.mem[{w, 1'b0}], u_ram.mem[{w, 1'b1}]};
+        endfunction
+        task wr;
+            input [17:0] w;
+            input [15:0] d;
+            begin
+                u_ram.mem[{w, 1'b0}] = d[15:8];
+                u_ram.mem[{w, 1'b1}] = d[7:0];
+            end
+        endtask
+    end endgenerate
+
     // Physical word read for the trace and the dump (no side effects).
     function [15:0] pread;
         input [20:0] p;
         begin
             if (p[20:19] == 2'b00)
-                pread = {u_ram.mem[{p[18:1], 1'b0}], u_ram.mem[{p[18:1], 1'b1}]};
+                pread = g_mem.rd(p[18:1]);
             else if (p[20:10] == 11'h7FF)
                 pread = u_ms.rom[p[9:1]];
             else
@@ -347,10 +374,8 @@ module tb_core #(
             for (i = 0; i < 262144; i = i + 1) ramimg[i] = 16'hxxxx;
             $readmemh(fname, ramimg);
             for (i = 0; i < 262144; i = i + 1)
-                if (^ramimg[i] !== 1'bx) begin
-                    u_ram.mem[2 * i]     = ramimg[i][15:8];
-                    u_ram.mem[2 * i + 1] = ramimg[i][7:0];
-                end
+                if (^ramimg[i] !== 1'bx)
+                    g_mem.wr(i[17:0], ramimg[i]);
         end
         trace_on = 0;
         if ($value$plusargs("trace=%s", fname)) begin
