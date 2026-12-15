@@ -125,7 +125,7 @@ As built (2026-12-13, Claude's choices): `intctl` takes 15 level-sensitive reque
 
 ### 4.4 DMA port (disk)
 
-The disk controller is a second memory master on `memsys` with the same signals as §4.1 (no `m_kind`/`m_map`: DMA addresses are **physical**, as TILINE DMA was). `memsys` arbitrates between core and disk, disk first, one request at a time. No workspace cache in RTL 1, so no coherence logic is needed.
+The disk controller is a second memory master on `memsys` with the same signals as §4.1 (no `m_kind`/`m_map`: DMA addresses are **physical**, as TILINE DMA was). `memsys` arbitrates between core and disk, disk first, one request at a time. Both masters' writes pass through `memsys`, which keeps the workspace cache current (§9.1).
 
 As built (2026-12-13, Claude's design): the port is `x_req`, `x_we`, `x_pa` (21-bit byte address), `x_wdata`, `x_rdata`, `x_ack`, `x_tlto`. The disk goes first when both masters wait, except between the core's interlocked read (`m_lock`, the SOPL read of ABS) and the core's next access, which stay adjacent (decision 46). A DMA access to an address with no memory completes with `x_tlto` and does not touch the error register; the controller ignores it, as sim990 does. The TPCS window also has a `d_nodev` input: a device that does not decode an address in the window answers with it, and the access counts as a TILINE timeout.
 
@@ -134,7 +134,7 @@ As built (2026-12-13, Claude's design): the port is `x_req`, `x_we`, `x_pa` (21-
 ### 5.1 Registers
 
 - **PC** (16), **WP** (16), **ST** (16). Bit 15 of PC and WP is forced to 0.
-- Workspace registers R0–R15 are memory words at WP + 2n (RTL 1 has no workspace cache: every register access is a memory cycle with `m_kind` = WS).
+- Workspace registers R0–R15 are memory words at WP + 2n. Every register access is a memory request with `m_kind` = WS; `memsys` answers WS reads from its workspace cache when it can (§9.1).
 - Map files 0, 1, 2 (§8), metaregister and control block (§10.4).
 
 ### 5.2 Status register (990/10A)
@@ -297,6 +297,16 @@ RTL 1 has **no external bus** (decision 50). Main memory is the Cmod A7's on-boa
 - **Simulation:** a behavioural model of the async 512K × 8 SRAM on the wrapper's pins (§12.2), so every RAM access goes through the wrapper.
 
 The external bus of `external-bus.md` is out of scope for RTL 1 (§15); it remains the design for the 64-pin module.
+
+### 9.1 Workspace cache (decision 57; the design is Claude's proposal)
+
+- **Where:** in `memsys`, on physical addresses after the mapper. Mapping errors, TILINE timeouts and the map are checked before the cache, as for any access.
+- **What it holds:** SRAM words only, 2^`WSC_AW` of them (default 256), direct-mapped on physical word address bits `WSC_AW`:1, tagged with bits 18:`WSC_AW`+1, one valid bit each. The data and tags are an inferred memory (distributed RAM on the Artix-7); the valid bits are registers, cleared at reset. `WSC_EN` = 0 leaves the cache out.
+- **Filling:** the core marks workspace-register accesses (`m_kind` = WS) with `m_ws`. A WS read that misses fills its entry from the SRAM; a WS write fills or updates its entry.
+- **Write-through:** every write still goes to the SRAM. Any SRAM write, from the core (any kind) or from DMA, also updates an entry that holds its address. So the SRAM is always current, and nothing has to happen on BLWP, RTWP, interrupts, LWPI, LMF, LDS/LDD or a map change: the cache is keyed by physical address, and another workspace simply uses other entries. A register reached by an ordinary memory address, by another map, or by the disk is seen correctly.
+- **Reads:** a WS read goes to a look-up state one clock after memsys accepts it. A hit completes from the cache (3 memsys clocks in all); a miss goes on to the SRAM, one clock later than without the cache. Other reads (instruction fetches, operands, DMA) go to the SRAM as before.
+- **Words only:** RTL 1's core writes whole words (byte writes are read-modify-write in the core), so entries never need byte merging.
+- **Tests:** `tb/unit/tb_memsys.v` (random accesses from both masters on colliding addresses, with an 8-entry and a 256-entry cache), plus every core test and M2–M4.
 
 ## 10. CRU devices and the control block
 
@@ -514,7 +524,7 @@ Run each test ROM in sim990 3.6.0 (`-m 10A`, config as in `sim990-tests/priv.cfg
 
 ## 15. Out of scope for RTL 1 (interfaces must not preclude them)
 
-The external bus of `external-bus.md` (decision 50: not on the RTL 1 platform); 99000 personalities and the metaregister presets beyond bit 0; 990/10 and 990/12 personalities; 990/12 extended instructions and floating point (decision 35 parameter groups); Macrostore, MID RAM and its load port (decision 34); workspace cache (Phase 2); prefetch; HOLD/HOLDA and snooping (decisions 39, 45, 46 beyond keeping the ABS pair adjacent); external CRU cycles; sidecar SRAM (decision 49); debug empty-cycle flag; debug unit and breakpoint register; BIOS stages 0/1 and SPI flash (decision 42; RTL 1 uses `boot10a`); USB beyond the Cmod A7's USB-UART; the 10A map chip registers at parallel CRU >9F80; mapper options (decisions 36–37); the TPCS window in 99000 personalities; watchdog; block-move DMA; 9902 modem control beyond the 10A latch.
+The external bus of `external-bus.md` (decision 50: not on the RTL 1 platform); 99000 personalities and the metaregister presets beyond bit 0; 990/10 and 990/12 personalities; 990/12 extended instructions and floating point (decision 35 parameter groups); Macrostore, MID RAM and its load port (decision 34); the 990/12-style write-back workspace cache (RTL 1 has the write-through one of §9.1); prefetch; HOLD/HOLDA and snooping (decisions 39, 45, 46 beyond keeping the ABS pair adjacent); external CRU cycles; sidecar SRAM (decision 49); debug empty-cycle flag; debug unit and breakpoint register; BIOS stages 0/1 and SPI flash (decision 42; RTL 1 uses `boot10a`); USB beyond the Cmod A7's USB-UART; the 10A map chip registers at parallel CRU >9F80; mapper options (decisions 36–37); the TPCS window in 99000 personalities; watchdog; block-move DMA; 9902 modem control beyond the 10A latch.
 
 ## 16. Open items collected
 
@@ -686,6 +696,7 @@ Still to come in step 6: `sdspi` with an SD-card model, and the host tool that w
 | `rtl/sdspi.v` | SD card in SPI mode behind the block port, and the volume header that sets the geometry (§11.2 as built; decision 53) |
 | `tb/models/sdcard.v` | Behavioural SD card in SPI mode. Card kinds: SDHC, SDSC version 2, SDSC version 1 (CMD8 illegal), no card. The testbench can set NCR, read-token wait, write busy, ACMD41 idle count, a block that gives a read error token, one that rejects writes, and one whose CMD17 or CMD24 gets an R1 error. CMD0 drops any output still queued, as a card reset does. MISO is unknown for 14 ns after each falling SCLK edge. It counts violations: SCLK above 400 kHz before initialisation or above 25 MHz after, a wrong CRC7, written bytes 288–511 not zero, a command while busy, a bad write start token. An SDHC card never leaves idle for an ACMD41 without HCS |
 | `tb/unit/tb_sdspi.v` | Four controllers on four card kinds: initialisation and addressing mode, the volume header (two valid geometries, one bad marker), 40 random reads and writes each with random handshake delays and card timing, checked against a reference copy; a block past the end, a read error token, a rejected write (contents unchanged), a missing card |
+| `tb/unit/tb_memsys.v` | `memsys` with its workspace cache (8 and 256 entries) on `sram16` and the SRAM model: 20,000 random accesses (core WS reads and writes, other core accesses, DMA reads and writes) over 96 words that collide in the cache, checked against a reference; the cache must answer some WS reads and miss others. Written with §9.1 |
 | `tb/unit/tb_disk.v` | `disk.v` on `sdspi` and the card model, driven through its register port: a read and a write, then each way the card can fail (error token, token too late, R1 error on CMD17 and on CMD24, write rejected), each of which must end the command with W7 error and data error, then a good read. Written after the board hang of §17.13 |
 
 Results: `tb_sdspi` passes: 12,567 checks, no card-model violations, about a minute in Icarus. Twelve planted faults in the controller were each caught:
@@ -845,3 +856,28 @@ The user asked how fast the design runs. Measured with the M4 smoke test (§17.1
 - **Comparison with the original 990/10A:** not made. There is no sourced instruction rate for it in the project; the TMS99105A data manual's cycle counts, or a published 990/10A figure, would give one.
 - **Where speed would come from** (Claude's notes; the items are already in `docs/tomorrow.md`): a workspace or register cache; block RAM for the kernel; cheaper memory requests; a 16-bit memory on the target.
 - **Both runs passed M4,** with the same console output.
+
+### 17.15 Workspace cache (decision 57) (2026-12-14)
+
+| File | What |
+|---|---|
+| `rtl/memsys.v` | The cache of §9.1: `m_ws` input, `WSC_EN` and `WSC_AW` parameters, look-up state `M_LOOK` |
+| `rtl/tms99k_top.v`, `tb/tb_core.v` | `m_ws` = (`m_kind` = WS); `tb_core`'s `speed:` line also counts workspace reads and cache hits |
+| `tb/unit/tb_memsys.v` | New unit test (§12 table) |
+
+- **Tests:** `tb_memsys` passes 40,192 checks. Four planted faults were each caught: other writes not updating an entry, DMA writes ignored, no tag compare, a write filling its entry with the old data. Lint is clean; all unit tests, the 13 differential tests at both SRAM speeds, M2, M3, the RTL-only tests, `sdimg`, `top` and `top-date` pass.
+- **Board build at 100 MHz:** setup slack +0.325 ns, hold +0.038 ns. 4,666 LUTs (104 as distributed RAM), 2,721 registers; `memsys` went from 142 to 619 LUTs, most of the register increase is the 256 valid bits.
+- **M4 passes at both SRAM speeds.** Against §17.14:
+
+| | Board timing, before | Board timing, with the cache | Fast SRAM, before | Fast SRAM, with the cache |
+|---|---|---|---|---|
+| Instructions | 97,446,203 | 97,257,697 | 97,080,672 | 96,936,450 |
+| Clocks | 5,647,694,659 | 4,871,781,168 | 4,182,384,779 | 3,752,001,511 |
+| Clocks per instruction | 58.0 | 50.1 | 43.1 | 38.7 |
+| Instruction rate at 100 MHz | 1.72 M/s | 2.00 M/s | 2.32 M/s | 2.58 M/s |
+| Workspace reads (share of accesses) | | 85,207,600 (23.6%) | | 85,000,414 (23.6%) |
+| Answered by the cache | | 99.993% | | 99.993% |
+| Clocks with a memory request open | 83% | 81% | 77% | 75% |
+
+- **Gain: 16% at board timing, 11% with fast SRAM.** Almost every workspace read hits, but workspace reads are under a quarter of the accesses. The other three quarters are instruction fetches, operands and all writes, register writes included, which still pay the full SRAM cost (about 10.9 clocks per access on average at board timing).
+- **What would help next** (`docs/tomorrow.md`): the tighter memory handshake (estimated 12.8 → 7 clocks per SRAM access), block RAM for the kernel, and the write-back form of the cache for register writes.

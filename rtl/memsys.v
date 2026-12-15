@@ -21,6 +21,18 @@
 //                    bit 15). V6 sizes memory this way (mmu_990.s clearimg);
 //                    sim990 does the same. For DMA: x_tlto, nothing else.
 //
+// Workspace cache (Claude's design, spec §9.1): a direct-mapped,
+// write-through cache of SRAM words, 2^WSC_AW entries, tagged by physical
+// address. Only the core's workspace-register accesses (m_ws) fill it: a WS
+// read that misses fills its entry, and a WS write fills or updates it. Any
+// other SRAM write, from the core or DMA, updates an entry that holds its
+// address. Every write still goes to the SRAM, so the SRAM is always current:
+// a change of WP or of the map needs nothing, and reads other than WS reads
+// go to the SRAM as before. A WS read looks in the cache one clock after it
+// is accepted (M_LOOK): a hit completes from the cache, a miss goes on to the
+// SRAM one clock later than without the cache. WSC_EN = 0 leaves the cache
+// out.
+//
 // A mapping error (perr) completes at once with m_err and no access.
 // m_err and m_tlto are valid with m_ack; x_tlto with x_ack.
 // Handshakes as spec §4.1: req held until ack, a one-cycle pulse, and
@@ -28,7 +40,9 @@
 
 module memsys #(
     parameter integer SRAM_WAIT    = 2,
-    parameter         BOOTROM_FILE = ""
+    parameter         BOOTROM_FILE = "",
+    parameter integer WSC_EN       = 1,     // workspace cache on
+    parameter integer WSC_AW       = 8      // its index bits: 2^WSC_AW words
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -36,6 +50,7 @@ module memsys #(
     input  wire        m_req,
     input  wire        m_we,
     input  wire        m_lock,          // with m_req: the interlocked read
+    input  wire        m_ws,            // with m_req: a workspace register access
     input  wire [15:0] m_wdata,
     /* verilator lint_off UNUSEDSIGNAL */
     input  wire [20:0] pa,              // byte address; bit 0 unused (word accesses)
@@ -75,7 +90,7 @@ module memsys #(
 );
 
     localparam [2:0] M_IDLE = 3'd0, M_SRAM = 3'd1, M_ROM0 = 3'd2, M_ROM = 3'd3,
-                     M_DEV  = 3'd4, M_DONE = 3'd5;
+                     M_DEV  = 3'd4, M_DONE = 3'd5, M_LOOK = 3'd6;
 
     reg  [2:0]  state;
     reg         own;                    // 0 core, 1 DMA
@@ -87,6 +102,7 @@ module memsys #(
     reg  [15:0] rdata;
     reg         nomem;                  // TILINE timeout for this access
     reg         locked;                 // core interlocked pair in progress
+    reg         rws;                    // this access is the core's WS access
 
     wire        take_x  = x_req && !locked;
     wire [20:1] sel_a   = take_x ? x_pa[20:1] : pa[20:1];
@@ -115,6 +131,21 @@ module memsys #(
         .sa(sram_a), .sd_o(sram_d_o), .sd_i(sram_d_i), .sd_oe(sram_d_oe),
         .ce_n(sram_ce_n), .oe_n(sram_oe_n), .we_n(sram_we_n));
 
+    // ---------------- workspace cache ----------------
+    localparam integer WSC_N  = 1 << WSC_AW;
+    localparam integer WSC_TW = 18 - WSC_AW;            // tag: ra[18:WSC_AW+1]
+    reg  [WSC_TW+15:0] wc [0:WSC_N-1];                  // {tag, data}; no reset
+    reg  [WSC_N-1:0]   wv;                              // valid
+    wire [WSC_AW-1:0]  wi     = ra[WSC_AW:1];
+    wire [WSC_TW+15:0] wc_q   = wc[wi];
+    wire               wc_hit = (WSC_EN != 0) && wv[wi] && (wc_q[WSC_TW+15:16] == ra[18:WSC_AW+1]);
+    // fill or update at the end of an SRAM access: a WS access fills; any
+    // write updates an entry holding its address
+    wire               wc_we  = (WSC_EN != 0) && (state == M_SRAM) && s_ack &&
+                                ((!own && rws) || (rwe && wc_hit));
+    wire [15:0]        wc_d   = rwe ? rwd : s_rd;
+    always @(posedge clk) if (wc_we) wc[wi] <= {ra[18:WSC_AW+1], wc_d};
+
     // ---------------- device window ----------------
     assign d_req   = (state == M_DEV);
     assign d_we    = rwe;
@@ -142,7 +173,10 @@ module memsys #(
             m_tlto <= 1'b0;
             nomem  <= 1'b0;
             locked <= 1'b0;
+            rws    <= 1'b0;
+            wv     <= {WSC_N{1'b0}};
         end else begin
+            if (wc_we) wv[wi] <= 1'b1;
             case (state)
                 M_IDLE: if (take_x || m_req) begin
                     own    <= take_x;
@@ -153,12 +187,13 @@ module memsys #(
                     m_err  <= 1'b0;
                     m_tlto <= 1'b0;
                     nomem  <= 1'b0;
+                    rws    <= !take_x && m_ws;
                     if (!take_x) locked <= m_lock;
                     if (!take_x && perr) begin
                         m_err <= 1'b1;
                         state <= M_DONE;
                     end else if (is_sram)
-                        state <= M_SRAM;
+                        state <= (WSC_EN != 0 && !take_x && m_ws && !m_we) ? M_LOOK : M_SRAM;
                     else if (is_rom)
                         state <= (take_x ? x_we : m_we) ? M_DONE : M_ROM0;  // ROM writes dropped
                     else if (is_dev)
@@ -176,6 +211,11 @@ module memsys #(
                     rdata <= s_rd;
                     state <= M_DONE;
                 end
+                M_LOOK: if (wc_hit) begin           // WS read: the cache, else the SRAM
+                    rdata <= wc_q[15:0];
+                    state <= M_DONE;
+                end else
+                    state <= M_SRAM;
                 M_ROM0: state <= M_ROM;             // rom_q follows ra
                 M_ROM: begin
                     rdata <= rom_q;

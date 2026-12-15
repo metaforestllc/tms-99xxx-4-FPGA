@@ -149,7 +149,7 @@ module tms99k_top #(
 
     memsys #(.SRAM_WAIT(SRAM_WAIT), .BOOTROM_FILE(BOOTROM_FILE)) u_ms (
         .clk(clk), .rst(srst),
-        .m_req(m_req), .m_we(m_we), .m_lock(m_kind == 4'd3), .m_wdata(m_wdata),
+        .m_req(m_req), .m_we(m_we), .m_lock(m_kind == 4'd3), .m_ws(m_kind == 4'd5), .m_wdata(m_wdata),
         .pa(pa), .perr(perr),
         .m_rdata(m_rdata), .m_ack(m_ack), .m_err(m_err), .m_tlto(m_tlto),
         .tl_timeout(tl_timeout),

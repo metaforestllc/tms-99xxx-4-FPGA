@@ -133,7 +133,7 @@ module tb_core #(
 
     memsys #(.SRAM_WAIT(SRAM_WAIT)) u_ms (
         .clk(clk), .rst(rst),
-        .m_req(m_req), .m_we(m_we), .m_lock(m_kind == 4'd3), .m_wdata(m_wdata),
+        .m_req(m_req), .m_we(m_we), .m_lock(m_kind == 4'd3), .m_ws(m_kind == 4'd5), .m_wdata(m_wdata),
         .pa(pa), .perr(perr),
         .m_rdata(m_rdata), .m_ack(m_ack), .m_err(m_err), .m_tlto(m_tlto),
         .tl_timeout(tl_timeout),
@@ -334,6 +334,7 @@ module tb_core #(
     reg [1023:0] fname;
     reg [63:0] cycles, maxcycles, insts;    // 64 bits: V6 runs pass 2^31 clocks
     reg [63:0] idlecyc, reqcyc, nacc;       // clocks in IDLE, clocks with m_req high, memory accesses
+    reg [63:0] nwsr, nwsh;                  // workspace reads, and those the cache answered
     integer dumplo, dumpwords, df, stoppc, nmi_at;
     reg [2:0] stopped;                      // 1 stoppc, 2 stopstr, 3 script, 4 script stall
     reg [15:0] ramimg [0:262143];
@@ -399,7 +400,7 @@ module tb_core #(
         sh_la = 0;
         cycles = 0;
         insts = 0;
-        idlecyc = 0; reqcyc = 0; nacc = 0;
+        idlecyc = 0; reqcyc = 0; nacc = 0; nwsr = 0; nwsh = 0;
         repeat (5) @(posedge clk);
         rst = 0;
         while (cycles < maxcycles && !stopped && !(idle && u_core.st[3:0] == 4'd0)) begin
@@ -409,6 +410,8 @@ module tb_core #(
             if (idle) idlecyc = idlecyc + 1;
             if (m_req) reqcyc = reqcyc + 1;
             if (m_ack) nacc = nacc + 1;
+            if (m_ack && !m_we && m_kind == 4'd5) nwsr = nwsr + 1;
+            if (u_ms.state == 3'd6 && u_ms.wc_hit) nwsh = nwsh + 1;
             nmi_in = (nmi_at >= 0 && cycles == nmi_at);
             if (dbg_start && dbg_pc == stoppc[15:0]) stopped = 1;
             if (dbg_start) begin
@@ -469,8 +472,8 @@ module tb_core #(
         $display("tb_core: %0d instructions, %0d cycles, %s, PC=%04X WP=%04X ST=%04X lights=%04X err=%04X",
                  insts, cycles, stopped == 4 ? "SCRSTALL" : stopped == 3 ? "SCRIPT" : stopped == 2 ? "STOPSTR" : stopped ? "STOPPC" : (cycles >= maxcycles) ? "TIMEOUT" : "IDLE",
                  u_core.pc, u_core.wp, u_core.st, lights, errbits);
-        $display("tb_core: speed: %0d cycles in IDLE, %0d with a memory request open, %0d memory accesses",
-                 idlecyc, reqcyc, nacc);
+        $display("tb_core: speed: %0d cycles in IDLE, %0d with a memory request open, %0d memory accesses, %0d workspace reads, %0d from the cache",
+                 idlecyc, reqcyc, nacc, nwsr, nwsh);
         if (conin_n > 0 || ncon_out > 0)
             $display("tb_core: console: %0d characters out, %0d of %0d in", ncon_out, conin_i, conin_n);
         if (scr_n > 0)

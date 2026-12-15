@@ -26,7 +26,7 @@ VVP      := vvp -n
 VERILATOR := verilator --lint-only -Wall -I$(RTL)
 
 # Unit test -> RTL files it needs.
-UNITS        := tb_alu tb_muldiv tb_mapper tb_sram16 tb_con_uart tb_sdspi tb_disk
+UNITS        := tb_alu tb_muldiv tb_mapper tb_sram16 tb_con_uart tb_sdspi tb_disk tb_memsys
 tb_alu_SRC    := $(RTL)/alu.v $(RTL)/jcond.v
 tb_muldiv_SRC := $(RTL)/muldiv.v
 tb_mapper_SRC := $(RTL)/mapper.v
@@ -34,6 +34,7 @@ tb_sram16_SRC := $(RTL)/sram16.v ../tb/models/sram8.v
 tb_con_uart_SRC := $(RTL)/con_uart.v
 tb_sdspi_SRC := $(RTL)/sdspi.v ../tb/models/sdcard.v
 tb_disk_SRC  := $(RTL)/disk.v $(RTL)/sdspi.v ../tb/models/sdcard.v
+tb_memsys_SRC := $(RTL)/memsys.v $(RTL)/sram16.v ../tb/models/sram8.v
 
 # RTL modules linted on their own (top = file name), and the core with its submodules.
 LINT_MODULES := alu jcond muldiv mapper sram16 crusys intctl rtclock tms9902 con_uart disk sdspi

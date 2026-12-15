@@ -61,7 +61,7 @@ Things parked on purpose, to pick up when they start to matter. Newest at the bo
   - **Limits:** this doesn't change V6's instruction count, and the 8-bit SRAM still needs 2 byte cycles per word. Block RAM or the workspace cache (below) attack those.
   - **Checks:** the SRAM timing checks in `sram8.v` (Icarus) must stay clean at `SRAM_WAIT` 1 and 3. Every differential test and M2–M4 must still pass.
 - **Workspace cache: measured cost of the memory-to-memory architecture in RTL 1** (measured 2026-12-13, V6 at the date prompt).
-  - The design already has it: a WP-tagged, lazily filled, write-back cache with per-register valid and dirty bits, following the 990/12. It is Claude's proposal in the decision log, not yet a user decision, and spec §15 lists it as Phase 2. RTL 1 has none: every register access is a memory cycle (spec §5).
+  - **RTL 1 now has a write-through workspace cache** (decision 57, spec §9.1, 2026-12-14). Still open: the 990/12-style write-back form (Claude's proposal in the decision log), which would also save the register writes; the items below apply to it.
   - **Measured in V6's console interrupt path:**
     - 417 instructions took 16,600 clocks, about 40 clocks each.
     - There were 1,403 memory word accesses (3.4 per instruction). A read takes about 8 clocks and a write about 12: two byte cycles on the 8-bit SRAM plus overhead.
