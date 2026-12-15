@@ -71,8 +71,6 @@ module mapper (
         end
     endfunction
 
-    wire [3:0] lb = base(ld_file);
-
     always @(posedge clk) begin
         if (rst) begin
             map_en <= 1'b0;
@@ -89,33 +87,50 @@ module mapper (
                 else
                     stgl[11*ld_idx[2:1] +: 11] <= ld_data[15:5];
             end
-            if (ld_commit && ld_file != 2'd3) begin
-                limv[11*lb +: 33] <= stgl;
-                biav[16*lb +: 48] <= stgb;
+            // one fixed slot per map file: a decode, not a shifter indexed
+            // by 3 * file (which was a critical path)
+            if (ld_commit && ld_file == 2'd0) begin
+                limv[ 0 +: 33] <= stgl;
+                biav[ 0 +: 48] <= stgb;
+            end
+            if (ld_commit && ld_file == 2'd1) begin
+                limv[33 +: 33] <= stgl;
+                biav[48 +: 48] <= stgb;
+            end
+            if (ld_commit && ld_file == 2'd2) begin
+                limv[66 +: 33] <= stgl;
+                biav[96 +: 48] <= stgb;
             end
         end
     end
 
     assign tpcs = (la[15:11] == 5'b11111) && (!map_en || mf == 2'd0);
 
-    // Translation.
-    reg [3:0]  tb;
+    // Translation. The file's three limits and biases are picked by a
+    // plain 3-way select on mf, not indexed by 3 * mf.
+    reg [32:0] fl;          // L1 L2 L3
+    reg [47:0] fb;          // B1 B2 B3
     reg [15:0] bsel;
     reg        in1, in2, in3;
 
     always @(*) begin
-        tb   = base(mf);
+        case (mf)
+            2'd0:    begin fl = limv[ 0 +: 33]; fb = biav[ 0 +: 48]; end
+            2'd1:    begin fl = limv[33 +: 33]; fb = biav[48 +: 48]; end
+            2'd2:    begin fl = limv[66 +: 33]; fb = biav[96 +: 48]; end
+            default: begin fl = 33'd0;          fb = 48'd0;          end
+        endcase
         in1  = 1'b0;
         in2  = 1'b0;
         in3  = 1'b0;
         bsel = 16'h0000;
         if (mf != 2'd3) begin
-            in1 = la[15:5] <= ~limv[11*(tb) +: 11];
-            in2 = la[15:5] <= ~limv[11*(tb + 4'd1) +: 11];
-            in3 = la[15:5] <= ~limv[11*(tb + 4'd2) +: 11];
-            if (in1)      bsel = biav[16*(tb) +: 16];
-            else if (in2) bsel = biav[16*(tb + 4'd1) +: 16];
-            else          bsel = biav[16*(tb + 4'd2) +: 16];
+            in1 = la[15:5] <= ~fl[ 0 +: 11];
+            in2 = la[15:5] <= ~fl[11 +: 11];
+            in3 = la[15:5] <= ~fl[22 +: 11];
+            if (in1)      bsel = fb[ 0 +: 16];
+            else if (in2) bsel = fb[16 +: 16];
+            else          bsel = fb[32 +: 16];
         end
 
         err = 1'b0;

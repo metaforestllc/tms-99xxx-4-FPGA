@@ -101,6 +101,7 @@ module tms9902 #(
     reg        unread;                      // RBR loaded and not yet read
     reg        unack;                       // read, RIENB not yet written since
     reg [31:0] hcnt;                        // clocks with RBRL clear, not taken
+    reg        hclr;                        // hcnt clears next clock (registered: a faster clock)
     reg [7:0]  latch;                       // 10A latch, bits 32-39
 
     wire [2:0] msb   = 3'd4 + {1'b0, ctrl[1:0]};    // last bit of a character
@@ -184,7 +185,7 @@ module tms9902 #(
             timelp <= 1'b0; timerr <= 1'b0; dsch <= 1'b0;
             tx_valid <= 1'b0;
             tcnt   <= 32'd0; tunits <= 8'd0;
-            unread <= 1'b0; unack <= 1'b0; hcnt <= 32'd0;
+            unread <= 1'b0; unack <= 1'b0; hcnt <= 32'd0; hclr <= 1'b0;
         end
     endtask
 
@@ -213,27 +214,30 @@ module tms9902 #(
                 rbrl <= 1'b1;
             end
             // taken yet? (rx_ready): a new character wins over everything
-            // else in the same cycle
+            // else in the same cycle. Each event restarts the hold count one
+            // clock later (hclr), so the count never reaches its end in the
+            // clock after an event.
+            hclr <= 1'b0;
             if (rx_valid) begin
                 unread <= 1'b1;
                 unack  <= 1'b0;
-                hcnt   <= 32'd0;
+                hclr   <= 1'b1;
             end else if (unread && rbr_read) begin
                 unread <= 1'b0;
                 unack  <= 1'b1;
-                hcnt   <= 32'd0;
+                hclr   <= 1'b1;
             end else if (unack && wsel && wn == 6'd18) begin
                 unack  <= 1'b0;
-                hcnt   <= 32'd0;
-            end else if ((unread || unack) && !rbrl) begin
-                if (hcnt == RX_HOLD - 1) begin
-                    unread <= 1'b0;
-                    unack  <= 1'b0;
-                    hcnt   <= 32'd0;
-                end else
-                    hcnt <= hcnt + 32'd1;
-            end else
+                hclr   <= 1'b1;
+            end else if ((unread || unack) && !rbrl && !hclr && hcnt == RX_HOLD - 1) begin
+                unread <= 1'b0;
+                unack  <= 1'b0;
+                hclr   <= 1'b1;
+            end
+            if (hclr || !(unread || unack) || rbrl)
                 hcnt <= 32'd0;
+            else
+                hcnt <= hcnt + 32'd1;
 
             // interval timer
             if (timenb && intvl != 8'd0) begin

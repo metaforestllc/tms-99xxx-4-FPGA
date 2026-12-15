@@ -296,7 +296,8 @@ RTL 1 has **no external bus** (decision 50). Main memory is the Cmod A7's on-boa
 - **Address map:** physical >000000–>07FFFF is SRAM (512 KB, the V6 minimum, decision 13). >1FF800–>1FFBFF is the TPCS device window (disk), >1FFC00–>1FFFFF the boot ROM (writes dropped, as in sim990).
 - **Missing memory** (any other physical address): **TILINE timeout**. The access completes with `m_tlto`, the core abandons the instruction (no later writes, no status update, as sim990's `inhibitwrite`), and error register bit 15 is set, so level 2 is requested. V6 depends on this: `clearimg` in `v6/mmu_990.s` sizes memory by writing each page through LDD and polling bit 15 with STCR. Claude's proposal, matching sim990 (`simops.c` `mapaddr`); checked by `sw/core/t_tilto.asm`. sim990 differs in one case: a *read* of missing memory with mask < 2 returns the word at the logical address (§13.4).
 - **Simulation:** a behavioural model of the async 512K × 8 SRAM on the wrapper's pins (§12.2), so every RAM access goes through the wrapper.
-- **Completion in memsys** (Claude's design, 2026-12-14): `m_ack` (or `x_ack` for DMA) comes on the clock the data is ready: with the SRAM wrapper's acknowledge, a workspace cache hit (§9.1) or the block RAM's output (§9.2). Read data comes with it, straight from that source. Only mapping errors, TILINE timeouts, the boot ROM and the device window still go through a separate done state, one clock later. Before this, every access spent one more clock there.
+- **Completion in memsys** (Claude's design, 2026-12-14): `m_ack` (or `x_ack` for DMA) comes on the clock the data is ready: with the SRAM wrapper's acknowledge, a workspace cache hit (§9.1) or the block RAM's output (§9.2). Read data comes with it, straight from that source. Only the device window still goes through a separate done state, one clock later. Before this, every access spent one more clock there.
+- **Registered decode in memsys** (Claude's design, 2026-12-15, for a 120 MHz clock): memsys registers each request as it accepts it (the mapper's physical address and mapping error, the data) and decodes it from those registers in the next state, `M_ACC`. That state also does the first clock of every kind of access, so nothing takes longer: the SRAM wrapper and the device window see their request in `M_ACC`; the block RAM and boot ROM read from the registered address; a workspace read looks in the cache (§9.1). A mapping error, a TILINE timeout, a ROM write, a block RAM write and a cache hit complete in `M_ACC`, 2 clocks after the request as before. A boot ROM read takes 3 clocks instead of 4. `tl_timeout` (error register bit 15) is now high with the `m_ack` of the timed-out access.
 
 The external bus of `external-bus.md` is out of scope for RTL 1 (§15); it remains the design for the 64-pin module.
 
@@ -975,3 +976,21 @@ The user asked for 4-bit SD mode and the next-step items 1 to 3 (RTL loose ends,
 - **Final normal build** (with the MPY change): +0.187 ns at 100 MHz. On the board it booted V6 and ran the workload loop for 10 minutes: 300 commands, no hang.
 - **Flash:** `build.sh flash` wrote and verified the normal build. The board's flash is a Macronix MX25L3273F (Vivado's ID check refused the first guess, Micron N25Q032, with nothing written). Started from the flash, the board brought the card up on the 4-bit bus (LED 2 steady) and booted V6, which was waiting at the date prompt; after the date and login, `cc` and the compiled programs ran.
 - **Netlist simulation** of the earlier 4-bit bitstream (`netlist_sim.sh`): stopped by its 50-minute limit after 25 ms of board time, with 85 card reads and the card up, no console output yet. Not repeated for the final build; the board runs above cover it.
+
+### 17.19 A 120 MHz core clock (2026-12-15)
+
+The user asked for the fixes to the long paths that kept the board from 120 MHz (`docs/tomorrow.md`).
+
+| File | Change |
+|---|---|
+| `rtl/memsys.v` | Registered decode (§9): the mapper's adder and limit compare end at registers; new state `M_ACC` replaces `M_LOOK`, `M_B0` and `M_ROM0` |
+| `rtl/mapper.v` | Map file loads and the translation select their three limits and biases by a plain decode of the file number, not a shifter indexed by 3 × file |
+| `rtl/disk.v` | The block number (track multiply, then sector multiply) is two pipeline registers; `S_SEC` waits 2 clocks for them, once per sector |
+| `rtl/tms9902.v` | The receive hold counter's clear is registered (`hclr`); the hold lasts one clock longer after each event, out of `RX_HOLD` (2^20) |
+| `rtl/muldiv.v` | DIV and DIVS decide overflow from registered values in a new state `S_DOV`: one cycle more (longest operation 19 cycles) |
+| `tb/unit/tb_memsys.v` | Counts cache look-ups from `a_look` and `a_hit` |
+
+- **Simulation:** lint clean (`MEM_KB` 0, 128, 192, `WSC_EN` 0). All 9 unit tests PASS. All 14 core tests match sim990 on the SRAM at both speeds; on block RAM 14 of 15 (`t_tilto` expects 512 KB). M2, the RTL-only tests (`t_int`, `t_meta`, `t_nmi`, `t_rtc`, `t_rxbuf`, `t_tty`), `make top` and `make sdimg` PASS. The core tests run from the boot ROM, so they take about 4% fewer clocks (`t_smoke` 215 → 203, `t_fmt1` 58,105 → 55,538 with fast SRAM).
+- **M4** (Verilator, fast SRAM): PASS. 96,835,059 instructions in 3,225,218,896 clocks, 33.3 clocks per instruction, the same as before (§17.18: 96,819,075 in 3,224,544,532), so V6 pays no clock for the registered decode.
+- **Timing:** `build.sh 120` meets timing with +0.097 ns; the worst paths are now `disk.v`'s state and counter enables from the DMA acknowledge. At 150 MHz the build misses by 1.23 ns with 749 failing endpoints (of 10,182), led by the same `disk.v` paths, so 150 MHz is broader work.
+- **Board, 120 MHz over JTAG:** V6 boots from the card and runs the 10-minute workload loop: 330 commands, no hang, against 300 at 100 MHz (§17.18). The SD clock is 20 MHz at 120 MHz (`SD_BUS` = 3 system clocks a half period) instead of 25, and the loop is mostly disk, so its gain is small.

@@ -128,8 +128,8 @@ module tb_memsys;
     integer hits [0:1];
     integer looks [0:1];
     always @(posedge clk) begin
-        if (d0.state == 3'd6) begin looks[0] = looks[0] + 1; if (d0.wc_hit) hits[0] = hits[0] + 1; end
-        if (d1.state == 3'd6) begin looks[1] = looks[1] + 1; if (d1.wc_hit) hits[1] = hits[1] + 1; end
+        if (d0.a_look) begin looks[0] = looks[0] + 1; if (d0.a_hit) hits[0] = hits[0] + 1; end
+        if (d1.a_look) begin looks[1] = looks[1] + 1; if (d1.a_hit) hits[1] = hits[1] + 1; end
     end
 
     initial begin

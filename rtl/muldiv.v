@@ -12,7 +12,8 @@
 // FPGA) before the results and flags are taken from it, so the multiplier
 // is not on one path with the core's operand registers and the status flags
 // (for a core clock above 100 MHz, 2026-12-14).
-//   DIV   {dhi,dlo} / src, unsigned: hi = quotient, lo = remainder.
+//   DIV   {dhi,dlo} / src, unsigned: hi = quotient, lo = remainder. Overflow
+//         is decided from registered operands one cycle after start (S_DOV).
 //         OV if src <= dhi (includes src = 0); then nothing is written (wr = 0).
 //   DIVS  {dhi,dlo} / src, signed, quotient rounded toward zero, remainder
 //         with the sign of the dividend. OV if src = 0 or the quotient is
@@ -46,9 +47,10 @@ module muldiv (
 
 `include "muldiv_ops.vh"
 
-    localparam [1:0] S_IDLE = 2'd0, S_DIV = 2'd1, S_FIX = 2'd2, S_MUL = 2'd3;
+    localparam [2:0] S_IDLE = 3'd0, S_DIV = 3'd1, S_FIX = 3'd2, S_MUL = 3'd3, S_DOV = 3'd4;
 
-    reg [1:0]  state;
+    reg [2:0]  state;
+    reg        dovr;    // the division overflows (registered: decided in S_DOV)
     reg [15:0] rem;     // partial remainder
     reg [15:0] quo;     // dividend low bits shifting out, quotient bits shifting in
     reg [15:0] dv;      // divisor magnitude
@@ -103,6 +105,7 @@ module muldiv (
             rneg  <= 1'b0;
             prod  <= 32'd0;
             psgn  <= 1'b0;
+            dovr  <= 1'b0;
         end else begin
             case (state)
                 S_IDLE: if (start) begin
@@ -114,20 +117,23 @@ module muldiv (
                         sgn  <= dsgn;
                         qneg <= dhi[15] ^ src[15];
                         rneg <= dhi[15];
-                        if (dov) begin
-                            wr    <= 1'b0;
-                            f     <= 6'b000010;
-                            fmask <= 6'b000010;
-                            done  <= 1'b1;
-                        end else begin
-                            rem   <= nmag[31:16];
-                            quo   <= nmag[15:0];
-                            dv    <= dmag;
-                            cnt   <= 4'd15;
-                            state <= S_DIV;
-                        end
+                        dovr <= dov;
+                        rem  <= nmag[31:16];
+                        quo  <= nmag[15:0];
+                        dv   <= dmag;
+                        cnt  <= 4'd15;
+                        state <= S_DOV;
                     end
                 end
+                S_DOV:                              // overflow: ST4 only, no result
+                    if (dovr) begin
+                        wr    <= 1'b0;
+                        f     <= 6'b000010;
+                        fmask <= 6'b000010;
+                        done  <= 1'b1;
+                        state <= S_IDLE;
+                    end else
+                        state <= S_DIV;
                 S_DIV: begin
                     rem <= ge ? tsub[15:0] : t[15:0];
                     quo <= {quo[14:0], ge};

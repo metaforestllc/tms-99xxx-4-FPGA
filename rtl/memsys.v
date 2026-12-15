@@ -24,11 +24,9 @@
 // Internal memory (MEM_KB != 0, spec §9.2): main memory is MEM_KB KB of
 // block RAM at physical 0 instead of the SRAM; addresses from MEM_KB KB up
 // are no memory (TILINE timeout), so V6 sizes it as usual. A write takes
-// 2 clocks (M_IDLE, then M_B1 writes and acknowledges), a read 3 (M_IDLE,
-// M_B0 addresses the RAM, M_B1 acknowledges with its output). Reading in
-// M_IDLE straight from the mapper's address saved a clock but missed timing
-// at 192 KB. The workspace cache is left out: it could not be
-// faster.
+// 2 clocks (M_IDLE, then M_ACC writes and acknowledges), a read 3 (M_IDLE,
+// M_ACC addresses the RAM, M_B1 acknowledges with its output). The
+// workspace cache is left out: it could not be faster.
 //
 // Workspace cache (Claude's design, spec §9.1): a direct-mapped,
 // write-through cache of SRAM words, 2^WSC_AW entries, tagged by physical
@@ -39,17 +37,28 @@
 // address. Every write still goes to the SRAM, so the SRAM is always current:
 // a change of WP or of the map needs nothing, and reads other than WS reads
 // go to the SRAM as before. A WS read looks in the cache one clock after it
-// is accepted (M_LOOK): a hit completes from the cache, a miss goes on to the
-// SRAM one clock later than without the cache. WSC_EN = 0 leaves the cache
-// out.
+// is accepted (in M_ACC): a hit completes from the cache, a miss goes on to
+// the SRAM one clock later than without the cache. WSC_EN = 0 leaves the
+// cache out.
 //
-// Completion: m_ack (x_ack) is high for one clock, in M_DONE, or in the
-// state whose data is ready (M_B1; M_SRAM with the SRAM's ack; M_LOOK on a
-// hit), which then returns to M_IDLE. Read data comes with it (m_rdata is
-// combinational from that source).
+// Decode (for a faster clock, docs/tomorrow.md): M_IDLE only registers the
+// request: the address from the mapper (pa), its mapping error (perr), the
+// data. Everything after decodes from those registers in M_ACC, the clock
+// after, which also starts the access: the SRAM wrapper and the device
+// window see their request in M_ACC, the block RAM and boot ROM read from
+// the registered address, and a WS read looks in the cache. So the mapper's
+// adder and limit compare end at registers, and no access takes a clock more
+// than when M_IDLE decoded them.
 //
-// A mapping error (perr) completes at once with m_err and no access.
-// m_err and m_tlto are valid with m_ack; x_tlto with x_ack.
+// Completion: m_ack (x_ack) is high for one clock, in the state whose data
+// is ready (M_ACC for a mapping error, no memory, a ROM write, a block RAM
+// write or a cache hit; M_B1; M_SRAM with the SRAM's ack; M_ROM; M_DONE
+// after a device), which then returns to M_IDLE. Read data comes with it
+// (m_rdata is combinational from that source).
+//
+// A mapping error (perr) completes in M_ACC with m_err and no access.
+// m_err and m_tlto are valid with m_ack; x_tlto with x_ack. tl_timeout is
+// high with the m_ack of a TILINE timeout.
 // Handshakes as spec §4.1: req held until ack, a one-cycle pulse, and
 // dropped in the cycle after. The same holds on the d_* port.
 
@@ -74,9 +83,9 @@ module memsys #(
     input  wire        perr,
     output reg  [15:0] m_rdata,
     output wire        m_ack,
-    output reg         m_err,
-    output reg         m_tlto,
-    output reg         tl_timeout,
+    output wire        m_err,
+    output wire        m_tlto,
+    output wire        tl_timeout,
     // DMA master (physical)
     input  wire        x_req,
     input  wire        x_we,
@@ -107,13 +116,12 @@ module memsys #(
     output wire        wc_hitp
 );
 
-    localparam [3:0] M_IDLE = 4'd0, M_SRAM = 4'd1, M_ROM0 = 4'd2, M_ROM = 4'd3,
-                     M_DEV  = 4'd4, M_DONE = 4'd5, M_LOOK = 4'd6, M_B0 = 4'd7,
-                     M_B1   = 4'd8;
+    localparam [2:0] M_IDLE = 3'd0, M_ACC = 3'd1, M_SRAM = 3'd2, M_ROM = 3'd3,
+                     M_DEV  = 3'd4, M_DONE = 3'd5, M_B1 = 3'd6;
     localparam integer WSC_ON = (WSC_EN != 0 && MEM_KB == 0) ? 1 : 0;
     localparam integer MEM_W  = (MEM_KB == 0) ? 1 : MEM_KB * 512;   // words
 
-    reg  [3:0]  state;
+    reg  [2:0]  state;
     reg         own;                    // 0 core, 1 DMA
     /* verilator lint_off UNUSEDSIGNAL */
     reg  [20:1] ra;                     // bits 20-19 only decoded before latching
@@ -121,16 +129,24 @@ module memsys #(
     reg         rwe;
     reg  [15:0] rwd;
     reg  [15:0] rdata;
-    reg         nomem;                  // TILINE timeout for this access
+    reg         rerr;                   // the core's mapping error for this access
+    reg         dnomem;                 // the device window did not answer
     reg         locked;                 // core interlocked pair in progress
     reg         rws;                    // this access is the core's WS access
 
     wire        take_x  = x_req && !locked;
     wire [20:1] sel_a   = take_x ? x_pa[20:1] : pa[20:1];
-    wire        is_main = (MEM_KB == 0) ? (sel_a[20:19] == 2'b00) : ({12'd0, sel_a} < MEM_W);
-    wire        is_rom  = (sel_a[20:10] == 11'h7FF);
-    wire        is_dev  = (sel_a[20:10] == 11'h7FE);
     wire        sel_we  = take_x ? x_we : m_we;
+
+    // decode of the registered request (M_ACC)
+    wire        acc     = (state == M_ACC);
+    wire        is_main = (MEM_KB == 0) ? (ra[20:19] == 2'b00) : ({12'd0, ra} < MEM_W);
+    wire        is_rom  = (ra[20:10] == 11'h7FF);
+    wire        is_dev  = (ra[20:10] == 11'h7FE);
+    wire        a_ok    = acc && !rerr;
+    wire        a_main  = a_ok && is_main;
+    wire        a_nomem = a_ok && !is_main && !is_rom && !is_dev;
+    wire        a_look  = a_main && (WSC_ON != 0) && rws && !rwe;  // WS read: the cache first
 
     // ---------------- boot ROM (block RAM, registered read) ----------------
     reg [15:0] rom [0:511];
@@ -161,9 +177,9 @@ module memsys #(
         integer k;
         initial for (k = 0; k < MEM_W; k = k + 1) bram[k] = 16'h0000;   // as the FPGA powers up
         // simple dual port, both from the registered address: a write is
-        // done in M_B1, a read is addressed in M_B0 and its data acknowledged
-        // in M_B1 (the mapper does not reach the RAM in the clock it decodes)
-        wire b_wr = (state == M_B1) && rwe;
+        // done in M_ACC; a read is addressed in M_ACC and its data
+        // acknowledged in M_B1
+        wire b_wr = a_main && rwe;
         always @(posedge clk) begin
             if (b_wr) bram[ra[MEM_AW:1]] <= rwd;
             q <= bram[ra[MEM_AW:1]];
@@ -178,7 +194,7 @@ module memsys #(
     wire        s_ack;
     sram16 #(.WAIT(SRAM_WAIT)) u_sram (
         .clk(clk), .rst(rst),
-        .req(state == M_SRAM), .we(rwe), .be(2'b11), .wa(ra[18:1]), .wd(rwd),
+        .req((state == M_SRAM) || (a_main && !a_look)), .we(rwe), .be(2'b11), .wa(ra[18:1]), .wd(rwd),
         .rd(s_rd), .ack(s_ack),
         .sa(sram_a), .sd_o(sram_d_o), .sd_i(sram_d_i), .sd_oe(sram_d_oe),
         .ce_n(sram_ce_n), .oe_n(sram_oe_n), .we_n(sram_we_n));
@@ -197,29 +213,37 @@ module memsys #(
                                 ((!own && rws) || (rwe && wc_hit));
     wire [15:0]        wc_d   = rwe ? rwd : s_rd;
     always @(posedge clk) if (wc_we) wc[wi] <= {ra[18:WSC_AW+1], wc_d};
-    assign wc_hitp = (state == M_LOOK) && wc_hit;
+    wire               a_hit  = a_look && wc_hit;
+    assign wc_hitp = a_hit;
 
     // ---------------- device window ----------------
-    assign d_req   = (state == M_DEV);
+    assign d_req   = (state == M_DEV) || (a_ok && is_dev);    // d_ack comes a clock later at the soonest
     assign d_we    = rwe;
     assign d_wa    = ra[9:1];
     assign d_wdata = rwd;
 
     // ---------------- completions ----------------
-    wire   fin     = (state == M_DONE) || (state == M_B1) ||
-                     (state == M_SRAM && s_ack) || (state == M_LOOK && wc_hit);
+    wire   a_fin   = (acc && rerr) || a_nomem || a_hit ||
+                     (a_ok && is_rom && rwe) ||                 // ROM writes dropped
+                     ((MEM_KB != 0) && a_main && rwe);          // block RAM write
+    wire   fin     = a_fin || (state == M_DONE) || (state == M_B1) || (state == M_ROM) ||
+                     (state == M_SRAM && s_ack);
     wire [15:0] fin_d = (state == M_B1)   ? bram_q :
                         (state == M_SRAM) ? s_rd :
-                        (state == M_LOOK) ? wc_q[15:0] : rdata;
+                        (state == M_ROM)  ? rom_q :
+                        acc ? (a_hit ? wc_q[15:0] : 16'h0000) : rdata;
+    wire   tlto    = a_nomem || ((state == M_DONE) && dnomem);
     assign m_ack   = fin && !own;
     assign x_ack   = fin && own;
     assign x_rdata = fin_d;
-    assign x_tlto  = nomem;
+    assign x_tlto  = tlto;
+    assign m_err   = rerr;
+    assign m_tlto  = tlto;
+    assign tl_timeout = m_ack && tlto;
 
     always @(*) m_rdata = fin_d;
 
     always @(posedge clk) begin
-        tl_timeout <= 1'b0;
         if (rst) begin
             state  <= M_IDLE;
             own    <= 1'b0;
@@ -227,9 +251,8 @@ module memsys #(
             rwe    <= 1'b0;
             rwd    <= 16'h0000;
             rdata  <= 16'h0000;
-            m_err  <= 1'b0;
-            m_tlto <= 1'b0;
-            nomem  <= 1'b0;
+            rerr   <= 1'b0;
+            dnomem <= 1'b0;
             locked <= 1'b0;
             rws    <= 1'b0;
             wv     <= {WSC_N{1'b0}};
@@ -241,50 +264,28 @@ module memsys #(
                     ra     <= sel_a;
                     rwe    <= sel_we;
                     rwd    <= take_x ? x_wdata : m_wdata;
-                    rdata  <= 16'h0000;
-                    m_err  <= 1'b0;
-                    m_tlto <= 1'b0;
-                    nomem  <= 1'b0;
+                    rerr   <= !take_x && perr;
+                    dnomem <= 1'b0;
                     rws    <= !take_x && m_ws;
                     if (!take_x) locked <= m_lock;
-                    if (!take_x && perr) begin
-                        m_err <= 1'b1;
-                        state <= M_DONE;
-                    end else if (is_main)
-                        state <= (MEM_KB != 0) ? (sel_we ? M_B1 : M_B0) :
-                                 (WSC_ON != 0 && !take_x && m_ws && !m_we) ? M_LOOK : M_SRAM;
+                    state  <= M_ACC;
+                end
+                M_ACC:
+                    if (a_fin)
+                        state <= M_IDLE;
+                    else if (a_main)                    // not a hit, not a block RAM write
+                        state <= (MEM_KB != 0) ? M_B1 : M_SRAM;
                     else if (is_rom)
-                        state <= sel_we ? M_DONE : M_ROM0;  // ROM writes dropped
-                    else if (is_dev)
-                        state <= M_DEV;
-                    else begin
-                        nomem <= 1'b1;
-                        state <= M_DONE;
-                        if (!take_x) begin
-                            tl_timeout <= 1'b1;
-                            m_tlto     <= 1'b1;
-                        end
-                    end
-                end
+                        state <= M_ROM;                 // rom_q follows ra
+                    else
+                        state <= M_DEV;                 // is_dev: d_req is up
                 M_SRAM: if (s_ack) state <= M_IDLE;     // acknowledged with s_rd
-                M_LOOK: state <= wc_hit ? M_IDLE : M_SRAM;   // WS read: the cache, else the SRAM
-                M_B0:   state <= M_B1;                  // block RAM read: bram_q follows ra
-                M_B1:   state <= M_IDLE;                // block RAM: acknowledged (with bram_q)
-                M_ROM0: state <= M_ROM;             // rom_q follows ra
-                M_ROM: begin
-                    rdata <= rom_q;
-                    state <= M_DONE;
-                end
+                M_B1:   state <= M_IDLE;                // block RAM read: acknowledged with bram_q
+                M_ROM:  state <= M_IDLE;                // acknowledged with rom_q
                 M_DEV: if (d_ack) begin
-                    rdata <= d_nodev ? 16'h0000 : d_rdata;
-                    state <= M_DONE;
-                    if (d_nodev) begin
-                        nomem <= 1'b1;
-                        if (!own) begin
-                            tl_timeout <= 1'b1;
-                            m_tlto     <= 1'b1;
-                        end
-                    end
+                    rdata  <= d_nodev ? 16'h0000 : d_rdata;
+                    dnomem <= d_nodev;
+                    state  <= M_DONE;
                 end
                 M_DONE:  state <= M_IDLE;
                 default: state <= M_IDLE;

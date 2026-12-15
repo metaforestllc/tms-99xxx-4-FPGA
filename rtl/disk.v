@@ -133,9 +133,18 @@ module disk (
     reg [15:0] wbuf;                        // write: next word for the block
     reg        wbuf_ok;
 
-    // block number and the store-registers words
-    wire [15:0] trk   = cyl * g_heads + {10'd0, head};
-    wire [23:0] lba   = trk * g_spt + {16'd0, sect};
+    // block number, pipelined in two registers (a faster clock,
+    // docs/tomorrow.md): lba is right two clocks after cyl, head or sect
+    // change, so S_SEC waits for lwait to run out
+    reg  [15:0] trk;
+    reg  [23:0] lba;
+    reg  [1:0]  lwait;
+    always @(posedge clk) begin
+        trk <= cyl * g_heads + {10'd0, head};
+        lba <= trk * g_spt + {16'd0, sect};
+    end
+
+    // the store-registers words
     wire [10:0] slen  = 11'd288 + {1'b0, g_ovh};
     wire [18:0] wtrk  = g_spt * slen;
     /* verilator lint_off UNUSEDSIGNAL */
@@ -184,7 +193,7 @@ module disk (
             cmd <= 3'd0; tih <= 1'b0; cyl <= 11'd0; head <= 6'd0; sect <= 8'd0;
             addr <= 21'd0; left <= 17'd0; wi <= 8'd0;
             w0n <= 16'h0000; w7n <= 16'h0000; normal <= 1'b1; ri <= 2'd0;
-            wbuf <= 16'h0000; wbuf_ok <= 1'b0;
+            wbuf <= 16'h0000; wbuf_ok <= 1'b0; lwait <= 2'd0;
         end else begin
             // ---------------- CPU register access ----------------
             if (d_req && !d_ack) begin
@@ -248,7 +257,8 @@ module disk (
                     end else if (cmd == C_RUFMT)
                         st <= S_REGS;
                     else if ((cmd == C_READ || cmd == C_WRITE) && left != 17'd0)
-                        st <= S_SEC;
+                        st    <= S_SEC;
+                        lwait <= 2'd2;
                 end
 
                 // store registers / read unformatted: up to three words by DMA
@@ -263,8 +273,10 @@ module disk (
                         st      <= S_DMA;
                     end
 
-                // open a block
-                S_SEC: begin
+                // open a block, once lba has caught up
+                S_SEC: if (lwait != 2'd0)
+                    lwait <= lwait - 2'd1;
+                else begin
                     b_req    <= 1'b1;
                     b_we     <= (cmd == C_WRITE);
                     b_lba    <= {8'd0, lba};
@@ -374,7 +386,8 @@ module disk (
                                 head <= head + 6'd1;
                         end else
                             sect <= sect + 8'd1;
-                        st <= S_SEC;
+                        st    <= S_SEC;
+                        lwait <= 2'd2;
                     end
 
                 S_DONE: begin
