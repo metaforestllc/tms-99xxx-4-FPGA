@@ -98,7 +98,7 @@ Things parked on purpose, to pick up when they start to matter. Newest at the bo
   - Whether the core ID word at >7FC0 should also carry the active code.
   - Whether a restart should load per-personality defaults for the per-conflict bits (`CRUIN990` and later ones), and whether software may then still override them one by one. Not needed while only the 990 personalities exist: they all want 0.
   - Device maps for the 99105A and 99110A codes, and the disk's placement there (decision 31's question).
-  - `tms99k_top` accepts only code 0 (`PERS_OK` = >01) until the /12 instruction set exists. With code 1 accepted, the board could already run a /12-configured OS whose code stays in the 10A set, on the EIA console.
+  - `tms99k_top` accepts only code 0 (`PERS_OK` = >01) in the normal build. The board's x12 step accepts codes 0, 1 and 2 (`PERS_OK` = >07, `ISA12` = 1) and runs V6 990/12 and V6 990/10 (spec §17.24, §17.25).
 
 - **First BIOS, open points** (parked 2026-12-15, from §14 step 10; Claude's notes; spec §10.8, `bios/README.md`).
   - Recovery: a hard reset always shows the setup window, but with the delay set to 0 the only way into setup is a fresh settings record. A recovery key at any delay (or a held button) is still to do.

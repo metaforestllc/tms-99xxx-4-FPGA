@@ -24,6 +24,8 @@ and can ask for a disk and leave out the trace comparison:
     * MODEL 12             990/12 test (decision 66): asm990 and sim990 -m 12,
                            the ROM padded to the 8 KB sim990 loads, and the
                            RTL started in personality code 1 (+pers=1)
+    * MODEL 10             990/10 test: asm990 and sim990 -m 10, the RTL
+                           started in personality code 2 (+pers=2)
 Known, accepted differences from sim990 (spec §13.4) are not filtered yet:
 tests avoid them.
 
@@ -68,6 +70,9 @@ def build_rom(asm, out, model="10A"):
         # first 1 KB of it.
         open(rom, "wb").write(data + bytes(8192 - len(data)))
     return rom, hexf, wp, pc
+
+
+PERS = {"12": 1, "10": 2}      # MODEL -> personality code at the hard reset
 
 
 def model_of(asm):
@@ -149,8 +154,8 @@ def run_rtl(vvp, hexf, out, lo, words, disk=None, model="10A"):
             "+dumplo=%04X" % lo, "+dumpwords=%d" % words]
     if disk:
         args.append("+disk=" + disk)
-    if model == "12":
-        args.append("+pers=1")
+    if model in PERS:
+        args.append("+pers=%d" % PERS[model])
     r = subprocess.run(args, capture_output=True, text=True)
     open(os.path.join(out, "rtl.log"), "w").write(r.stdout + r.stderr)
     rows = []

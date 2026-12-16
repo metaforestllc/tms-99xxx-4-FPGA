@@ -193,6 +193,8 @@ Opcode values are TI's; ranges show the format. Verified against sim990's decode
 
 Privileged (set A/B tags in the Asm Ref): CKON, CKOF, IDLE, LIMI, LMF, LDS, LDD, LREX, RSET; LST and RTWP partially (§6.5); CRU instructions by address (§7.2).
 
+Set B (BIND, DIVS, MPYS, LST, LWP; Asm Ref §3.5.3: 10A, /12 and S300, not the 990/10) runs in personality codes 0 and 1. Under code 2, the 990/10, the core's input `isa10` is high and set B takes the illegal-opcode error (§6.3), as on a 990/10 and as sim990 `-m 10` does. Tested by `sw/core/t_10ill.asm` against sim990 `-m 10`.
+
 ### 6.2 Addressing
 
 Ts/Td modes 0 register, 1 indirect, 2 symbolic/indexed (index register 0 = symbolic), 3 indirect autoincrement (+1 for byte, +2 for word instructions). Operand address words are fetched with `m_kind` = IOP; instruction words with IAQ; source and destination operands with SOP and DOP; register accesses with WS. Effective-address evaluation, operand reads and the destination write follow Asm Ref §2; byte operands in registers are the left byte.
@@ -732,7 +734,7 @@ After RTL 1 (decision 64; the steps are numbered on from RTL 1's):
 
 ## 15. Out of scope for RTL 1 (interfaces must not preclude them)
 
-The external bus of `external-bus.md` (decision 50: not on the RTL 1 platform); 99000 personalities; the 990/10 and 990/12 instruction sets (their codes, device maps and CPU IDs are in, §14 step 9); 990/12 extended instructions and floating point (decision 35 parameter groups); Macrostore, MID RAM and its load port (decision 34); the 990/12-style write-back workspace cache (RTL 1 has the write-through one of §9.1); prefetch; HOLD/HOLDA and snooping (decisions 39, 45, 46 beyond keeping the ABS pair adjacent); external CRU cycles; sidecar SRAM (decision 49); debug empty-cycle flag; debug unit and breakpoint register; BIOS stages 0/1 and SPI flash (decision 42; RTL 1 uses `boot10a`); USB beyond the Cmod A7's USB-UART; the 10A map chip registers at parallel CRU >9F80; mapper options (decisions 36–37); the TPCS window in 99000 personalities; watchdog; block-move DMA; 9902 modem control beyond the 10A latch.
+The external bus of `external-bus.md` (decision 50: not on the RTL 1 platform); 99000 personalities; 990/12 floating point (the rest of the /12 set and the 990/10 set have been brought in: §14 step 11, §17.23–§17.25); Macrostore, MID RAM and its load port (decision 34); the 990/12-style write-back workspace cache (RTL 1 has the write-through one of §9.1); prefetch; HOLD/HOLDA and snooping (decisions 39, 45, 46 beyond keeping the ABS pair adjacent); external CRU cycles; sidecar SRAM (decision 49); debug empty-cycle flag; debug unit and breakpoint register; BIOS stages 0/1 and SPI flash (decision 42; RTL 1 uses `boot10a`); USB beyond the Cmod A7's USB-UART; the 10A map chip registers at parallel CRU >9F80; mapper options (decisions 36–37); the TPCS window in 99000 personalities; watchdog; block-move DMA; 9902 modem control beyond the 10A latch.
 
 ## 16. Open items collected
 
@@ -1293,3 +1295,29 @@ The V6 Unix 1.3.1 kernel built for the 990/12 (`MODEL=TI990_12 CONSOLE=TTYEIA`: 
 - **System top, `make top-bios12`** (new): `tb_top` takes `ISA12` and `PERS_OK` (defaults 0 and >01, as before), built like the board's x12 step. The console types CR, `1`, `1`, CR, CR, `B` into the BIOS (entry 1 becomes the 990/12 from the SD card, then boot), and V6 990/12 reaches `Year:` over the pins in 119,676,468 clocks: 256 card reads, no card or UART faults. `top_rtl.py` has a new option `--keys`.
 - **Board, 80 MHz x12 bitstream over JTAG** (2026-12-16): the /12 image written to the card with `tools/sdimg.py` (verified). In the BIOS, entry 1 was set to the 990/12 (not saved to the flash) and booted. V6 990/12 answered the date prompts and the login, and all nine smoke steps passed (`ls`, `date`, `cc`, `hello`, `make`, `romans`, `ps`, `sync`). `uname -a` printed `Unix V6 1.3.1 TI-990/12 990/12`. The bitstream predates the `eia.v` fix above; input was typed one character every 20 ms, so nothing was typed ahead. A first try after the card was put back and btn0 pressed stayed silent after the BIOS's `Boot 1` line. After a JTAG reload, the same steps booted, so this looks like a card start-up problem after reinsertion (cause not found; the README's SPI-mode note doesn't apply to a 4-bit-only history).
 
+
+### 17.25 The 990/10 personality, and the 10A build back at 120 MHz (2026-12-16)
+
+Personality code 2 (the 990/10: EIA console at CRU >0000 level 6, CPU ID >0000; §10.4) now also has the 990/10 instruction set. V6 Unix built for the 990/10 runs on it in sim990, on the RTL and on the board. The work is Claude's; nothing here is a new user decision.
+
+| File | Change |
+|---|---|
+| `rtl/core.v` | Input `isa10` (`tms99k_top` and `tb_core` drive it with `pers == 2`): set B (BIND, DIVS, MPYS, LST, LWP; Asm Ref §3.5.3, the 10A, /12 and S300 only) takes the illegal-opcode error, as sim990 gates it with `model < 11`. The 990/12 states (`core12.vh`) moved under the state case's `default`, inside `if (ISA12 != 0)` |
+| `rtl/mapper.v` | Parameter `PHYS` (default 1; the tops pass `ISA12`): map code 3 (a physical address, SLSP) exists only with `PHYS` = 1 |
+| `sw/core/t_10ill.asm` (new) | MODEL 10: each set-B instruction, STPC and LIM trap with error >2000 and the saved PC on the next instruction; STST, STWP, MPY and DIV still work |
+| `sim/core_diff.py`, `sim/rtl_expect.py` | `MODEL 10` runs the RTL at personality 2 (`+pers=2`), `MODEL 12` at 1 |
+| `tools/setup-toolchain.sh` | `--v6` also builds the /10 image: a separate copy of the tree and a separate compiler and library install (`~/ti990/cc99-10`), since the runtime library depends on the model (`crt/idiv.s` uses DIVS and `libc/syscall/seek.s` MPYS when `EIS` = 1, which it is for the 10A and /12). Writes `~/ti990/v6/v6unix10.dsk`, `unix10.map` and `v6-10-min.cfg` |
+| `board/cmoda7/build.tcl` | The x12 step accepts codes 0, 1 and 2 (`PERS_OK` = >07). After routing, a build that misses timing gets one `phys_opt_design -directive AggressiveExplore` pass |
+| `sim/Makefile` | `tb_top_x12` accepts codes 0–2; new target `top-bios10` (BIOS keys CR `1` `2` CR CR `B`, the /10 image) |
+
+**The 10A build at 120 MHz.** Retimed for this step as §17.23 asked, the normal build (`ISA12` = 0) missed 120 MHz by 0.534 ns at 7,820 LUTs, against 5,393 before the /12 work. As plain case items, the /12 states stayed in the netlist: synthesis can't tell that the state register never takes their values. Under the constant test they go: 5,389 LUTs after synthesis, slack −0.237 ns. The worst path then ran from the map file select through the mapper's map code 3 into memsys's overlay decode (`rovl`); `PHYS` = 0 took it to −0.019 ns on one path, and the post-route pass to **+0.155 ns** (5,387 LUTs, 3,062 registers; the core 2,287 LUTs). The x12 build at 80 MHz with codes 0–2: **+0.620 ns**, 10,218 LUTs (49%), 4,060 registers.
+
+Results:
+
+- **`t_10ill`** matches `sim990 -m 10` (74 instructions) at both SRAM speeds. Running it at personality 0 instead makes it differ.
+- **sim990 reference:** `v6unix10.dsk` under `sim990 -m 10` with `boot10a` passes all nine steps of `v6smoke.py`.
+- **RTL, M4 with `--pers 2`** (Verilator, fast SRAM): PASS, 94,361,115 instructions in 3,172,019,393 cycles. The run boots, logs in, checks `ls`, `date`, `cc` and `hello`, then `make` builds `hello` and `romans` and `romans` prints `2014 + 3 = 2017`; `ps` and `sync` end it.
+- **Regression:** all passes. Lint is clean, also with `ISA12` = 1. The 10 unit tests pass. The 24 sim990 tests match in Icarus and Verilator, each at both SRAM speeds (96), and the 14 RTL-only tests pass in the same four ways (56). M2 privtest passes (Icarus and Verilator), M3 passes, and so do the `sdimg` checks and `top`. The 4 BIOS tests pass. `top-date`, `top-bios`, `top-bios12` and `top-bios10` each boot V6 to `Year:` over the pins.
+- **Board, 80 MHz x12 bitstream over JTAG:** the /10 image written to its own card with `tools/sdimg.py`; entry 1 set to the 990/10 in the BIOS (not saved) and booted. The BIOS lists `990/10A  990/12   990/10`. The date answers and a 62-character line were sent each in one burst, typed ahead: all arrived (the `eia.v` fix of §17.24 on the board). All nine smoke steps passed; `uname -a` printed `Unix V6 1.3.1 TI-990 990/10`.
+- **Board, 120 MHz 10A bitstream over JTAG**, on the 10A card: the same steps pass, `uname -a` printed `Unix V6 1.3.1 TI-990/10A 990/10A`. `make` printed nothing at first because `hello` and `romans` were already built on that card; after touching the sources it rebuilt both. At the user's request it was then written to the configuration flash (`build.sh flash 120`, verified), replacing the 2026-12-15 120 MHz build, and the board started from it to `Year:` (decision 62: the flash holds the normal build; decision 65: not the BIOS build).
+- **The silent boots of §17.24:** not reproduced. The later silences today had other causes: a card holding an image for another personality (each image prints only on its own personality's console), and a card write that went to a file named `/dev/sdX` instead of the card (LED 2 then blinks slowly: card started, no valid volume header).

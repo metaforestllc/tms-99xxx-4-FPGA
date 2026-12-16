@@ -11,6 +11,7 @@ Each test ends with IDLE at mask 0 and carries comment lines:
   * PLUSARGS +arg ...       extra testbench plusargs (optional)
   * MODEL 12                assemble for the 990/12 and start in personality
                             code 1 (+pers=1), as in core_diff.py
+  * MODEL 10                the 990/10, personality code 2 (+pers=2)
   * CONIN text              console input (C escapes such as \r \n)
   * CONOUT text             expected console output, all of it
 Labels resolve from the assembler listing's symbol table.
@@ -20,7 +21,7 @@ import os, re, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from core_diff import build_rom, dump_spec, model_of, simcmd  # noqa: E402
+from core_diff import PERS, build_rom, dump_spec, model_of, simcmd  # noqa: E402
 
 
 def symbols(lst):
@@ -59,7 +60,7 @@ def run(asm, vvp):
     rom, hexf, wp, pc = build_rom(asm, out, model)
     syms = symbols(os.path.join(out, name + ".lst"))
     dumpf = os.path.join(out, "rtl.dump")
-    extra = ["+pers=1"] if model == "12" else []
+    extra = ["+pers=%d" % PERS[model]] if model in PERS else []
     conout_want = None
     conout = os.path.join(out, "conout.txt")
     for line in open(asm):

@@ -4,6 +4,7 @@
 #   tools/setup-toolchain.sh          asm990, lnk990, sim990 + the boot10a ROM and the BIOS
 #   tools/setup-toolchain.sh --v6     also V6 Unix 1.3.1 for the 990/10A + TMS9902, and its
 #                                     990/12 + TTY/EIA build (v6unix12.dsk, personality 1)
+#                                     and 990/10 + TTY/EIA build (v6unix10.dsk, personality 2)
 #                                     (cross C compiler, patched kernel, disk image)
 #
 # Installs into $TI990_HOME (default ~/ti990):
@@ -128,6 +129,31 @@ if [ $WANT_V6 = 1 ]; then
     printf 'a ce >0000 6 TTY\na d0 >F800 13 %s/v6/v6unix12.dsk\nbr d0\n' "$H" > "$H/v6/v6-12-min.cfg"
     echo "V6 /12 disk: $H/v6/v6unix12.dsk"
     echo "Smoke test: SIM990=$H/bin/sim990 python3 $REPO/boot10a/tools/v6smoke.py 12 $H/v6/boot10a-8k.rom $H/v6/v6-12-min.cfg"
+
+    echo "== V6 Unix 1.3.1 (TI990, TTY/EIA console), for personality 2"
+    # The 990/10 lacks set B (BIND DIVS MPYS LST LWP). The runtime library
+    # uses DIVS and MPYS when EIS = 1 (the 10A and /12 build), so the /10
+    # needs its own: a clean copy of the tree, built with MODEL=TI990 into
+    # $H/cc99-10 (the cc driver finds its passes and libraries relative to
+    # its own bin directory), all user programs relinked.
+    cd "$H/src"
+    I="$H/cc99-10"
+    rm -rf "$V6DIR-10" "$I"; cp -a "$V6DIR" "$V6DIR-10"
+    cd "$V6DIR-10"
+    make clean >/dev/null 2>&1 || true
+    mkdir -p "$I/bin"
+    cp "$H/bin/asm990" "$H/bin/lnk990" "$I/bin/"
+    M="MODEL=TI990 CONSOLE=TTYEIA INSTDIR=$I"
+    PATH="$I/bin:$PATH" make -C host makedirs INSTDIR="$I"
+    PATH="$I/bin:$PATH" make -C host tools tools-inst "TOOLS=cc user/yacc cpp ccom c2 as binutils libc/include fsutil" "CC_CFLAGS=-DUNIX -DLINUX" "CC=gcc -fcommon -w" INSTDIR="$I"
+    PATH="$I/bin:$PATH" make rtl rtl-inst "CC_CFLAGS=-DUNIX -DLINUX" $M
+    PATH="$I/bin:$PATH" make -C host/user/lex all install "CC_CFLAGS=-DUNIX -DLINUX" "CC=gcc -fcommon -w" INSTDIR="$I"
+    PATH="$I/bin:$PATH" make os usr dsk "CC_CFLAGS=-DUNIX -DLINUX" $M
+    cp user/dsk/v6unix.dsk "$H/v6/v6unix10.dsk"
+    cp v6/unix.map "$H/v6/unix10.map"
+    printf 'a ce >0000 6 TTY\na d0 >F800 13 %s/v6/v6unix10.dsk\nbr d0\n' "$H" > "$H/v6/v6-10-min.cfg"
+    echo "V6 /10 disk: $H/v6/v6unix10.dsk"
+    echo "Smoke test: SIM990=$H/bin/sim990 python3 $REPO/boot10a/tools/v6smoke.py 10 $REPO/boot10a/boot10a.rom $H/v6/v6-10-min.cfg"
 fi
 
 echo "== done. Add to PATH:  export PATH=\"$H/bin:\$PATH\""

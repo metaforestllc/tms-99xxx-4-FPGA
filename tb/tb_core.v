@@ -101,7 +101,7 @@ module tb_core #(
         .irq_lvl(irq_lvl), .irq_pend(irq_pend), .nmi_pend(nmi_pend),
         .irq_ack(irq_ack), .irq_ack_lvl(irq_ack_lvl), .nmi_ack(nmi_ack), .restart(restart), .err_irq(err_irq),
         .err_privop(err_privop), .err_illop(err_illop), .err_map(err_map), .err_af(err_af), .err_so(err_so),
-        .meta_cruin990(metareg[0]), .isa12(pers == 3'd1),
+        .meta_cruin990(metareg[0]), .isa12(pers == 3'd1), .isa10(pers == 3'd2),
         .ml_we(ml_we), .ml_idx(ml_idx), .ml_data(ml_data), .ml_commit(ml_commit),
         .ml_file(ml_file), .idle(idle),
         .dbg_start(dbg_start), .dbg_retire(dbg_retire), .dbg_pc(dbg_pc), .dbg_ir(dbg_ir),
@@ -114,7 +114,7 @@ module tb_core #(
     wire        map_en;
     wire [15:0] map_rd;
 
-    mapper u_map (
+    mapper #(.PHYS(ISA12)) u_map (
         .clk(clk), .rst(rst), .la(m_la), .mf(m_map), .ph(m_ph), .pa(pa), .err(perr), .tpcs(tpcs),
         .men_we(men_we), .men_d(men_d), .map_en(map_en),
         .ld_we(ml_we), .ld_idx(ml_idx), .ld_data(ml_data),
@@ -126,7 +126,7 @@ module tb_core #(
     wire [20:0] sh_pa;
     wire        sh_err, sh_tpcs;
     wire [15:0] sh_rd;
-    mapper u_shadow (
+    mapper #(.PHYS(ISA12)) u_shadow (
         .clk(clk), .rst(rst), .la(sh_la), .mf({1'b0, dbg_st[7]}), .ph(5'd0), .pa(sh_pa), .err(sh_err),
         .tpcs(sh_tpcs), .men_we(men_we), .men_d(men_d), .map_en(),
         .ld_we(ml_we), .ld_idx(ml_idx), .ld_data(ml_data),

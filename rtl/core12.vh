@@ -1,5 +1,6 @@
 // core12.vh - 990/12 instruction states of core.v (decision 66, spec §6.9).
-// Included inside the core's state case: each item is a case branch.
+// Included in a case on the core's state under the main case's default,
+// only when ISA12 != 0: each item is a case branch.
 // The decode is in core.v S_DECODE (x12dec); ir2 holds the second word.
 
             // ---------------- second word arrived ----------------

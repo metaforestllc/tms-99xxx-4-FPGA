@@ -27,7 +27,7 @@ This repo was exported on 2026-12-11 from the claude.ai Project "TMS99105A in a 
 | `sim/` | Makefile and test runners. **`sim/README.md`: how to run the tests** |
 | `board/cmoda7/` | Cmod A7 board build (decision 55: Vivado 2022.2 here, `~/settings64.sh`): wrapper, XDC, build and program scripts, netlist simulation. See its `README.md` |
 | `tools/sdimg.py` | SD host tool: writes a sim990 disk image onto a raw SD card in the board's layout (decisions 52, 53), reads it back, verifies |
-| `tools/setup-toolchain.sh` | Rebuilds asm990, lnk990, sim990 into `~/ti990/bin` and the boot ROM; `--v6` also builds the V6 Unix 10A disk image and the 990/12 one (personality 1) |
+| `tools/setup-toolchain.sh` | Rebuilds asm990, lnk990, sim990 into `~/ti990/bin` and the boot ROM; `--v6` also builds the V6 Unix 10A disk image, the 990/12 one (personality 1) and the 990/10 one (personality 2) |
 
 Not in the repo: the TMS99105A data manual PDF (the user has it), the V6 Unix README (in the V6 source tarball), and the 990 manuals on bitsavers (paths in `docs/990-family-reference-findings.md`).
 

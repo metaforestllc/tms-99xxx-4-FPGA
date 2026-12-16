@@ -71,6 +71,9 @@ module core #(
     input  wire        meta_cruin990,
     // personality (§10.4): 990/12 active (code 1)
     input  wire        isa12,
+    // personality (§10.4): 990/10 active (code 2): the set-B instructions
+    // (BIND DIVS MPYS LST LWP; Asm Ref §3.5.3) take the illegal-opcode error
+    input  wire        isa10,
     // mapper load (staging words, then commit)
     output reg         ml_we,
     output reg  [2:0]  ml_idx,
@@ -333,6 +336,7 @@ module core #(
                  .dhi(md_hi), .dlo(md_lo), .busy(md_busy), .done(md_done),
                  .hi(md_rhi), .lo(md_rlo), .wr(md_wr), .f(md_f), .fmask(md_fm));
 
+
     // ------------------------------------------------------------------
     // Helpers
     // ------------------------------------------------------------------
@@ -460,6 +464,7 @@ module core #(
     endfunction
 
     wire       x12_on = (ISA12 != 0) && isa12;   // the 990/12 instruction set is active
+    wire       setb   = !isa10;                  // set B (10A, /12): not on the 990/10
     wire [5:0] x12_ir = x12_on ? x12dec(ir) : X_NONE;
 
     // Multiple-precision engine (core12.vh).
@@ -1082,13 +1087,13 @@ module core #(
                     ea_start(ir[5:4], ir[3:0], 1'b0,
                              lds_cur && ir[9:6] != F6_BLWP && ir[9:6] != F6_B && ir[9:6] != F6_BL,
                              S_F6A);
-                end else if (ir[15:6] == 10'b0000000101) begin   // BIND
+                end else if (setb && ir[15:6] == 10'b0000000101) begin   // BIND
                     cls <= CL_BIND;
                     ea_start(ir[5:4], ir[3:0], 1'b0, lds_cur, S_F6A);
-                end else if (ir[15:6] == 10'b0000000110) begin   // DIVS
+                end else if (setb && ir[15:6] == 10'b0000000110) begin   // DIVS
                     cls <= CL_DIVS;
                     ea_start(ir[5:4], ir[3:0], 1'b0, lds_cur, S_F1S);
-                end else if (ir[15:6] == 10'b0000000111) begin   // MPYS
+                end else if (setb && ir[15:6] == 10'b0000000111) begin   // MPYS
                     cls <= CL_MPYS;
                     ea_start(ir[5:4], ir[3:0], 1'b0, lds_cur, S_F1S);
                 end else if (ir[15:8] == 8'h02) begin       // Format VIII (bit 4 ignored, sim990)
@@ -1131,10 +1136,10 @@ module core #(
                             default: cru_call(1'b1, XI_LREX, 5'd1, 16'h0000, S_CTL2);
                         endcase
                     end
-                end else if (ir[15:4] == 12'h008) begin     // LST
+                end else if (setb && ir[15:4] == 12'h008) begin     // LST
                     cls <= CL_LST;
                     reg_read({1'b0, ir[3:0]}, S_LST1);
-                end else if (ir[15:4] == 12'h009) begin     // LWP
+                end else if (setb && ir[15:4] == 12'h009) begin     // LWP
                     cls <= CL_LWP;
                     reg_read({1'b0, ir[3:0]}, S_LWP1);
                 end else if (x12_ir != X_NONE) begin        // 990/12 (core12.vh)
@@ -1555,9 +1560,18 @@ module core #(
 
             S_ERRW: state <= S_BOUND;
 
+            // The 990/12 states sit under default, inside a constant test,
+            // so a build with ISA12 = 0 has none of their logic: as plain
+            // case items they stay in the netlist, since synthesis can't
+            // tell that the state register never takes their values.
+            default:
+                if (ISA12 != 0) begin
+                    case (state)
 `include "core12.vh"
-
-            default: state <= S_RESET;
+                    default: state <= S_RESET;
+                    endcase
+                end else
+                    state <= S_RESET;
             endcase
         end
     end

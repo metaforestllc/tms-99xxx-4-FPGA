@@ -15,8 +15,10 @@
 //     <= ~L2[15:5], else segment 3 if <= ~L3[15:5], else mapping error.
 //     pa = (Bs << 5) + la, truncated to 21 bits.
 //   mf = 3: a physical address, pa = {ph, la}, no TPCS rule and no error
-//     (the 990/12 SLSP instruction, spec §6.7). Before that use, mf = 3
-//     was never sent and gave a mapping error with mapping on.
+//     (the 990/12 SLSP instruction, spec §6.7), with PHYS = 1. PHYS = 0
+//     (a build without the 990/12 instructions, where the core never sends
+//     mf = 3) leaves this logic out, as it lengthened the memory path at
+//     120 MHz; mf = 3 then has no defined result.
 // The TPCS rule and the limit test follow sim990 3.6.0 (simops.c mapaddr);
 // the bias arithmetic is checked against the Asm Ref example (>1100 with
 // B2 = >188F maps to >0322E0).
@@ -33,7 +35,9 @@
 // Not modelled: the 990/10 mapper's latch registers (sim990 STCR >1FA0
 // selects 6 and 7); V6 doesn't use them.
 
-module mapper (
+module mapper #(
+    parameter PHYS = 1                  // mf = 3 is a physical address (the core's ISA12)
+) (
     input  wire        clk,
     input  wire        rst,
     // translation
@@ -108,7 +112,8 @@ module mapper (
         end
     end
 
-    assign tpcs = (la[15:11] == 5'b11111) && (mf != 2'd3) && (!map_en || mf == 2'd0);
+    wire mf3 = (PHYS != 0) && (mf == 2'd3);
+    assign tpcs = (la[15:11] == 5'b11111) && !mf3 && (!map_en || mf == 2'd0);
 
     // Translation. The file's three limits and biases are picked by a
     // plain 3-way select on mf, not indexed by 3 * mf.
@@ -128,7 +133,7 @@ module mapper (
         in2  = 1'b0;
         in3  = 1'b0;
         bsel = 16'h0000;
-        if (mf != 2'd3) begin
+        if (!mf3) begin
             in1 = la[15:5] <= ~fl[ 0 +: 11];
             in2 = la[15:5] <= ~fl[11 +: 11];
             in3 = la[15:5] <= ~fl[22 +: 11];
@@ -138,7 +143,7 @@ module mapper (
         end
 
         err = 1'b0;
-        if (mf == 2'd3)
+        if (mf3)
             pa = {ph, la};
         else if (tpcs)
             pa = {5'b11111, la};
