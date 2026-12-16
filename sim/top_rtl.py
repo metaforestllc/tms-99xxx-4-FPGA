@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """top_rtl.py - the board's system (rtl/tms99k_top.v) on pin-level models.
 
-Usage: top_rtl.py [--date] [--vvp FILE | --bin FILE] [IMAGE]
+Usage: top_rtl.py [--date] [--vvp FILE | --bin FILE] [--keys TEXT] [IMAGE]
 
 The V6 disk image (default $V6DISK, else ~/ti990/v6/v6unix.dsk) is put on a
 card file with tools/sdimg.py, and tb/tb_top.v runs the system from reset:
@@ -10,6 +10,8 @@ leaves reset and runs boot10a.
   default  (Icarus, build/top/tb_top_m3.vvp): M3 over the pins: boot10a
            loads uboot and uboot enters the Unix loader at >8000
   --date   (Verilator, build/vl/tb_top): V6 boots to "Year:" on the UART pin
+  --keys   console input for the BIOS (escapes such as \r), one key every
+           5,000,000 clocks from clock 5,000,000 (make top-bios12)
 Checks: the stop was reached, the card started with a valid volume, and the
 SD card model (and, under Icarus, the SRAM model) saw no protocol or timing
 violation, and no console framing error. Exit status 0 on PASS.
@@ -27,6 +29,11 @@ def main():
     if date:
         args.remove("--date")
     sim = None
+    keys = None
+    if "--keys" in args:
+        i = args.index("--keys")
+        keys = args[i + 1].encode().decode("unicode_escape").encode("latin-1")
+        del args[i:i + 2]
     for opt in ("--vvp", "--bin"):
         if opt in args:
             i = args.index(opt)
@@ -53,6 +60,10 @@ def main():
         what = "M3 over the pins: uboot enters the Unix loader at >8000"
         plus = ["+stoppc=8000", "+maxcycles=3000000"]
         want = "STOPPC"
+    if keys:
+        kf = os.path.join(OUT, "keys.txt")
+        open(kf, "wb").write(keys)
+        plus += ["+conin=" + kf, "+conin_at=5000000", "+rxgap=5000000"]
     cmd = ([sim] if not sim.endswith(".vvp") else ["vvp", "-n", sim]) + ["+card=" + card] + plus
     r = subprocess.run(cmd, cwd=HERE, capture_output=True, text=True)
     log = r.stdout + r.stderr

@@ -12,6 +12,7 @@
 #   make top      the board's system (tms99k_top) on pin-level models: M3 over the SD bus (Icarus)
 #   make top-date the same, V6 to "Year:" (Verilator)
 #   make top-bios the same, through the BIOS (hard reset, BIOS, boot10a, V6)
+#   make top-bios12 the same with the x12 step, a BIOS entry set to the 990/12 and V6 990/12
 #   make bios-tests  the BIOS's scenarios on tb_core (Verilator): defaults, setup and save, saved
 #   make sdimg    the SD host tool (tools/sdimg.py), alone and through sdspi
 #   make rtl-tests  sw/rtl tests, RTL only, checked against their EXPECT lines
@@ -53,7 +54,7 @@ TOP_RTL      := $(RTL)/tms99k_top.v $(CORE_RTL) $(RTL)/mapper.v $(MEM_RTL) $(RTL
 CORE_TESTS   := $(sort $(wildcard ../sw/core/t_*.asm))
 RTL_TESTS    := $(sort $(wildcard ../sw/rtl/t_*.asm))
 
-.PHONY: all check unit lint core core-waits m2 m3 m4 top top-date top-bios bios-tests sdimg rtl-tests vl vl-tests clean $(UNITS)
+.PHONY: all check unit lint core core-waits m2 m3 m4 top top-date top-bios top-bios12 bios-tests sdimg rtl-tests vl vl-tests clean $(UNITS)
 
 all: check
 
@@ -214,6 +215,19 @@ $(BUILD)/vl/tb_top_bios: $(TB_TOP_SRC) ../tb/models/sram8_fast.v $(wildcard $(RT
 
 top-bios: $(BUILD)/vl/tb_top_bios
 	python3 top_rtl.py --date --bin $(BUILD)/vl/tb_top_bios
+
+# The board's x12 step on the system top: ISA12, personality codes 0 and 1.
+# The console types CR 1 1 CR CR B into the BIOS (entry 1 becomes the
+# 990/12 from the SD card, then boot) and V6 990/12 runs to "Year:".
+$(BUILD)/vl/tb_top_x12: $(TB_TOP_SRC) ../tb/models/sram8_fast.v $(wildcard $(RTL)/*.vh) $(BUILD)/bios/bios.hex
+	mkdir -p $(BUILD)/vl/obj_top_x12
+	$(VL_BUILD:tb_core=tb_top) -GBIOS_EN=1 -GBIOS='"$(abspath $(BUILD)/bios/bios.hex)"' -GRTC_DIV=100000 \
+	  -GISA12=1 -GPERS_OK=3 \
+	  -Mdir $(BUILD)/vl/obj_top_x12 -o tb_top $(TB_TOP_SRC) ../tb/models/sram8_fast.v >$(BUILD)/vl_top_x12.log 2>&1 || (tail -20 $(BUILD)/vl_top_x12.log; exit 1)
+	cp $(BUILD)/vl/obj_top_x12/tb_top $@
+
+top-bios12: $(BUILD)/vl/tb_top_x12
+	python3 top_rtl.py --date --bin $(BUILD)/vl/tb_top_x12 --keys '\r11\r\rB' $(HOME)/ti990/v6/v6unix12.dsk
 
 clean:
 	rm -rf $(BUILD)
