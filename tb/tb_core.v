@@ -13,7 +13,8 @@
 // /10 by default). Interrupts: intctl, irqroute with the levels of the
 // active personality, rtclock (RTC_DIV clocks per tick), and a test device
 // (simulation only) at CRU >0C00: writing bit n (1-15) sets or clears a
-// held request on level n; reading returns the requests. Console: the
+// held request on level n; reading returns the requests; LDCR 16 at >0C40
+// sets a delay and SBO n at >0C20 raises level n that many clocks later. Console: the
 // console module (tms9902 at CRU >1700 with the 10A latch >1740, or the
 // TTY/EIA interface at CRU >0000, by personality), with a byte-level stand-in for
 // the UART bridge: each transmitted character takes TX_CLKS clocks and is
@@ -47,7 +48,8 @@ module tb_core #(
     parameter integer RTC_DIV   = 2000,
     parameter integer RX_HOLD   = 100000,   // 9902: unread character released after this
     parameter integer MEM_KB    = 0,        // memsys: 0 SRAM, else block RAM main memory
-    parameter [7:0]   PERS_OK   = 8'h07     // crusys: personality codes accepted (0-2)
+    parameter [7:0]   PERS_OK   = 8'h07,    // crusys: personality codes accepted (0-2)
+    parameter integer ISA12     = 1         // core: 990/12 instruction set (decision 66)
 );
 
     reg clk = 0;
@@ -55,6 +57,8 @@ module tb_core #(
     always #5 clk = ~clk;
 
     reg  ovl_init = 1'b0;                // set by +bios
+    reg  [2:0] pers_init = 3'd0;         // +pers=N: personality code at hard reset
+    wire [2:0] pers;                     // crusys: active personality code
     wire ovl;
 
     // ---------------- core ----------------
@@ -62,6 +66,7 @@ module tb_core #(
     wire [15:0] m_la, m_wdata;
     wire [3:0]  m_kind;
     wire [1:0]  m_map;
+    wire [4:0]  m_ph;
     wire [15:0] m_rdata;
     wire        m_ack, m_err, m_tlto;
     wire        c_req, c_we, c_priv;
@@ -72,7 +77,7 @@ module tb_core #(
     wire        c_ack;
     wire        irq_ack, nmi_ack, restart;
     wire [3:0]  irq_ack_lvl;
-    wire        err_privop, err_illop, err_map, err_af;
+    wire        err_privop, err_illop, err_map, err_af, err_so;
     wire        ml_we, ml_commit;
     wire [2:0]  ml_idx;
     wire [15:0] ml_data;
@@ -87,16 +92,16 @@ module tb_core #(
     wire [15:0] metareg, lights;
     wire        err_irq;
 
-    core u_core (
+    core #(.ISA12(ISA12)) u_core (
         .clk(clk), .rst(rst),
         .m_req(m_req), .m_we(m_we), .m_byte(m_byte), .m_la(m_la), .m_wdata(m_wdata),
-        .m_kind(m_kind), .m_map(m_map), .m_rdata(m_rdata), .m_ack(m_ack), .m_err(m_err),
+        .m_kind(m_kind), .m_map(m_map), .m_ph(m_ph), .m_rdata(m_rdata), .m_ack(m_ack), .m_err(m_err),
         .m_tlto(m_tlto), .c_req(c_req), .c_we(c_we), .c_addr(c_addr), .c_cnt(c_cnt), .c_wdata(c_wdata),
         .c_priv(c_priv), .c_rdata(c_rdata), .c_ack(c_ack),
         .irq_lvl(irq_lvl), .irq_pend(irq_pend), .nmi_pend(nmi_pend),
         .irq_ack(irq_ack), .irq_ack_lvl(irq_ack_lvl), .nmi_ack(nmi_ack), .restart(restart), .err_irq(err_irq),
-        .err_privop(err_privop), .err_illop(err_illop), .err_map(err_map), .err_af(err_af),
-        .meta_cruin990(metareg[0]),
+        .err_privop(err_privop), .err_illop(err_illop), .err_map(err_map), .err_af(err_af), .err_so(err_so),
+        .meta_cruin990(metareg[0]), .isa12(pers == 3'd1),
         .ml_we(ml_we), .ml_idx(ml_idx), .ml_data(ml_data), .ml_commit(ml_commit),
         .ml_file(ml_file), .idle(idle),
         .dbg_start(dbg_start), .dbg_retire(dbg_retire), .dbg_pc(dbg_pc), .dbg_ir(dbg_ir),
@@ -110,7 +115,7 @@ module tb_core #(
     wire [15:0] map_rd;
 
     mapper u_map (
-        .clk(clk), .rst(rst), .la(m_la), .mf(m_map), .pa(pa), .err(perr), .tpcs(tpcs),
+        .clk(clk), .rst(rst), .la(m_la), .mf(m_map), .ph(m_ph), .pa(pa), .err(perr), .tpcs(tpcs),
         .men_we(men_we), .men_d(men_d), .map_en(map_en),
         .ld_we(ml_we), .ld_idx(ml_idx), .ld_data(ml_data),
         .ld_commit(ml_commit), .ld_file(ml_file),
@@ -122,7 +127,7 @@ module tb_core #(
     wire        sh_err, sh_tpcs;
     wire [15:0] sh_rd;
     mapper u_shadow (
-        .clk(clk), .rst(rst), .la(sh_la), .mf({1'b0, dbg_st[7]}), .pa(sh_pa), .err(sh_err),
+        .clk(clk), .rst(rst), .la(sh_la), .mf({1'b0, dbg_st[7]}), .ph(5'd0), .pa(sh_pa), .err(sh_err),
         .tpcs(sh_tpcs), .men_we(men_we), .men_d(men_d), .map_en(),
         .ld_we(ml_we), .ld_idx(ml_idx), .ld_data(ml_data),
         .ld_commit(ml_commit), .ld_file(ml_file),
@@ -239,18 +244,17 @@ module tb_core #(
     wire [14:0] wb_addr;
 
     wire        cru_rd;                     // crusys: a CRU read samples now
-    wire [2:0]  pers;
     wire        eia_sel;
     wire [3:0]  clk_lvl, con_lvl, dsk_lvl;
     crusys #(.PERS_OK(PERS_OK)) u_cru (
         .clk(clk), .rst(rst),
         .c_req(c_req), .c_we(c_we), .c_addr(c_addr), .c_cnt(c_cnt), .c_wdata(c_wdata),
         .c_priv(c_priv), .c_rdata(c_rdata), .c_ack(c_ack),
-        .err_privop(err_privop), .err_illop(err_illop), .err_map(err_map), .err_af(err_af),
+        .err_privop(err_privop), .err_illop(err_illop), .err_map(err_map), .err_af(err_af), .err_so(err_so),
         .err_tlto(tl_timeout), .err_irq(err_irq), .errbits(errbits),
         .men_we(men_we), .men_d(men_d), .map_en(map_en),
         .panel_lights(lights), .meta(metareg),
-        .restart(restart), .ovl_init(ovl_init), .ovl(ovl), .pers(pers), .eia_sel(eia_sel),
+        .restart(restart), .ovl_init(ovl_init), .pers_init(pers_init), .ovl(ovl), .pers(pers), .eia_sel(eia_sel),
         .clk_lvl(clk_lvl), .con_lvl(con_lvl), .dsk_lvl(dsk_lvl),
         .xi_idle(xi_idle), .xi_rset(xi_rset), .xi_ckon(xi_ckon), .xi_ckof(xi_ckof),
         .xi_lrex(xi_lrex),
@@ -272,11 +276,34 @@ module tb_core #(
         end
     endgenerate
 
+    // Delayed requests (990/12 string interrupts): LDCR 16 at >0C40 sets
+    // the delay in clocks; SBO n at >0C20 raises level n that many clocks
+    // later (as a held request at >0C00).
+    reg  [15:1] testarm;
+    reg  [15:0] testdly, testcnt;
     always @(posedge clk)
-        if (rst)
+        if (rst) begin
             testreq <= 15'd0;
-        else if (wb_we && wb_addr[14:4] == 11'h060 && wb_addr[3:0] != 4'd0)
-            testreq[wb_addr[3:0]] <= wb_d;
+            testarm <= 15'd0;
+            testdly <= 16'd0;
+            testcnt <= 16'd0;
+        end else begin
+            if (testcnt != 16'd0) begin
+                testcnt <= testcnt - 16'd1;
+                if (testcnt == 16'd1) begin
+                    testreq <= testreq | testarm;
+                    testarm <= 15'd0;
+                end
+            end
+            if (wb_we && wb_addr[14:4] == 11'h060 && wb_addr[3:0] != 4'd0)
+                testreq[wb_addr[3:0]] <= wb_d;
+            if (wb_we && wb_addr[14:4] == 11'h062)
+                testdly[wb_addr[3:0]] <= wb_d;
+            if (wb_we && wb_addr[14:4] == 11'h061 && wb_addr[3:0] != 4'd0 && wb_d) begin
+                testarm[wb_addr[3:0]] <= 1'b1;
+                testcnt <= testdly;
+            end
+        end
 
     // ---------------- configuration flash (CRU >7F80) and the flash model ----------------
     wire spi_sck, spi_cs_n, spi_mosi, spi_miso;
@@ -406,6 +433,8 @@ module tb_core #(
             $readmemh(fname, u_ms.rom);
         if ($value$plusargs("flash=%s", fname))
             $readmemh(fname, u_flashmem.mem);
+        if ($value$plusargs("pers=%d", i))
+            pers_init = i[2:0];
         if ($value$plusargs("bios=%s", fname)) begin
             $readmemh(fname, u_ms.bios);
             ovl_init = 1'b1;

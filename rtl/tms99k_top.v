@@ -53,7 +53,8 @@ module tms99k_top #(
     parameter         BIOS_FILE    = "",         // BIOS overlay image (§10.8); "" none
     parameter integer BIOS_EN      = 0,          // 1: the overlay is on at hard reset
     parameter integer SPI_HALF     = 2,          // flash clock: clk / (2 * SPI_HALF)
-    parameter [7:0]   PERS_OK      = 8'h01
+    parameter [7:0]   PERS_OK      = 8'h01,
+    parameter integer ISA12        = 0           // 990/12 instruction set in the core (decision 66)
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -114,6 +115,7 @@ module tms99k_top #(
     wire [15:0] m_la, m_wdata;
     wire [3:0]  m_kind;
     wire [1:0]  m_map;
+    wire [4:0]  m_ph;
     wire [15:0] m_rdata;
     wire        m_ack, m_err, m_tlto;
     wire        c_req, c_we, c_priv;
@@ -124,7 +126,7 @@ module tms99k_top #(
     wire        c_ack;
     wire        irq_ack, nmi_ack, restart;
     wire [3:0]  irq_ack_lvl;
-    wire        err_privop, err_illop, err_map, err_af;
+    wire        err_privop, err_illop, err_map, err_af, err_so;
     wire        ml_we, ml_commit;
     wire [2:0]  ml_idx;
     wire [15:0] ml_data;
@@ -135,19 +137,20 @@ module tms99k_top #(
     wire [15:0] dbg_wp, dbg_st;
     wire [15:0] errbits;
     wire [15:0] metareg;
+    wire [2:0]  pers;               // crusys: active personality code
     wire        err_irq;
 
-    core u_core (
+    core #(.ISA12(ISA12)) u_core (
         .clk(clk), .rst(srst),
         .m_req(m_req), .m_we(m_we), .m_byte(m_byte), .m_la(m_la), .m_wdata(m_wdata),
-        .m_kind(m_kind), .m_map(m_map), .m_rdata(m_rdata), .m_ack(m_ack), .m_err(m_err),
+        .m_kind(m_kind), .m_map(m_map), .m_ph(m_ph), .m_rdata(m_rdata), .m_ack(m_ack), .m_err(m_err),
         .m_tlto(m_tlto), .c_req(c_req), .c_we(c_we), .c_addr(c_addr), .c_cnt(c_cnt), .c_wdata(c_wdata),
         .c_priv(c_priv), .c_rdata(c_rdata), .c_ack(c_ack),
         .irq_lvl(irq_lvl), .irq_pend(irq_pend), .nmi_pend(nmi_pend),
         .irq_ack(irq_ack), .irq_ack_lvl(irq_ack_lvl), .nmi_ack(nmi_ack), .restart(restart),
         .err_irq(err_irq),
-        .err_privop(err_privop), .err_illop(err_illop), .err_map(err_map), .err_af(err_af),
-        .meta_cruin990(metareg[0]),
+        .err_privop(err_privop), .err_illop(err_illop), .err_map(err_map), .err_af(err_af), .err_so(err_so),
+        .meta_cruin990(metareg[0]), .isa12(pers == 3'd1),
         .ml_we(ml_we), .ml_idx(ml_idx), .ml_data(ml_data), .ml_commit(ml_commit),
         .ml_file(ml_file), .idle(cpu_idle),
         .dbg_start(dbg_start), .dbg_retire(dbg_retire), .dbg_pc(dbg_pc), .dbg_ir(dbg_ir),
@@ -161,7 +164,7 @@ module tms99k_top #(
     wire [15:0] map_rd;
 
     mapper u_map (
-        .clk(clk), .rst(srst), .la(m_la), .mf(m_map), .pa(pa), .err(perr), .tpcs(tpcs),
+        .clk(clk), .rst(srst), .la(m_la), .mf(m_map), .ph(m_ph), .pa(pa), .err(perr), .tpcs(tpcs),
         .men_we(men_we), .men_d(men_d), .map_en(map_en),
         .ld_we(ml_we), .ld_idx(ml_idx), .ld_data(ml_data),
         .ld_commit(ml_commit), .ld_file(ml_file),
@@ -257,7 +260,6 @@ module tms99k_top #(
     wire        cru_rd;
     assign x_rdata = x_rdata_c | x_rdata_f;
 
-    wire [2:0]  pers;
     wire        eia_sel;
     wire [3:0]  clk_lvl, con_lvl, dsk_lvl;
 
@@ -265,11 +267,11 @@ module tms99k_top #(
         .clk(clk), .rst(srst),
         .c_req(c_req), .c_we(c_we), .c_addr(c_addr), .c_cnt(c_cnt), .c_wdata(c_wdata),
         .c_priv(c_priv), .c_rdata(c_rdata), .c_ack(c_ack),
-        .err_privop(err_privop), .err_illop(err_illop), .err_map(err_map), .err_af(err_af),
+        .err_privop(err_privop), .err_illop(err_illop), .err_map(err_map), .err_af(err_af), .err_so(err_so),
         .err_tlto(tl_timeout), .err_irq(err_irq), .errbits(errbits),
         .men_we(men_we), .men_d(men_d), .map_en(map_en),
         .panel_lights(lights), .meta(metareg),
-        .restart(restart), .ovl_init(BIOS_EN != 0), .ovl(ovl), .pers(pers), .eia_sel(eia_sel),
+        .restart(restart), .ovl_init(BIOS_EN != 0), .pers_init(3'd0), .ovl(ovl), .pers(pers), .eia_sel(eia_sel),
         .clk_lvl(clk_lvl), .con_lvl(con_lvl), .dsk_lvl(dsk_lvl),
         .xi_idle(xi_idle), .xi_rset(xi_rset), .xi_ckon(xi_ckon), .xi_ckof(xi_ckof),
         .xi_lrex(xi_lrex),

@@ -1,12 +1,13 @@
 #!/bin/bash
 # build.sh - build the Cmod A7 bitstream with Vivado (board/cmoda7/build.tcl).
-#   board/cmoda7/build.sh [CORE_MHZ] [synth|all|ila|perf|perfbram|bram]
+#   board/cmoda7/build.sh [CORE_MHZ] [synth|all|ila|perf|perfbram|bram|probe|x12]
 #                                       (default 100 all; ila: build/<MHZ>mhz_ila/,
 #                                       perf: instruction timing ILA, build/<MHZ>mhz_perf/,
 #                                       perfbram: perf on 128 KB block RAM, build/<MHZ>mhz_perfbram/,
 #                                       bram: 192 KB block RAM, no ILA, build/<MHZ>mhz_bram/,
 #                                       probe: sw/board/flashprobe.asm as the boot ROM,
-#                                       build/<MHZ>mhz_probe/)
+#                                       build/<MHZ>mhz_probe/,
+#                                       x12: 990/12 instructions, codes 0 and 1, build/<MHZ>mhz_x12/)
 #   Builds assemble bios/bios.asm first, so asm990 must be on PATH.
 #   board/cmoda7/build.sh program [CORE_MHZ] [STEP]   load build/<MHZ>mhz[_STEP]/cmoda7.bit over JTAG
 #                                                     (volatile)
@@ -21,7 +22,7 @@ command -v vivado >/dev/null || source "$settings" >/dev/null
 cd "$here"
 stepdir() {                         # build directory of CORE_MHZ $1, step $2
     case "$2" in
-        ila|perf|perfbram|bram|probe) echo build/${1}mhz_$2 ;;
+        ila|perf|perfbram|bram|probe|x12) echo build/${1}mhz_$2 ;;
         *)                      echo build/${1}mhz ;;
     esac
 }

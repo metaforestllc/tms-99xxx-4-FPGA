@@ -14,6 +14,9 @@
 //   Mapping on: segment 1 if la[15:5] <= ~L1[15:5], else segment 2 if
 //     <= ~L2[15:5], else segment 3 if <= ~L3[15:5], else mapping error.
 //     pa = (Bs << 5) + la, truncated to 21 bits.
+//   mf = 3: a physical address, pa = {ph, la}, no TPCS rule and no error
+//     (the 990/12 SLSP instruction, spec §6.7). Before that use, mf = 3
+//     was never sent and gave a mapping error with mapping on.
 // The TPCS rule and the limit test follow sim990 3.6.0 (simops.c mapaddr);
 // the bias arithmetic is checked against the Asm Ref example (>1100 with
 // B2 = >188F maps to >0322E0).
@@ -36,6 +39,7 @@ module mapper (
     // translation
     input  wire [15:0] la,
     input  wire [1:0]  mf,
+    input  wire [4:0]  ph,              // mf = 3: physical address bits 20-16
     output reg  [20:0] pa,
     output reg         err,
     output wire        tpcs,
@@ -104,7 +108,7 @@ module mapper (
         end
     end
 
-    assign tpcs = (la[15:11] == 5'b11111) && (!map_en || mf == 2'd0);
+    assign tpcs = (la[15:11] == 5'b11111) && (mf != 2'd3) && (!map_en || mf == 2'd0);
 
     // Translation. The file's three limits and biases are picked by a
     // plain 3-way select on mf, not indexed by 3 * mf.
@@ -134,13 +138,15 @@ module mapper (
         end
 
         err = 1'b0;
-        if (tpcs)
+        if (mf == 2'd3)
+            pa = {ph, la};
+        else if (tpcs)
             pa = {5'b11111, la};
         else if (!map_en)
             pa = {5'b00000, la};
         else begin
             pa  = {bsel, 5'b00000} + {5'b00000, la};
-            err = !(in1 || in2 || in3);     // also covers mf = 3
+            err = !(in1 || in2 || in3);
         end
     end
 

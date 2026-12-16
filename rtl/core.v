@@ -20,7 +20,12 @@
 // Choices taken from sim990 3.6.0 where the spec leaves them open are marked
 // "sim990"; they are listed in docs/rtl1-core-spec.md §17.2.
 
-module core (
+module core #(
+    // 990/12 instruction set (decision 66): 0 leaves it out of the build; with
+    // 1 it runs while isa12 is high (personality code 1), otherwise its
+    // opcodes stay illegal.
+    parameter ISA12 = 0
+) (
     input  wire        clk,
     input  wire        rst,
     // memory port (§4.1)
@@ -31,6 +36,7 @@ module core (
     output reg  [15:0] m_wdata,
     output reg  [3:0]  m_kind,
     output reg  [1:0]  m_map,
+    output reg  [4:0]  m_ph,            // m_map = 3: physical address bits 20-16 (990/12 SLSP)
     input  wire [15:0] m_rdata,
     input  wire        m_ack,
     input  wire        m_err,
@@ -60,8 +66,11 @@ module core (
     output reg         err_illop,
     output reg         err_map,
     output reg         err_af,
+    output reg         err_so,          // stack overflow (990/12 POPS PSHS MVSK)
     // metaregister bits used by RTL 1 (§10.4)
     input  wire        meta_cruin990,
+    // personality (§10.4): 990/12 active (code 1)
+    input  wire        isa12,
     // mapper load (staging words, then commit)
     output reg         ml_we,
     output reg  [2:0]  ml_idx,
@@ -92,28 +101,52 @@ module core (
     // ------------------------------------------------------------------
     // States
     // ------------------------------------------------------------------
-    localparam [5:0]
-        S_RESET = 6'd0,  S_BOUND = 6'd1,  S_IF    = 6'd2,  S_DECODE = 6'd3,
-        S_MEM   = 6'd4,  S_CRU   = 6'd5,
-        S_EA    = 6'd6,  S_EA1   = 6'd7,  S_EA2   = 6'd8,  S_EA2B  = 6'd9,
-        S_EA3   = 6'd10, S_EA3B  = 6'd11,
-        S_F1S   = 6'd12, S_F1SV  = 6'd13, S_F1D   = 6'd14, S_F1DV  = 6'd15,
-        S_ALU   = 6'd16, S_END   = 6'd17,
-        S_CS0   = 6'd18, S_CS1   = 6'd19, S_CS2   = 6'd20, S_CS3   = 6'd21,
-        S_CS4   = 6'd22, S_CS5   = 6'd23, S_CS6   = 6'd24,
-        S_MDS   = 6'd25, S_MD1   = 6'd26, S_MD2   = 6'd27, S_MDW   = 6'd28,
-        S_MDW2  = 6'd29, S_MDE   = 6'd30,
-        S_CRM1  = 6'd31, S_CRM1B = 6'd32, S_CRM2  = 6'd33, S_CRM3  = 6'd34,
-        S_CRM4  = 6'd35,
-        S_CRB1  = 6'd36, S_CRB2  = 6'd37,
-        S_SH1   = 6'd38, S_SH2   = 6'd39,
-        S_F6A   = 6'd40, S_F6B   = 6'd41, S_X1    = 6'd42, S_BL2   = 6'd43,
-        S_BIND2 = 6'd44,
-        S_LD    = 6'd45, S_LD1   = 6'd46,
-        S_IM1   = 6'd47, S_IM2   = 6'd48,
-        S_LMF1  = 6'd49, S_CTL2  = 6'd50,
-        S_RT1   = 6'd51, S_RT2   = 6'd52, S_RT3   = 6'd53,
-        S_LST1  = 6'd54, S_LWP1  = 6'd55, S_CRM5  = 6'd56, S_ERRW  = 6'd57;
+    localparam [6:0]
+        S_RESET = 7'd0,  S_BOUND = 7'd1,  S_IF    = 7'd2,  S_DECODE = 7'd3,
+        S_MEM   = 7'd4,  S_CRU   = 7'd5,
+        S_EA    = 7'd6,  S_EA1   = 7'd7,  S_EA2   = 7'd8,  S_EA2B  = 7'd9,
+        S_EA3   = 7'd10, S_EA3B  = 7'd11,
+        S_F1S   = 7'd12, S_F1SV  = 7'd13, S_F1D   = 7'd14, S_F1DV  = 7'd15,
+        S_ALU   = 7'd16, S_END   = 7'd17,
+        S_CS0   = 7'd18, S_CS1   = 7'd19, S_CS2   = 7'd20, S_CS3   = 7'd21,
+        S_CS4   = 7'd22, S_CS5   = 7'd23, S_CS6   = 7'd24,
+        S_MDS   = 7'd25, S_MD1   = 7'd26, S_MD2   = 7'd27, S_MDW   = 7'd28,
+        S_MDW2  = 7'd29, S_MDE   = 7'd30,
+        S_CRM1  = 7'd31, S_CRM1B = 7'd32, S_CRM2  = 7'd33, S_CRM3  = 7'd34,
+        S_CRM4  = 7'd35,
+        S_CRB1  = 7'd36, S_CRB2  = 7'd37,
+        S_SH1   = 7'd38, S_SH2   = 7'd39,
+        S_F6A   = 7'd40, S_F6B   = 7'd41, S_X1    = 7'd42, S_BL2   = 7'd43,
+        S_BIND2 = 7'd44,
+        S_LD    = 7'd45, S_LD1   = 7'd46,
+        S_IM1   = 7'd47, S_IM2   = 7'd48,
+        S_LMF1  = 7'd49, S_CTL2  = 7'd50,
+        S_RT1   = 7'd51, S_RT2   = 7'd52, S_RT3   = 7'd53,
+        S_LST1  = 7'd54, S_LWP1  = 7'd55, S_CRM5  = 7'd56, S_ERRW  = 7'd57,
+        // 990/12 (core12.vh)
+        S_XW    = 7'd58, S_LIM1  = 7'd59, S_MOVA1 = 7'd60, S_MOVA2 = 7'd61,
+        S_RJ1   = 7'd62, S_RJ2   = 7'd63,
+        S_BK1   = 7'd64, S_BK2   = 7'd65, S_BK3   = 7'd66, S_BK4   = 7'd67,
+        S_BK5   = 7'd68,
+        S_TMB1  = 7'd69, S_TMB2  = 7'd70, S_TMB3  = 7'd71, S_TMB4  = 7'd72,
+        S_TMB5  = 7'd73,
+        S_MLDB  = 7'd74, S_MC1   = 7'd75, S_MEA2  = 7'd76, S_MEA3  = 7'd77,
+        S_MLD   = 7'd78, S_MLD1  = 7'd79, S_MOP   = 7'd80, S_MSER  = 7'd81,
+        S_MWD   = 7'd82, S_MWD1  = 7'd83, S_MST   = 7'd84, S_MST1  = 7'd85,
+        S_MFIN  = 7'd86, S_BD2   = 7'd87, S_BD3   = 7'd88, S_DB1   = 7'd89,
+        S_DB2   = 7'd90, S_DB3   = 7'd91,
+        // 990/12 strings (format 12)
+        S_SR0   = 7'd92, S_SR1   = 7'd93, S_SR2   = 7'd94, S_SR3   = 7'd95,
+        S_SR4   = 7'd96, S_SS0   = 7'd97, S_SQ0   = 7'd98, S_SQ1   = 7'd99,
+        S_SK1   = 7'd100, S_SK2  = 7'd101, S_SK3  = 7'd102, S_SCR  = 7'd103,
+        S_STG   = 7'd104, S_STG1 = 7'd105, S_STG2 = 7'd106, S_SGO  = 7'd107,
+        S_SL    = 7'd108, S_SB1  = 7'd109, S_SB2  = 7'd110, S_SNX  = 7'd111,
+        S_SF    = 7'd112, S_SCK  = 7'd113, S_SI0  = 7'd114, S_SI1  = 7'd115,
+        S_SI2   = 7'd116, S_SI3  = 7'd117, S_SX   = 7'd118, S_SBW  = 7'd119,
+        // 990/12 list searches (format 20)
+        S_LS1   = 7'd120, S_LS2  = 7'd121, S_LS3  = 7'd122, S_LS6  = 7'd123,
+        S_LS7   = 7'd124, S_LS8  = 7'd125, S_LS9  = 7'd126,
+        S_SGP   = 7'd127;                   // registers the stack check before S_SGO
 
     // Instruction classes
     localparam [4:0]
@@ -122,7 +155,25 @@ module core (
         CL_CRUB = 5'd8,  CL_SHIFT= 5'd9,  CL_F6   = 5'd10, CL_BIND = 5'd11,
         CL_DIVS = 5'd12, CL_MPYS = 5'd13, CL_F8   = 5'd14, CL_LIMI = 5'd15,
         CL_LMF  = 5'd16, CL_CTL  = 5'd17, CL_LST  = 5'd18, CL_LWP  = 5'd19,
-        CL_ILL  = 5'd20;
+        CL_ILL  = 5'd20, CL_X12  = 5'd21;
+
+    // 990/12 operations (x12op)
+    localparam [5:0]
+        X_NONE  = 6'd0,  X_STPC  = 6'd1,  X_LIM   = 6'd2,  X_EINT  = 6'd3,
+        X_DINT  = 6'd4,  X_MOVA  = 6'd5,  X_SRJ   = 6'd6,  X_ARJ   = 6'd7,
+        X_BLSK  = 6'd8,  X_TMB   = 6'd9,  X_TCMB  = 6'd10, X_TSMB  = 6'd11,
+        // multiple precision (formats 11, 13, 21)
+        X_AM    = 6'd12, X_SM    = 6'd13, X_ANDM  = 6'd14, X_ORM   = 6'd15,
+        X_XORM  = 6'd16, X_SWPM  = 6'd17, X_CNTO  = 6'd18, X_LTO   = 6'd19,
+        X_RTO   = 6'd20, X_NRM   = 6'd21, X_SLAM  = 6'd22, X_SRAM  = 6'd23,
+        X_EP    = 6'd24, X_IOF   = 6'd25, X_INSF  = 6'd26, X_XV    = 6'd27,
+        X_XF    = 6'd28, X_BDC   = 6'd29, X_DBC   = 6'd30,
+        // strings (format 12)
+        X_CS    = 6'd31, X_SEQB  = 6'd32, X_MOVS  = 6'd33, X_MVSR  = 6'd34,
+        X_MVSK  = 6'd35, X_POPS  = 6'd36, X_PSHS  = 6'd37, X_SNEB  = 6'd38,
+        X_CRC   = 6'd39, X_TS    = 6'd40,
+        // list searches (format 20)
+        X_SLSL  = 6'd41, X_SLSP  = 6'd42;
 
     // Format VI sub-operations (ir[9:6])
     localparam [3:0]
@@ -145,11 +196,51 @@ module core (
     // ------------------------------------------------------------------
     // Registers
     // ------------------------------------------------------------------
-    reg [5:0]  state, mret, ea_ret;
+    reg [6:0]  state, mret, ea_ret;
     reg [15:0] pc, wp, st, ir, ipc;     // ipc: address of the current instruction
+    reg [15:0] ppc;                     // address of the previous instruction (an LDS/LDD prefix)
     reg [15:0] mdr;                     // data from the last memory read
     reg [15:0] cdr;                     // data from the last CRU read
     reg [4:0]  cls;
+    reg [5:0]  x12op;                   // 990/12 operation (CL_X12)
+    reg [15:0] ir2;                     // 990/12: second instruction word
+
+    // 990/12 multiple-precision engine (core12.vh). Fields are held
+    // left-aligned: byte 0 (the most significant, at the lowest address) in
+    // bits 127:120, zeros below the last byte, so add, subtract, compare and
+    // shifts do not depend on the byte count.
+    reg [127:0] mba, mbb;               // source field, destination field
+    reg [127:0] mmask;                  // ones over the source field
+    reg [15:0]  msa, mda;               // field addresses
+    reg         ms_reg, ms_m2, md_reg, md_m2;
+    reg [4:0]   msn, mdn;               // byte counts, 1-16
+    reg [3:0]   msc;                    // shift count (SLAM, SRAM)
+    reg [4:0]   mi;                     // byte index in a load or store
+    reg         msel;                   // load/store: 0 source (mba), 1 destination (mbb)
+    reg [6:0]   mnext;                  // state after the load or store
+    reg [7:0]   mcnt;                   // serial step
+    reg [7:0]   mval;                   // added to the destination word
+    reg [4:0]   mw;                     // field width (IOF INSF XV XF), 1-16
+    reg [15:0]  mfs;                    // field bits (IOF INSF XV XF)
+    reg [155:0] mbcd;                   // BDC: 39 decimal digits, units in 3:0
+    reg [5:0]   mk;                     // BDC, DBC: character count
+    reg         mfound;
+
+    // string engine (format 12)
+    reg [15:0]  sn;                     // data bytes (a tagged string's tag not counted)
+    reg         stg;                    // tagged string
+    reg [15:0]  sck0;                   // checkpoint register on entry
+    reg [15:0]  sj, sj0;                // step index, first step of this execution
+    reg [15:0]  ssa, sda;               // source and destination string bases
+    reg [15:0]  stos, slim, sbot;       // stack descriptor: top, limit, bottom
+    reg [15:0]  sadr;                   // byte access address
+    reg         ssel;                   // byte access: 0 source, 1 destination
+    reg [6:0]   sret;                   // byte write: state after
+    reg [7:0]   sbyte;                  // byte write data
+    reg [7:0]   smb, sdb, slast, stag, sb;  // SEQB/SNEB mask, data, last masked byte; tag; CS byte
+    reg [15:0]  scrc, spoly, sck_out;
+    reg         sbchk;                  // CS: re-executed after an unequal byte
+    reg [1:0]   sno_inc;                // no autoincrement at the end: [0] source, [1] destination
 
     // operand evaluation
     reg [1:0]  ea_t;
@@ -157,6 +248,7 @@ module core (
     reg        ea_byte;                 // byte operand (autoincrement by 1)
     reg        ea_m2;                   // operand data through map file 2 (LDS/LDD)
     reg        ea_reg;                  // operand is a register (mode 0)
+    reg [15:0] ea_ai;                   // autoincrement amount (mode 3)
     reg [15:0] ea;
     reg [15:0] sv;                      // source value (byte in bits 15:8)
     reg [15:0] dw;                      // raw word at the destination (byte merge)
@@ -202,7 +294,9 @@ module core (
     reg        lrex_nmi;                // NMI raised by LREX
     reg        illop_trap;              // one-shot level-2 trap for an illegal opcode
     reg        f_priv, f_ill, f_af;     // raised at the end of the instruction
+    reg        f_so;                    // stack overflow (990/12 strings)
     reg        abort;                   // mapping error: abandon the instruction
+    reg        int_en;                  // 990/12 EINT/DINT: levels 1-15 enabled
 
     wire       user   = st[8];
     wire [1:0] curmap = {1'b0, st[7]};
@@ -250,6 +344,36 @@ module core (
         end
     endfunction
 
+    // String engine operand kind and map: sel 0 source, 1 destination.
+    function [3:0] s_kind;
+        input sel;
+        begin
+            s_kind = (sel ? md_reg : ms_reg) ? K_WS : (sel ? K_DOP : K_SOP);
+        end
+    endfunction
+
+    function [1:0] s_map;
+        input sel;
+        begin
+            s_map = ((sel ? md_m2 : ms_m2) && !(sel ? md_reg : ms_reg)) ? 2'd2 : curmap;
+        end
+    endfunction
+
+    // CRC: one byte into the partial sum, low bit first (sim990 crc()).
+    function [15:0] crc8;
+        input [15:0] c;
+        input [7:0]  b;
+        input [15:0] poly;
+        integer k;
+        reg [15:0] t;
+        begin
+            t = c ^ {b, 8'h00};
+            for (k = 0; k < 8; k = k + 1)
+                t = t[0] ? ((t >> 1) ^ poly) : (t >> 1);
+            crc8 = t;
+        end
+    endfunction
+
     function [7:0] bsel;                // byte at an address from its word
         input [15:0] w;
         input        odd;
@@ -283,6 +407,201 @@ module core (
         end
     endfunction
 
+    // 990/12 opcodes handled so far (decision 66; spec §6.9).
+    function [5:0] x12dec;
+        input [15:0] i;
+        begin
+            casez (i)
+                16'b0000_0000_0011_????: x12dec = X_STPC;
+                16'b0000_0000_0111_????: x12dec = X_LIM;
+                16'b0000_0000_1011_????: x12dec = X_BLSK;
+                16'h002B:                x12dec = X_MOVA;
+                16'h002E:                x12dec = X_EINT;
+                16'h002F:                x12dec = X_DINT;
+                16'h0C09:                x12dec = X_TMB;
+                16'h0C0A:                x12dec = X_TCMB;
+                16'h0C0B:                x12dec = X_TSMB;
+                16'h0C0C:                x12dec = X_SRJ;
+                16'h0C0D:                x12dec = X_ARJ;
+                16'h0C08:                x12dec = X_NRM;
+                16'h001C:                x12dec = X_SRAM;
+                16'h001D:                x12dec = X_SLAM;
+                16'h001E:                x12dec = X_RTO;
+                16'h001F:                x12dec = X_LTO;
+                16'h0020:                x12dec = X_CNTO;
+                16'h0025:                x12dec = X_SWPM;
+                16'h0026:                x12dec = X_XORM;
+                16'h0027:                x12dec = X_ORM;
+                16'h0028:                x12dec = X_ANDM;
+                16'h0029:                x12dec = X_SM;
+                16'h002A:                x12dec = X_AM;
+                16'h0023:                x12dec = X_BDC;
+                16'h0024:                x12dec = X_DBC;
+                16'h0021:                x12dec = X_SLSL;
+                16'h0022:                x12dec = X_SLSP;
+                16'b0000_0011_1111_????: x12dec = X_EP;
+                16'b0000_1110_0000_????: x12dec = X_IOF;
+                16'b0000_1100_0001_????: x12dec = X_INSF;
+                16'b0000_1100_0010_????: x12dec = X_XV;
+                16'b0000_1100_0011_????: x12dec = X_XF;
+                16'b0000_0000_0100_????: x12dec = X_CS;
+                16'b0000_0000_0101_????: x12dec = X_SEQB;
+                16'b0000_0000_0110_????: x12dec = X_MOVS;
+                16'b0000_0000_1100_????: x12dec = X_MVSR;
+                16'b0000_0000_1101_????: x12dec = X_MVSK;
+                16'b0000_0000_1110_????: x12dec = X_POPS;
+                16'b0000_0000_1111_????: x12dec = X_PSHS;
+                16'b0000_1110_0001_????: x12dec = X_SNEB;
+                16'b0000_1110_0010_????: x12dec = X_CRC;
+                16'b0000_1110_0011_????: x12dec = X_TS;
+                default:                 x12dec = X_NONE;
+            endcase
+        end
+    endfunction
+
+    wire       x12_on = (ISA12 != 0) && isa12;   // the 990/12 instruction set is active
+    wire [5:0] x12_ir = x12_on ? x12dec(ir) : X_NONE;
+
+    // Multiple-precision engine (core12.vh).
+    wire [15:0]  mbase = msel ? mda : msa;
+    wire [4:0]   mn    = msel ? mdn : msn;
+    wire [15:0]  madr  = mbase + {11'b0, mi};
+    wire         mreg  = msel ? md_reg : ms_reg;
+    wire [3:0]   mkind = mreg ? K_WS : (msel ? K_DOP : K_SOP);
+    wire [1:0]   mmap  = ((msel ? md_m2 : ms_m2) && !mreg) ? 2'd2 : curmap;
+
+    // String engine (core12.vh). Step sj walks the string: forward it is
+    // the byte offset (a tagged string's tag at offset 0); MVSR and PSHS
+    // count data bytes from the end.
+    wire         s_rev   = (x12op == X_MVSR) || (x12op == X_PSHS);
+    wire         s_move  = (x12op == X_MOVS) || (x12op == X_MVSR) || (x12op == X_MVSK) ||
+                           (x12op == X_POPS) || (x12op == X_PSHS);
+    wire [15:0]  s_tot   = sn + {15'b0, stg};                       // bytes in the string
+    wire [15:0]  s_off   = s_rev ? (s_tot - 16'd1 - sj) : sj;
+    wire         s_first = s_rev ? (sj == sn - 16'd1) : (sj == {15'b0, stg});  // first data byte
+    wire [7:0]   s_bin   = sadr[0] ? mdr[7:0] : mdr[15:8];          // byte read
+    wire         s_intok = (s_tot >= 16'd16) && (sj != sj0);
+    // Where a string or list search broken off by an interrupt starts again:
+    // the LDS or LDD before it if it has one (so the prefix applies again,
+    // as sim990 does), else the instruction itself.
+    wire [15:0]  s_rpc   = (lds_cur || ldd_cur) ? ppc : ipc;
+    wire [15:0]  s_tagn  = (s_bin == 8'h00) ? 16'd256 : {8'h00, s_bin};  // a tag's length
+    // Compare to zero with one more byte b (MOVS etc., TS): ST bits 0-2
+    // hold the running result, so it survives an interrupt. Negative is
+    // L> without A> once a non-zero byte is seen.
+    function [2:0] s_zst;
+        input [7:0] b;
+        input [2:0] z;                  // ST bits 0-2 so far
+        input       first;              // b is the first data byte
+        reg lgt, neg;
+        begin
+            lgt   = z[2] || (b != 8'h00);
+            neg   = first ? b[7] : (z[2] && !z[1]);
+            s_zst = {lgt, lgt && !neg, z[0] && (b == 8'h00)};
+        end
+    endfunction
+    wire [2:0]   s_zb    = s_zst(s_bin, st[15:13], s_first);                            // ... with the byte read
+    // stack limits: limit <= low end, no wrap, high end <= bottom
+    wire [15:0]  s_end   = s_rev ? sn : s_tot;                      // last step + 1
+    wire [15:0]  s_start = (sck0 == 16'hFFFF) ? (s_rev ? 16'd0 : {15'b0, stg}) : sck0 + 16'd1;
+    wire         s_ksel  = (x12op == X_PSHS);                       // stack descriptor side
+    wire [15:0]  s_kbase = {s_ksel ? mda[15:1] : msa[15:1], 1'b0};   // descriptor word
+    wire [1:0]   s_kt    = s_ksel ? ir2[11:10] : ir2[5:4];
+    wire [15:0]  s_incs  = (x12op == X_SLSL || x12op == X_SLSP) ? 16'd10 :
+                           (x12op == X_SEQB || x12op == X_SNEB) ? 16'd2 :
+                           (x12op == X_TS) ? 16'd256 :
+                           (x12op == X_MVSK || x12op == X_POPS) ? 16'd6 : s_tot;
+    wire [15:0]  s_incd  = (x12op == X_SLSL || x12op == X_SLSP) ? 16'd4 :
+                           (x12op == X_CRC) ? 16'd2 : (x12op == X_PSHS) ? 16'd6 : s_tot;
+
+    // List searches (SLSL, SLSP): the control block (link and compare
+    // displacements, test value, mask, terminal link) and the node pair
+    // (current in stos, previous in slim). sj counts the seven words read.
+    reg          sovf;                     // the stack check, registered (S_SGP)
+    reg  [15:1]  slk, scd;                  // displacements, LSB ignored
+    reg  [15:0]  stv, stm, stt;
+    wire [15:0]  sl_src  = {msa[15:1], 1'b0};
+    wire [15:0]  sl_dst  = {mda[15:1], 1'b0};
+    wire [15:0]  sl_wa   = (sj < 16'd4) ? sl_src + {sj[14:0] + 15'd1, 1'b0}         // next word to read
+                                        : sl_dst + {sj[14:0] - 15'd4, 1'b0};
+    wire [15:1]  sl_disp = (state == S_LS6) ? scd : slk;
+    wire [15:1]  sl_la   = stos[15:1] + sl_disp;                             // SLSL: logical word address
+    wire [20:1]  sl_pa   = {stos, 4'b0000} + {{5{sl_disp[15]}}, sl_disp};    // SLSP: bias * >20 + disp
+    wire [15:0]  sl_a    = mdr & stm;
+    wire [15:0]  sl_b    = stv & stm;
+    reg          sl_hit;
+    always @(*) begin
+        case (ir2[15:12])
+            4'd0:    sl_hit = (sl_a == sl_b);                       // EQ
+            4'd1:    sl_hit = (sl_a != sl_b);                       // NE
+            4'd2:    sl_hit = (sl_a >= sl_b);                       // HE
+            4'd3:    sl_hit = (sl_a <  sl_b);                       // L
+            4'd4:    sl_hit = ($signed(sl_a) >= $signed(sl_b));     // GE
+            4'd5:    sl_hit = ($signed(sl_a) <  $signed(sl_b));     // LT
+            4'd6:    sl_hit = (sl_a <= sl_b);                       // LE
+            4'd7:    sl_hit = (sl_a >  sl_b);                       // H
+            4'd8:    sl_hit = ($signed(sl_a) <= $signed(sl_b));     // LTE
+            4'd9:    sl_hit = ($signed(sl_a) >  $signed(sl_b));     // GT
+            default: sl_hit = 1'b0;                                 // reserved: refused before
+        endcase
+    end
+    wire [7:0]   s_m     = s_bin & smb;                             // SEQB SNEB masked byte
+    wire [15:0]  s_crcn  = crc8(scrc, s_bin, spoly);                // CRC with the byte read
+    wire [16:0]  s_up    = {1'b0, stos} + {1'b0, s_tot};
+    wire [16:0]  s_dn    = {1'b0, stos} - {1'b0, s_tot};
+    wire         s_ovf   = (x12op == X_PSHS)
+                           ? !(slim <= s_dn[15:0] && !s_dn[16] && stos <= sbot)
+                           : !(slim <= stos && !s_up[16] && s_up[15:0] <= sbot);
+    wire         mpair = !madr[0] && (mi + 5'd1 < mn);      // a whole word of the field
+    wire [15:0]  mtop  = msel ? mbb[127:112] : mba[127:112];
+    wire [128:0] m_add = {1'b0, mbb} + {1'b0, mba};
+    wire [128:0] m_sub = {1'b0, mbb} - {1'b0, mba};
+    wire [127:0] mlsb  = mmask & ~(mmask << 1);             // the source field's last bit
+    // Field instructions: bit positions P (msc) to P+W-1 of the word, or of
+    // the word pair when P+W > 16; mcnt walks the 32 bits from the left.
+    wire [5:0]   mfend = {2'b0, msc} + {1'b0, mw};
+    wire         mfin  = (mcnt[5:0] >= {2'b0, msc}) && (mcnt[5:0] < mfend);
+    wire         mfld  = (x12op == X_IOF) || (x12op == X_INSF) || (x12op == X_XV) || (x12op == X_XF);
+
+    // BDC double dabble: add 3 to each digit of 5 or more before a shift.
+    function [155:0] dd_add3;
+        input [155:0] b;
+        integer k;
+        begin
+            for (k = 0; k < 39; k = k + 1)
+                dd_add3[4*k +: 4] = (b[4*k +: 4] >= 4'd5) ? b[4*k +: 4] + 4'd3 : b[4*k +: 4];
+        end
+    endfunction
+
+    // BDC magnitude of the source, DBC negation of the result.
+    wire [127:0] m_neg  = 128'd0 - ((x12op == X_BDC) ? mba : mbb);
+    // DBC: the accumulator times ten plus a digit.
+    wire [7:0]   mdr_ch = madr[0] ? mdr[7:0] : mdr[15:8];
+    wire [127:0] m_dec  = {mbb[124:0], 3'b000} + {mbb[126:0], 1'b0} + {124'd0, mdr_ch[3:0]};
+    // bit 155 is never set: 2^128 - 1 has 39 digits, the first a 3
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire [155:0] mbcd_a3 = dd_add3(mbcd);
+    /* verilator lint_on UNUSEDSIGNAL */
+    wire [15:0]  mbd_adr = mda + {11'b0, mi};               // BDC: the next character
+
+    function [4:0] cnt16;               // count field, else from R0, 0 = 16
+        input [3:0] f;
+        input [3:0] r;
+        begin
+            cnt16 = (f != 4'd0) ? {1'b0, f} : (r != 4'd0) ? {1'b0, r} : 5'd16;
+        end
+    endfunction
+
+    function [2:0] cmpz;                // {L>, A>, EQ} of a field against zero
+        input [127:0] v;
+        begin
+            cmpz = {|v, (|v) & ~v[127], ~|v};
+        end
+    endfunction
+
+    // Interrupts other than level 0 are blocked after DINT (990/12 only).
+    wire ints_on = int_en || !isa12;
+
     // User-mode LST/RTWP: load ST0-ST5 and ST10, clear ST6 (spec §6.5),
     // keep ST7-ST9, ST11 and the mask.
     function [15:0] st_user_load;
@@ -300,6 +619,11 @@ module core (
     // Last bit address of a CRU field.
     wire [13:0] cra_last = cra[13:0] + {9'b0, ccnt} - 14'd1;   // within the half
 
+    // 990/12 SRJ/ARJ results and the TMB bit mask (core12.vh).
+    wire [15:0] rj_sub   = mdr - t1;
+    wire [16:0] rj_add   = {1'b0, mdr} + {1'b0, t1};
+    wire [7:0]  tmb_mask = 8'h80 >> t1[2:0];
+
     // Destination value read in S_F1D (byte in bits 15:8).
     wire [15:0] dv = ea_byte ? {bsel(mdr, ea[0]), 8'h00} : mdr;
 
@@ -314,7 +638,7 @@ module core (
         input [3:0]  kind;
         input [1:0]  mp;
         input        byt;
-        input [5:0]  ret;
+        input [6:0]  ret;
         begin
             m_req   <= 1'b1;
             m_we    <= we;
@@ -333,7 +657,7 @@ module core (
         input [14:0] a;
         input [4:0]  n;
         input [15:0] wd;
-        input [5:0]  ret;
+        input [6:0]  ret;
         begin
             c_req   <= 1'b1;
             c_we    <= we;
@@ -350,13 +674,32 @@ module core (
         input [3:0] r;
         input       byt;
         input       m2;
-        input [5:0] ret;
+        input [6:0] ret;
         begin
             ea_t    <= t;
             ea_r    <= r;
             ea_byte <= byt;
             ea_m2   <= m2;
             ea_ret  <= ret;
+            ea_ai   <= byt ? 16'd1 : 16'd2;
+            state   <= S_EA;
+        end
+    endtask
+
+    // The same with an autoincrement of n (990/12 fields and strings).
+    task ea_startn;
+        input [1:0]  t;
+        input [3:0]  r;
+        input [15:0] n;
+        input        m2;
+        input [6:0]  ret;
+        begin
+            ea_t    <= t;
+            ea_r    <= r;
+            ea_byte <= 1'b1;
+            ea_m2   <= m2;
+            ea_ret  <= ret;
+            ea_ai   <= n;
             state   <= S_EA;
         end
     endtask
@@ -364,7 +707,7 @@ module core (
     // Read the operand at ea (word containing it).
     task op_read;
         input [3:0] kind;
-        input [5:0] ret;
+        input [6:0] ret;
         begin
             mem_call(1'b0, {ea[15:1], 1'b0}, 16'h0000, ea_reg ? K_WS : kind,
                      (ea_m2 && !ea_reg) ? 2'd2 : curmap, ea_byte, ret);
@@ -375,7 +718,7 @@ module core (
     task op_write;
         input [15:0] d;
         input [3:0]  kind;
-        input [5:0]  ret;
+        input [6:0]  ret;
         begin
             mem_call(1'b1, {ea[15:1], 1'b0}, d, ea_reg ? K_WS : kind,
                      (ea_m2 && !ea_reg) ? 2'd2 : curmap, ea_byte, ret);
@@ -384,7 +727,7 @@ module core (
 
     task reg_read;
         input [4:0] r;
-        input [5:0] ret;
+        input [6:0] ret;
         begin
             mem_call(1'b0, radr(wp, r), 16'h0000, K_WS, curmap, 1'b0, ret);
         end
@@ -393,7 +736,7 @@ module core (
     task reg_write;
         input [4:0]  r;
         input [15:0] d;
-        input [5:0]  ret;
+        input [6:0]  ret;
         begin
             mem_call(1'b1, radr(wp, r), d, K_WS, curmap, 1'b0, ret);
         end
@@ -416,6 +759,55 @@ module core (
             wb    <= w;
             wkind <= wk;
             state <= S_ALU;
+        end
+    endtask
+
+    // Load a field into mba (sel 0) or mbb (sel 1), then go to ret.
+    task m_load;
+        input       sel;
+        input [6:0] ret;
+        begin
+            msel  <= sel;
+            mi    <= 5'd0;
+            mnext <= ret;
+            state <= S_MLD;
+        end
+    endtask
+
+    // Store mba (sel 0, at msa) or mbb (sel 1, at mda), then go to ret.
+    task m_store;
+        input       sel;
+        input [6:0] ret;
+        begin
+            msel  <= sel;
+            mi    <= 5'd0;
+            mnext <= ret;
+            state <= S_MST;
+        end
+    endtask
+
+    // String engine byte access: read the word holding a byte (the byte
+    // is s_bin in the return state), or read-modify-write one byte.
+    task s_rd;
+        input        sel;
+        input [15:0] a;
+        input [6:0]  ret;
+        begin
+            ssel <= sel;
+            sadr <= a;
+            mem_call(1'b0, {a[15:1], 1'b0}, 16'h0000, s_kind(sel), s_map(sel), 1'b1, ret);
+        end
+    endtask
+
+    task s_wr;
+        input        sel;
+        input [15:0] a;
+        input [7:0]  b;
+        input [6:0]  ret;
+        begin
+            sbyte <= b;
+            sret  <= ret;
+            s_rd(sel, a, S_SBW);
         end
     endtask
 
@@ -455,6 +847,8 @@ module core (
     wire       lvl_any  = err_irq || irq_pend;
     wire       lvl_take = lvl_any && (lvl_sel <= st[3:0]) && (lvl_sel != 4'd0);
     wire       from_ic  = irq_pend && (lvl_sel == irq_lvl) && !(err_irq && irq_lvl == 4'd2);
+    // S_BOUND would take an interrupt (990/12 strings stop at a byte for it)
+    wire       irq_now  = !inh && (nmi_pend || lrex_nmi || (ints_on && lvl_take));
 
     always @(posedge clk) begin
         // one-cycle pulses
@@ -465,6 +859,7 @@ module core (
         err_illop  <= 1'b0;
         err_map    <= 1'b0;
         err_af     <= 1'b0;
+        err_so     <= 1'b0;
         ml_we      <= 1'b0;
         ml_commit  <= 1'b0;
         md_start   <= 1'b0;
@@ -472,15 +867,16 @@ module core (
         if (rst) begin
             state   <= S_RESET;
             m_req   <= 1'b0; m_we <= 1'b0; m_byte <= 1'b0; m_la <= 16'h0000;
-            m_wdata <= 16'h0000; m_kind <= K_IAQ; m_map <= 2'd0;
+            m_wdata <= 16'h0000; m_kind <= K_IAQ; m_map <= 2'd0; m_ph <= 5'd0;
             c_req   <= 1'b0; c_we <= 1'b0; c_addr <= 15'h0000; c_cnt <= 5'd0;
             c_wdata <= 16'h0000;
             irq_ack_lvl <= 4'd0;
             ml_idx  <= 3'd0; ml_data <= 16'h0000; ml_file <= 2'd0;
             pc <= 16'h0000; wp <= 16'h0000; st <= 16'h0000; ir <= 16'h0000;
-            ipc <= 16'h0000; mdr <= 16'h0000; cdr <= 16'h0000; cls <= CL_ILL;
+            ipc <= 16'h0000; ppc <= 16'h0000; mdr <= 16'h0000; cdr <= 16'h0000; cls <= CL_ILL;
             mret <= S_RESET; ea_ret <= S_RESET;
             ea_t <= 2'd0; ea_r <= 4'd0; ea_byte <= 1'b0; ea_m2 <= 1'b0; ea_reg <= 1'b0;
+            ea_ai <= 16'd2;
             ea <= 16'h0000; sv <= 16'h0000; dw <= 16'h0000; t1 <= 16'h0000; t2 <= 16'h0000;
             aop <= ALU_MOV; abop <= 1'b0; as_ <= 16'h0000; ad <= 16'h0000; acnt <= 4'd0;
             wb <= WB_NONE; wkind <= K_SOP;
@@ -494,6 +890,19 @@ module core (
             lds_cur <= 1'b0; ldd_cur <= 1'b0; lds_nxt <= 1'b0; ldd_nxt <= 1'b0;
             inh <= 1'b0; idling <= 1'b0; lrex_nmi <= 1'b0; illop_trap <= 1'b0;
             f_priv <= 1'b0; f_ill <= 1'b0; f_af <= 1'b0; abort <= 1'b0;
+            x12op <= X_NONE; ir2 <= 16'h0000; int_en <= 1'b1;
+            mba <= 128'd0; mbb <= 128'd0; mmask <= 128'd0; msa <= 16'h0000; mda <= 16'h0000;
+            ms_reg <= 1'b0; ms_m2 <= 1'b0; md_reg <= 1'b0; md_m2 <= 1'b0;
+            msn <= 5'd1; mdn <= 5'd1; msc <= 4'd0; mi <= 5'd0; msel <= 1'b0;
+            mnext <= S_END; mcnt <= 8'd0; mval <= 8'd0; mfound <= 1'b0;
+            mw <= 5'd1; mfs <= 16'h0000; mbcd <= 156'd0; mk <= 6'd0;
+            sn <= 16'h0000; stg <= 1'b0; sck0 <= 16'hFFFF; sj <= 16'h0000; sj0 <= 16'h0000;
+            ssa <= 16'h0000; sda <= 16'h0000; stos <= 16'h0000; slim <= 16'h0000;
+            sbot <= 16'h0000; sadr <= 16'h0000; ssel <= 1'b0; sret <= S_END;
+            sbyte <= 8'h00; smb <= 8'h00; sdb <= 8'h00; slast <= 8'h00; stag <= 8'h00;
+            sb <= 8'h00; scrc <= 16'h0000; spoly <= 16'h0000; sck_out <= 16'hFFFF;
+            sbchk <= 1'b0; sno_inc <= 2'b00; f_so <= 1'b0;
+            slk <= 15'd0; scd <= 15'd0; sovf <= 1'b0; stv <= 16'h0000; stm <= 16'h0000; stt <= 16'h0000;
         end else begin
             case (state)
 
@@ -511,12 +920,12 @@ module core (
                     if (lrex_nmi) lrex_nmi <= 1'b0;
                     else          nmi_ack  <= 1'b1;
                     cs_start(CS_TRAP, 16'hFFFC, K_INTA, 2'd0, 4'd0);
-                end else if (!inh && illop_trap) begin
+                end else if (!inh && ints_on && illop_trap) begin
                     // Illegal opcode: level 2 regardless of the mask (§6.3).
                     idling     <= 1'b0;
                     illop_trap <= 1'b0;
                     cs_start(CS_TRAP, 16'h0008, K_INTA, 2'd0, 4'd1);
-                end else if (!inh && lvl_take) begin
+                end else if (!inh && ints_on && lvl_take) begin
                     idling <= 1'b0;
                     if (from_ic) begin
                         irq_ack     <= 1'b1;
@@ -528,6 +937,7 @@ module core (
                 end else begin
                     inh <= 1'b0;
                     ipc <= pc;
+                    ppc <= ipc;
                     mem_call(1'b0, pc, 16'h0000, K_IAQ, curmap, 1'b0, S_IF);
                     pc  <= pc + 16'd2;
                 end
@@ -602,7 +1012,7 @@ module core (
             S_EA3: begin
                 // autoincrement written back before the operand is read (sim990)
                 ea <= mdr;
-                reg_write({1'b0, ea_r}, mdr + (ea_byte ? 16'd1 : 16'd2), S_EA3B);
+                reg_write({1'b0, ea_r}, mdr + ea_ai, S_EA3B);
             end
             S_EA3B: state <= ea_ret;
 
@@ -702,8 +1112,10 @@ module core (
                         state  <= S_END;
                     end else
                         reg_read({1'b0, ir[3:0]}, S_LMF1);
-                end else if (ir[15:8] == 8'h03 && ir[7:5] >= 3'd2 && ir[7:4] != 4'hF) begin
-                    // IDLE RSET RTWP CKON CKOF LREX (>0340->03EF)
+                end else if (ir[15:8] == 8'h03 && ir[7:5] >= 3'd2 && ir[7:4] != 4'hF &&
+                             !(x12_on && ir[4:0] != 5'd0)) begin
+                    // IDLE RSET RTWP CKON CKOF LREX (>0340->03EF; the 990/12
+                    // personality takes only the exact codes, spec §6.7)
                     cls <= CL_CTL;
                     if (ir[7:5] == 3'd4)                    // RTWP
                         reg_read(5'd15, S_RT1);
@@ -725,6 +1137,29 @@ module core (
                 end else if (ir[15:4] == 12'h009) begin     // LWP
                     cls <= CL_LWP;
                     reg_read({1'b0, ir[3:0]}, S_LWP1);
+                end else if (x12_ir != X_NONE) begin        // 990/12 (core12.vh)
+                    cls   <= CL_X12;
+                    x12op <= x12_ir;
+                    case (x12_ir)
+                        X_STPC: reg_write({1'b0, ir[3:0]}, ipc, S_END);
+                        X_LIM, X_EINT, X_DINT: begin        // privileged
+                            if (user) begin
+                                f_priv <= 1'b1;
+                                state  <= S_END;
+                            end else if (x12_ir == X_LIM)
+                                reg_read({1'b0, ir[3:0]}, S_LIM1);
+                            else begin
+                                int_en <= (x12_ir == X_EINT);
+                                if (x12_ir == X_EINT)
+                                    inh <= 1'b1;            // effective after the next instruction
+                                state  <= S_END;
+                            end
+                        end
+                        default: begin                      // second word
+                            mem_call(1'b0, pc, 16'h0000, K_IOP, curmap, 1'b0, S_XW);
+                            pc <= pc + 16'd2;
+                        end
+                    endcase
                 end else begin
                     cls   <= CL_ILL;
                     f_ill <= 1'b1;
@@ -1019,7 +1454,10 @@ module core (
             S_CTL2: begin
                 case (ir[7:5])
                     3'd2: idling   <= 1'b1;                 // IDLE
-                    3'd3: st[3:0]  <= 4'd0;                 // RSET
+                    3'd3: begin                             // RSET (990/12: also EINT)
+                        st[3:0] <= 4'd0;
+                        int_en  <= 1'b1;
+                    end
                     3'd7: lrex_nmi <= 1'b1;                 // LREX (conflict 10: NMI)
                     default: ;                              // CKON, CKOF: devices see the CRU write
                 endcase
@@ -1095,12 +1533,14 @@ module core (
             S_END: begin
                 if (f_priv) err_privop <= 1'b1;
                 if (f_af)   err_af     <= 1'b1;
+                if (f_so)   err_so     <= 1'b1;
                 if (f_ill) begin
                     err_illop  <= 1'b1;
                     illop_trap <= 1'b1;
                 end
                 f_priv <= 1'b0;
                 f_af   <= 1'b0;
+                f_so   <= 1'b0;
                 f_ill  <= 1'b0;
                 // LDS/LDD apply to the next instruction only.
                 lds_cur <= lds_nxt;
@@ -1110,10 +1550,12 @@ module core (
                 // An error pulse reaches the error register's level-2
                 // request (err_irq) one cycle later: wait for it so the
                 // trap is taken at this boundary.
-                state   <= (f_priv || f_af) ? S_ERRW : S_BOUND;
+                state   <= (f_priv || f_af || f_so) ? S_ERRW : S_BOUND;
             end
 
             S_ERRW: state <= S_BOUND;
+
+`include "core12.vh"
 
             default: state <= S_RESET;
             endcase

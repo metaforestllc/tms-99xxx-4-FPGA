@@ -21,6 +21,9 @@ and can ask for a disk and leave out the trace comparison:
                            copies must be the same afterwards
     * NOTRACE              compare memory (and disk) only: for tests whose
                            instruction stream depends on device timing
+    * MODEL 12             990/12 test (decision 66): asm990 and sim990 -m 12,
+                           the ROM padded to the 8 KB sim990 loads, and the
+                           RTL started in personality code 1 (+pers=1)
 Known, accepted differences from sim990 (spec §13.4) are not filtered yet:
 tests avoid them.
 
@@ -45,12 +48,12 @@ def simcmd(tb):
     return ["vvp", "-n", tb] if tb.endswith(".vvp") else [tb]
 
 
-def build_rom(asm, out):
+def build_rom(asm, out, model="10A"):
     name = os.path.splitext(os.path.basename(asm))[0]
     obj = os.path.join(out, name + ".obj")
     rom = os.path.join(out, name + ".rom")
     hexf = os.path.join(out, name + ".hex")
-    subprocess.run([ASM990, "-m", "10A", "-I", os.path.dirname(os.path.abspath(asm)),
+    subprocess.run([ASM990, "-m", model, "-I", os.path.dirname(os.path.abspath(asm)),
                     "-l", os.path.join(out, name + ".lst"), "-o", obj, asm],
                    check=True, stdout=subprocess.DEVNULL)
     subprocess.run([sys.executable, os.path.join(REPO, "boot10a", "obj2rom.py"), obj, rom], check=True)
@@ -60,7 +63,19 @@ def build_rom(asm, out):
             f.write("%02X%02X\n" % (data[i], data[i + 1]))
     wp = (data[0x3FC] << 8) | data[0x3FD]
     pc = (data[0x3FE] << 8) | data[0x3FF]
+    if model == "12":
+        # sim990 -m 12 loads an 8 KB ROM from >1FFC00; the test ROM is the
+        # first 1 KB of it.
+        open(rom, "wb").write(data + bytes(8192 - len(data)))
     return rom, hexf, wp, pc
+
+
+def model_of(asm):
+    for line in open(asm):
+        m = re.match(r"\*\s*MODEL\s+(\S+)", line)
+        if m:
+            return m.group(1)
+    return "10A"
 
 
 def directives(asm):
@@ -82,11 +97,11 @@ def dump_spec(asm):
     return 0x0100, 64
 
 
-def run_sim990(rom, wp, pc, out, lo, words, disk=None):
+def run_sim990(rom, wp, pc, out, lo, words, disk=None, model="10A"):
     trace = os.path.join(out, "sim990.trace")
     if os.path.exists(trace):
         os.remove(trace)
-    s = Sim([SIM990, "-m", "10A", "-s", "512K", "-r", rom], log=os.path.join(out, "sim990.log"))
+    s = Sim([SIM990, "-m", model, "-s", "512K", "-r", rom], log=os.path.join(out, "sim990.log"))
     s.expect(r"\n: ")
     cmds = ["w >%04X" % wp, "p >%04X" % pc, "tr 0 %s" % trace]
     if disk:
@@ -127,13 +142,15 @@ def parse_sim990_trace(path):
     return rows
 
 
-def run_rtl(vvp, hexf, out, lo, words, disk=None):
+def run_rtl(vvp, hexf, out, lo, words, disk=None, model="10A"):
     trace = os.path.join(out, "rtl.trace")
     dumpf = os.path.join(out, "rtl.dump")
     args = simcmd(vvp) + ["+rom=" + hexf, "+trace=" + trace, "+dump=" + dumpf,
             "+dumplo=%04X" % lo, "+dumpwords=%d" % words]
     if disk:
         args.append("+disk=" + disk)
+    if model == "12":
+        args.append("+pers=1")
     r = subprocess.run(args, capture_output=True, text=True)
     open(os.path.join(out, "rtl.log"), "w").write(r.stdout + r.stderr)
     rows = []
@@ -216,9 +233,10 @@ def main():
             db_img = os.path.join(out, "rtl.dsk")
             mkdisk.make(disk, da_img)
             mkdisk.make(disk, db_img)
-        rom, hexf, wp, pc = build_rom(asm, out)
-        a, da = run_sim990(rom, wp, pc, out, lo, words, da_img)
-        b, db, summary = run_rtl(vvp, hexf, out, lo, words, db_img)
+        model = model_of(asm)
+        rom, hexf, wp, pc = build_rom(asm, out, model)
+        a, da = run_sim990(rom, wp, pc, out, lo, words, da_img, model)
+        b, db, summary = run_rtl(vvp, hexf, out, lo, words, db_img, model)
         ok = compare(name, a, b, da, db, notrace) and "violations" not in summary
         if disk:
             ok = compare_disks(name, da_img, db_img) and ok

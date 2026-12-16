@@ -1,0 +1,225 @@
+	IDT	'TX12DF'
+* 990/12 instructions where the spec follows the Assembly Language
+* Reference and sim990 3.6.0 differs (spec §13.4), so sim990 cannot
+* check them:
+*  - XF status compares the stored result (Asm Ref 3-226 example);
+*  - IOF across two words (sim990 reverses the wrong bits);
+*  - word-pair field operands autoincrement by 2 (sim990: 4);
+*  - a symbolic word-pair source (sim990 does not step over the address);
+*  - SM carry with a borrow into a most significant byte of >00;
+*  - NRM carry is the result's sign bit when no shift is needed;
+*  - BDC and DBC over the full 16 bytes (sim990 converts two 64-bit
+*    halves apart), DBC with a minus before a plus (negative), and DBC's
+*    A> from the result's first byte (sim990: its last).
+* Status words are masked to bits 0-4 (ANDI >F800).
+* MODEL 12
+* DUMP >0200 108
+* EXPECT >0200 >0037
+* EXPECT >0202 >C000
+* EXPECT >0204 >123A
+* EXPECT >0206 >2678
+* EXPECT >0208 >0302
+* EXPECT >020A >0045
+* EXPECT >020C >0306
+* EXPECT >020E >0302
+* EXPECT >0210 >0045
+* EXPECT >0212 >5A5A
+* EXPECT >0214 >FFFF
+* EXPECT >0216 >8000
+* EXPECT >0218 >00FF
+* EXPECT >021A >D000
+* EXPECT >021C >9000
+* EXPECT >021E >0007
+* EXPECT >0220 >C800
+* EXPECT >0222 >8800
+* EXPECT >0224 >C000
+* EXPECT >0226 >C800
+* EXPECT >0228 >8000
+* EXPECT >022A >8000
+* EXPECT >022C >C000
+* EXPECT >0240 >3334
+* EXPECT >0242 >3630
+* EXPECT >0244 >3436
+* EXPECT >0246 >3932
+* EXPECT >0248 >3331
+* EXPECT >024A >3733
+* EXPECT >024C >3136
+* EXPECT >024E >3837
+* EXPECT >0250 >3330
+* EXPECT >0252 >3337
+* EXPECT >0254 >3135
+* EXPECT >0256 >3838
+* EXPECT >0258 >3431
+* EXPECT >025A >3035
+* EXPECT >025C >3732
+* EXPECT >025E >372B
+* EXPECT >0260 >3334
+* EXPECT >0262 >3630
+* EXPECT >0264 >3436
+* EXPECT >0266 >3932
+* EXPECT >0268 >3331
+* EXPECT >026A >3733
+* EXPECT >026C >3136
+* EXPECT >026E >3837
+* EXPECT >0270 >3330
+* EXPECT >0272 >3337
+* EXPECT >0274 >3135
+* EXPECT >0276 >3838
+* EXPECT >0278 >3431
+* EXPECT >027A >3035
+* EXPECT >027C >3732
+* EXPECT >027E >382D
+* EXPECT >0280 >3130
+* EXPECT >0282 >3030
+* EXPECT >0284 >3030
+* EXPECT >0286 >3030
+* EXPECT >0288 >3030
+* EXPECT >028A >3030
+* EXPECT >028C >3030
+* EXPECT >028E >3030
+* EXPECT >0290 >3030
+* EXPECT >0292 >3030
+* EXPECT >0294 >3030
+* EXPECT >0296 >3030
+* EXPECT >0298 >3030
+* EXPECT >029A >3030
+* EXPECT >029C >3030
+* EXPECT >029E >302B
+* EXPECT >02A0 >3837
+* EXPECT >02A2 >3937
+* EXPECT >02A4 >3031
+* EXPECT >02A6 >3839
+* EXPECT >02A8 >3633
+* EXPECT >02AA >3936
+* EXPECT >02AC >372B
+* EXPECT >02AE >2020
+* EXPECT >02B0 >2020
+* EXPECT >02B2 >2020
+* EXPECT >02B4 >2020
+* EXPECT >02B6 >2020
+* EXPECT >02B8 >2020
+* EXPECT >02BA >2020
+* EXPECT >02BC >2020
+* EXPECT >02BE >2020
+* EXPECT >02C0 >FFFF
+* EXPECT >02C2 >FFF3
+* EXPECT >02C4 >60D3
+* EXPECT >02C6 >632F
+* EXPECT >02C8 >B98B
+* EXPECT >02CA >1215
+* EXPECT >02CC >C000
+* EXPECT >02CE >0000
+* EXPECT >02D0 >FFF4
+* EXPECT >02D2 >0000
+* EXPECT >02D4 >00C8
+	AORG	>FC00
+START	LI	R5,>0200
+	LI	R1,>1234
+	MOV	R1,@>0300
+	LI	R1,>5678
+	MOV	R1,@>0302
+	LI	R1,>7BA4
+	MOV	R1,@>0310
+* XF: the Asm Ref example, L> and A> set though the field's first bit is 1
+	CLR	R6
+	SLA	R6,1			C, OV clear
+	XF	@>0310,R7,(3,6)
+	STST	R6
+	MOV	R7,*R5+
+	ANDI	R6,>F800
+	MOV	R6,*R5+
+* IOF across two words: bits 12-19 of >1234 >5678
+	IOF	@>0300,(12,8)
+	MOV	@>0300,*R5+
+	MOV	@>0302,*R5+
+	LI	R1,>1234		restore
+	MOV	R1,@>0300
+	LI	R1,>5678
+	MOV	R1,@>0302
+* word-pair operands autoincrement by 2
+	LI	R3,>0300
+	XF	*R3+,R8,(12,8)
+	MOV	R3,*R5+
+	MOV	R8,*R5+
+	LI	R4,>0304
+	INSF	R1,*R4+,(12,8)
+	MOV	R4,*R5+
+	LI	R3,>0300
+	IOF	*R3+,(12,8)
+	MOV	R3,*R5+
+	IOF	@>0300,(12,8)		back again
+* a symbolic word-pair source: the next instruction follows the address
+	XF	@>0300,R8,(12,8)
+	LI	R9,>5A5A
+	MOV	R8,*R5+
+	MOV	R9,*R5+
+* SM: >0000 - >0001 borrows out; >0100 - >0001 does not
+	CLR	@>0320
+	LI	R1,1
+	MOV	R1,@>0322
+	SM	@>0322,@>0320,2
+	STST	R6
+	MOV	@>0320,*R5+
+	ANDI	R6,>F800
+	MOV	R6,*R5+
+	LI	R1,>0100
+	MOV	R1,@>0320
+	SM	@>0322,@>0320,2
+	STST	R6
+	MOV	@>0320,*R5+
+	ANDI	R6,>F800
+	MOV	R6,*R5+
+* NRM of >8000: no shift, C is the sign
+	LI	R1,>8000
+	LI	R2,7
+	NRM	R1,R2,2
+	STST	R6
+	ANDI	R6,>F800
+	MOV	R6,*R5+
+	MOV	R2,*R5+
+* BDC and DBC, full width; status masked to L> A> EQ OV
+	LI	R1,>0240
+	LI	R2,>2020
+FILL	MOV	R2,*R1+
+	CI	R1,>0300
+	JNE	FILL
+	CLR	R0			count 16: R0 bits 12-15 zero
+	BDC	@BMAX,@>0240		2^127-1: OV
+	STST	R6
+	ANDI	R6,>E800
+	MOV	R6,*R5+
+	BDC	@BMIN,@>0260			-2^127: OV
+	STST	R6
+	ANDI	R6,>E800
+	MOV	R6,*R5+
+	BDC	@BE30,@>0280			10^30: fits
+	STST	R6
+	ANDI	R6,>E800
+	MOV	R6,*R5+
+	BDC	@BMAX,@>02A0,7		>7FFFFFFFFFFFFF: OV
+	STST	R6
+	ANDI	R6,>E800
+	MOV	R6,*R5+
+	DBC	@DE30,@>02C0			-10^30
+	STST	R6
+	ANDI	R6,>E800
+	MOV	R6,*R5+
+	DBC	@DM12,@>02D0,2		'-12+': negative
+	STST	R6
+	ANDI	R6,>E800
+	MOV	R6,*R5+
+	DBC	@D200,@>02D2,4		200: A> though the last byte is >C8
+	STST	R6
+	ANDI	R6,>E800
+	MOV	R6,*R5+
+	LIMI	0
+	IDLE
+BMAX	DATA	>7FFF,>FFFF,>FFFF,>FFFF,>FFFF,>FFFF,>FFFF,>FFFF
+BMIN	DATA	>8000,0,0,0,0,0,0,0
+BE30	DATA	>0000,>000C,>9F2C,>9CD0,>4674,>EDEA,>4000,>0000
+DE30	TEXT	'-1000000000000000000000000000000'
+DM12	TEXT	'-12+'
+D200	TEXT	'     200'
+	AORG	>FFFC
+	DATA	>0100,START
+	END

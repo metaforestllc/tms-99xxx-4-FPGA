@@ -52,7 +52,9 @@ module cmoda7_top #(
     parameter [31:0]  SD_BASE      = 32'd0,
     parameter integer PERF         = 0,     // 1: instruction timing registers (build step perf)
     parameter integer MEM_KB       = 0,     // 0: the SRAM; else block RAM main memory (build steps perfbram, bram)
-    parameter integer SD_MODE      = 1      // 1: SD bus mode (4-bit); 0: SPI mode
+    parameter integer SD_MODE      = 1,     // 1: SD bus mode (4-bit); 0: SPI mode
+    parameter integer ISA12        = 0,     // 990/12 instructions in the core (build step x12)
+    parameter [7:0]   PERS_OK      = 8'h01  // personality codes accepted (bit n = code n)
 ) (
     input  wire        sysclk,
     input  wire [1:0]  btn,
@@ -169,7 +171,7 @@ module cmoda7_top #(
         .SD_SLOW_HALF(SD_SLOW), .SD_FAST_HALF(SD_FAST), .SD_MODE(SD_MODE), .SD_BUS_HALF(SD_BUS),
         .SD_PWRUP(SD_PWRUP),
         .SD_BASE(SD_BASE), .BOOTROM_FILE(BOOTROM_FILE), .BIOS_FILE(BIOS_FILE), .BIOS_EN(BIOS_EN),
-        .MEM_KB(MEM_KB), .SPI_HALF(2)
+        .MEM_KB(MEM_KB), .SPI_HALF(2), .ISA12(ISA12), .PERS_OK(PERS_OK)
     ) u_sys (
         .clk(clk), .rst(rst), .nmi_in(load),
         .sram_a(MemAdr), .sram_d_o(sram_d_o), .sram_d_i(MemDB), .sram_d_oe(sram_d_oe),

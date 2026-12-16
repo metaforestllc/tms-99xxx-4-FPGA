@@ -80,6 +80,7 @@ module crusys #(
     input  wire        err_illop,
     input  wire        err_map,
     input  wire        err_af,
+    input  wire        err_so,          // 990/12 stack overflow (error bit 8, >0080)
     input  wire        err_tlto,
     output wire        err_irq,
     output wire [15:0] errbits,
@@ -93,6 +94,7 @@ module crusys #(
     // personality (§10.4)
     input  wire        restart,     // core: NMI taken
     input  wire        ovl_init,    // BIOS overlay at hard reset (§10.8): 1 if the build has a BIOS
+    input  wire [2:0]  pers_init,   // personality code at hard reset (0 = 990/10A)
     output wire        ovl,         // active BIOS overlay
     output wire [2:0]  pers,        // active code
     output wire        eia_sel,     // active console model
@@ -215,11 +217,11 @@ module crusys #(
             men_d        <= 1'b0;
             panel_lights <= 16'h0000;
             meta_lo      <= 13'd0;
-            a_code       <= 3'd0;
-            p_code       <= 3'd0;
+            a_code       <= pers_init;
+            p_code       <= pers_init;
             w_code       <= 3'd0;
-            a_map        <= defmap(3'd0);
-            p_map        <= defmap(3'd0);
+            a_map        <= defmap(pers_init);
+            p_map        <= defmap(pers_init);
             w_touch      <= 1'b0;
             a_ovl        <= ovl_init;
             p_ovl        <= ovl_init;
@@ -317,6 +319,7 @@ module crusys #(
 
             // error sources win over a clear in the same cycle
             if (err_af)     eb[4]  <= 1'b1;
+            if (err_so)     eb[7]  <= 1'b1;
             if (err_map)    eb[11] <= 1'b1;
             if (err_illop)  eb[13] <= 1'b1;
             if (err_privop) eb[14] <= 1'b1;

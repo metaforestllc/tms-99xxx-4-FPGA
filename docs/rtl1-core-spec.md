@@ -199,7 +199,7 @@ Ts/Td modes 0 register, 1 indirect, 2 symbolic/indexed (index register 0 = symbo
 
 ### 6.3 Undefined opcodes
 
-RTL 1 has no Macrostore (decision 34: empty Macrostore behaves as 99000 **baseline mode**). Every opcode not in §6.1, and XOP with ST11 = 1, takes the **illegal-opcode error**: set ILLOP (error register bit 13) and request level 2 (§6.4). Per the 10A (§1.5.5.3 of the 10A General Description) the illegal-opcode trap is **not gated by the interrupt mask** and does not change it except as a level-2 context switch normally does. Saved PC: the word after the opcode (two-word opcodes are not defined in RTL 1). This also covers the 990/12-only opcodes (set C), which the 10A personality doesn't implement.
+RTL 1 has no Macrostore (decision 34: empty Macrostore behaves as 99000 **baseline mode**). Every opcode not in §6.1, and XOP with ST11 = 1, takes the **illegal-opcode error**: set ILLOP (error register bit 13) and request level 2 (§6.4). Per the 10A (§1.5.5.3 of the 10A General Description) the illegal-opcode trap is **not gated by the interrupt mask** and does not change it except as a level-2 context switch normally does. Saved PC: the word after the opcode (two-word opcodes are not defined in RTL 1). This also covers the 990/12-only opcodes (set C) under the 10A personality; under code 1 those built so far execute (§6.7).
 
 ### 6.4 Interrupts and traps
 
@@ -233,6 +233,68 @@ Taking an interrupt or trap at level n: fetch new WP from >4n and new PC from >4
 | LREX | >1ECE (recorded in our notes) | **raise NMI** (990 personality; conflict 10) |
 
 The exact CRU bit for each comes from the 99105A external-instruction table **[Open: confirm offsets; only LREX >1ECE is recorded in our notes]**. The CRU write is also sent to crusys so a platform device on the external CRU sees it (later releases).
+
+### 6.7 990/12 instructions (decision 66)
+
+The 990/12 instructions are built when the core's parameter `ISA12` is 1 and execute only while the active personality code is 1 (990/12; §10.4, decision 63). With `ISA12` = 0, or under another code, they take the illegal-opcode error of §6.3 (`t_x12ill`). They are in the fixed decoder, not Macrostore (decision 34). Behaviour follows the 990/10–12 Assembly Language Reference (Asm Ref) page by page; where sim990 3.6.0 differs, §13.4 lists it. Done so far (2026-12-15):
+
+| Group | Instructions (opcode) | Notes |
+|---|---|---|
+| System | STPC >0030+R, LIM >0070+R, EINT >002E, DINT >002F | LIM, EINT, DINT privileged. DINT blocks levels 1–15 and the illegal-opcode trap; EINT takes effect after the next instruction; RSET and reset re-enable |
+| Address and jumps | MOVA >002B, SRJ >0C0C, ARJ >0C0D, BLSK >00B0+R | SRJ/ARJ count 0 = R0; BLSK pushes the return address as two bytes at R−2 |
+| Bits | TMB >0C09, TCMB >0C0A, TSMB >0C0B | P = >3FF takes the position from R0 |
+| Multiple precision (format 11) | AM >002A, SM >0029, ANDM >0028, ORM >0027, XORM >0026, SWPM >0025, CNTO >0020, LTO >001F, RTO >001E, NRM >0C08, BDC >0023, DBC >0024 | count C, or R0 bits 12–15, 0 = 16 bytes; mode 3 increments by the byte count (BDC's destination and DBC's source by twice it); CNTO/LTO/RTO/NRM add to a destination word |
+| Multiple precision shifts (format 13) | SLAM >001D, SRAM >001C | shift count SC, or R0 bits 4–7, 0 = no shift |
+| Extend precision (format 21) | EP >03F0+DC | DC, or R0 bits 4–7, 0 = 16; OV and nothing stored if the source is longer |
+| Fields (formats 15, 16) | IOF >0E00+W, INSF >0C10+W, XV >0C20+W, XF >0C30+W | W, or R0 bits 12–15, 0 = 16; P, or R0 bits 4–7; P+W > 16 uses the next word; mode 3 increments by 2 |
+| Strings (format 12) | CS >0040+CK, SEQB >0050+CK, MOVS >0060+CK, MVSR >00C0+CK, MVSK >00D0+CK, POPS >00E0+CK, PSHS >00F0+CK, SNEB >0E10+CK, CRC >0E20+CK, TS >0E30+CK | length C, or R0 = the length (C = 0), or a tagged string (C = 0, R0 = >FFFF: the first byte is the length, counting itself, tag 0 = 256); register CK is the checkpoint (−1 = start); stack descriptors (TOS, limit, bottom) for MVSK, POPS, PSHS |
+| List searches (format 20) | SLSL >0021, SLSP >0022 | SLSP privileged; condition C 0–9 (Asm Ref table 3-6), 10–15 illegal opcode; SLSP's links are biases (physical = bias × >20 + displacement) |
+| Personality decode | IDLE, RSET, RTWP, CKON, CKOF, LREX | under code 1 only at their exact codes (bits 12–15 = 0); LCS >00A0+R and EMD >002D take the illegal-opcode error |
+
+Implementation (Claude's design): one multiple-precision engine in `rtl/core12.vh` loads a field of 1–16 bytes into a 128-bit register, left-aligned (byte 0 in bits 127:120, zeros below), so add, subtract, compare and the shifts are the same for every count. Loads and stores use whole words where the field covers them and byte read-modify-write at the ends. The shifts, count/position searches, NRM, the field instructions and BDC's double dabble go one bit per clock, so no wide barrel shifter sits in the 120 MHz path; BDC uses no divider (decision 47: timing is not cycle-exact). DBC multiplies its accumulator by ten with shifts and one 128-bit add per character.
+
+**Strings** (Claude's design): a byte-serial engine in `rtl/core12.vh`. Each byte is a word read, and each byte written is a read-modify-write of its word. The details:
+- **Operand addresses** are computed once, at the start, with mode 3 treated as mode 1. The mode-3 increments are applied only when the instruction completes, so an interrupted string runs again with its registers unchanged. The increments:
+
+  | Instruction | Source | Destination |
+  |---|---|---|
+  | SEQB, SNEB | 2 | — |
+  | TS | 256 | — |
+  | MVSK, POPS | 6 (the descriptor) | — |
+  | CRC | — | 2 |
+  | PSHS | — | 6 |
+  | the others | the length | the length |
+
+  SEQB and SNEB of length 0 leave the destination alone, and TS of length 0 increments nothing.
+- **Checkpoint:** CK holds the index of the last byte done. The index counts the tag as byte 0. For MVSR and PSHS it counts from the end of the string.
+- **Status kept across an interrupt:** the running compare-to-zero status of the moves and TS is kept in ST bits 0–2, so it survives the interrupt. With CK ≠ −1 the instruction starts from CK + 1 and keeps the status it finds, as the Asm Ref says for the skipped bytes.
+- **Interrupts:** a string of 16 bytes or more is interruptible between bytes, after at least one byte. The core:
+  - stores CK;
+  - for CRC, also stores its partial sum to the destination;
+  - sets the saved PC to the instruction itself, or to its LDS or LDD prefix if it has one;
+  - and makes no increments.
+  
+  With a prefix, the return runs LDS/LDD again, which reloads map file 2 (also correcting a handler that changed it), and the instruction resumes through it. The core keeps the previous instruction's address (`ppc`) for this, since a prefix applies only to the instruction right after it. This is what sim990 does for SLSL/SLSP (`simeops.c`, `ldspc`/`lddpc`). The Asm Ref says only that "the program counter is adjusted so that upon return from the interrupt the instruction is reexecuted". The user decided the strings stay interruptible under a prefix (decision 67). One caveat: an LDS/LDD with a mode-3 operand increments its register again on the rerun, as in sim990.
+- **Stack descriptors:** POPS, PSHS and MVSK check the limit and bottom before moving anything (only when the length is not 0). On a failure:
+  - ST bits 0–2 are cleared;
+  - error bit 8 (>0080, stack overflow) is set and level 2 is requested;
+  - nothing moves, no register is incremented, and CK is unchanged.
+  
+  A descriptor in a register (T = 0) is only the TOS, with no check.
+- **Tags:** the moves copy the tag from the source to the destination on every execution. TS, SEQB and SNEB find the tag in the destination and skip it. For CS with unequal tags, CK becomes 0, the status comes from comparing the tags, and run again it compares the shorter length.
+- **CRC** follows sim990's bit order: the byte goes into the high half of the word, then eight shifts right with the polynomial in R(CK+1) applied when bit 15 is 1. No Asm Ref example checks it.
+
+**List searches** (Claude's design): the core reads the five control-block words and the node pair, then alternates between reading a node's compare word and following its link:
+- **Stop conditions:** a hit sets EQ; reaching the terminal link resets EQ.
+- **Empty list:** if the pair holds the terminal link, nothing is tested and EQ is reset (Asm Ref).
+- **Interrupts:** a search is interruptible between nodes, after the first. It stores the pair as its checkpoint, saves the PC of the instruction (or of its LDS/LDD prefix, as for strings), and makes no increments.
+- **SLSP** sends map code 3 with physical address bits 20–16 (`m_ph`). The mapper passes `{ph, la}` through with no TPCS rule and no error. Map code 3 was never sent before.
+
+**Decode:** under code 1, format VII decodes only at the exact codes. LCS and EMD are not decoded (decision 66; Claude's proposal that they trap): there is no writable control store and no microdiagnostic.
+
+The testbench's test device (§17.20) has a delayed request for these tests. LDCR 16 at CRU >0C40 sets a delay in clocks. SBO *n* at >0C20 arms level *n*, which is raised when the delay runs out.
+
+Still to do: LST/LWP and the rest of the /12's own encodings (`docs/tomorrow.md`); floating point (decision 66: later).
 
 ## 7. Privilege (decision 11, decision 15)
 
@@ -624,6 +686,32 @@ Run each test ROM in sim990 3.6.0 (`-m 10A`, config as in `sim990-tests/priv.cfg
 | Disk W7 before the first command | >A100 (reset value, as sim990's `dskreset`) | >C000 after `a d0` | `t_disk` doesn't log it |
 | Byte write to W7's low byte | a word write to W7 (the core merges bytes); no start while W7 bit 0 stays set | also clears W0 (only a write to byte 14 counts as a start) | not used by boot10a, uboot or V6 |
 | Instruction timing, bus cycles | not cycle-exact | — | traces compare per instruction, not per cycle |
+| /12 SM carry (§6.7) | C = no borrow out of the whole field (Asm Ref) | sets C when the destination's first byte is >00 or >80 and a borrow comes in from below | `t_x12dif` (RTL only) |
+| /12 NRM carry | C = the result's sign bit (Asm Ref 3-159) | C only if a 1 was shifted out, so a negative field that needs no shift leaves C clear | `t_x12dif` |
+| /12 EP status | L>, A>, EQ from the result, and OV (sim990; the Asm Ref says "none" but describes OV) | same | matches; Claude's choice to follow sim990 |
+| /12 XF status | compares the stored, zero-filled result (Asm Ref 3-226 example: A> set) | compares the field as a signed value | `t_x12dif` |
+| /12 IOF across two words | reverses the field | reverses the wrong bits (a mask constant one digit short) | `t_x12dif` |
+| /12 word-pair field operands, mode 3 | register += 2 (Asm Ref) | += 4 for INSF's destination and IOF | `t_x12dif` |
+| /12 symbolic word-pair source (XF, XV) | the address word is skipped | executes the address word as the next instruction | `t_x12dif` |
+| /12 BDC, DBC over 8 bytes | 128-bit conversion | two 64-bit halves converted apart (wrong past 8 bytes, BDC past 10^15) | `t_12bdc` keeps BDC to 6 bytes, DBC to 16 characters; `t_x12dif` checks 16 bytes |
+| /12 DBC sign | a minus anywhere makes the result negative (Asm Ref 3-81) | the last sign character wins | `t_x12dif` |
+| /12 DBC status | L>, A>, EQ of the result | A> from the result's last byte | `t_12bdc` picks values where they agree; `t_x12dif` |
+| /12 decode | format VII opcodes only at their exact codes | decoded by bits 8–11 only | `t_x12dec` (RTL only) |
+| /12 LCS, EMD | illegal opcode (no writable control store; decision 66, Claude's proposal) | LCS loads its WCS; EMD runs a fake diagnostic | `t_x12dec` |
+| /12 string interrupts | strings of 16 bytes or more stop between bytes, CK holds the place, the instruction runs again (Asm Ref) | never interrupted | `t_x12str` (RTL only) |
+| /12 checkpoint use | every string instruction starts from CK + 1 | MVSR, MVSK, POPS, PSHS, TS, CRC ignore CK | sim990 tests set CK −1 first |
+| /12 CS run again to the end | EQ, CK −1 (Asm Ref 3-79 loop) | EQ reset | `t_x12str` |
+| /12 MOVS status with CK set | the status found for the skipped bytes is kept | recomputed from the bytes moved | `t_x12str` |
+| /12 TS status | from the whole result (L> A> if any later byte is not zero) | from the first byte | `t_x12str` |
+| /12 CRC end | CK −1 | CK unchanged | sim990 tests set CK −1 first |
+| /12 tagged MVSR | the tag moves once, to the destination's first byte | the source tag is moved as data too | `t_x12str`; `t_12str` uses an R0 length |
+| /12 tagged SEQB, SNEB | CK counts the tag as byte 0 | counts from the first data byte | `t_x12str` |
+| /12 tag 0 | 256 everywhere | not handled as 256 in every instruction | avoided |
+| /12 stack overflow | checked before anything moves or is incremented | MVSK increments its source first | `t_x12str` |
+| /12 empty list (SLSL, SLSP) | pair unchanged, EQ reset, nothing tested (Asm Ref) | tests the terminal node's compare word | `t_x12lst` (RTL only) |
+| /12 list search, reserved condition 10–15 | illegal opcode (Asm Ref table 3-6) | never true: searches to the end | `t_x12lst` |
+| /12 SLSP with ST8 = 1 | physical addresses always | logical addresses through the map file in ST8 | avoided |
+| /12 list search interrupts | between nodes, the pair as checkpoint (Asm Ref) | never interrupted | `t_x12lst` |
 
 ## 14. Milestones and order of work
 
@@ -1150,3 +1238,39 @@ Hardware and behaviour in §10.8. The design is Claude's.
 - **Timing at 120 MHz** (BIOS build): +0.191 ns, 5,393 LUTs, 2.5 block-RAM tiles.
 - **Board, over JTAG** (the BIOS build): the BIOS printed its page, found no settings, counted down and booted V6 to `Year:` 5.2 s after the load. The first save (the user's approval) failed its read-back, from the polling bug above; nothing else was written. With the fix: a bare return during the countdown and another at the prompt each printed the banner page; S printed `Saved to copy A`; after a second JTAG load (a hard reset) the BIOS printed `Settings: A, sequence >0001` and booted V6 to `Year:`. So the core erases, programs and reads the real flash. The flash now holds copy A at >3FE000; the bitstream in the flash is still the §17.19 build.
 - **Not yet:** the BIOS build in the flash. By decision 65 it stays out until the other personalities exist; board tests load it over JTAG.
+
+### 17.23 Step 11 of §14, first part: 990/12 integer, bit, field and conversion instructions (2026-12-15)
+
+Decision 66; behaviour in §6.7. The implementation is Claude's design.
+
+| File | Change |
+|---|---|
+| `rtl/core.v` | Parameter `ISA12`, input `isa12`; state width 7 bits; the /12 decoder `x12dec`, the second instruction word, the DINT flag, autoincrement by a byte count (`ea_startn`), the multiple-precision engine's registers |
+| `rtl/core12.vh` (new) | The /12 states, included in the core's state case |
+| `rtl/crusys.v` | Input `pers_init`: the personality after a hard reset (testbench) |
+| `rtl/tms99k_top.v` | Parameter `ISA12` (0 in the board build so far); `isa12` = personality code 1 |
+| `tb/tb_core.v` | `ISA12` = 1; plusarg `+pers=N`; the test device's delayed request (LDCR 16 at >0C40 sets the delay, SBO *n* at >0C20 arms level *n*); wires `err_so`, `m_ph` |
+| `rtl/mapper.v`, `tb/unit/tb_mapper.v` | Map code 3: physical address `{ph, la}`, no error (SLSP) |
+| `sim/core_diff.py`, `sim/rtl_expect.py` | Directive `* MODEL 12`: assemble with `-m 12`, run sim990 as a 990/12 (its 8 KB ROM is padded), start the RTL in code 1 |
+| `sim/Makefile` | Lint of the core with `ISA12` = 1 |
+| `sw/core/t_12short.asm`, `t_12mp.asm`, `t_12fld.asm`, `t_12bdc.asm` (new) | Compared with sim990 `-m 12`: STPC, LIM, MOVA, SRJ, ARJ, BLSK, DINT/EINT, TMB/TCMB/TSMB; format 11, 13, 21 with the Asm Ref examples; IOF, INSF, XV, XF; BDC, DBC |
+| `rtl/crusys.v` | Input `err_so`: error bit 8 (>0080), stack overflow |
+| `sw/core/t_12str.asm`, `t_12cmp.asm`, `t_12lst.asm` (new) | Compared with sim990 `-m 12`: the moves and stack strings, CS/SEQB/SNEB/TS/CRC, SLSL/SLSP, with the Asm Ref examples |
+| `sw/core/t_x12ill.asm` (new) | Under the 10A personality all 42 /12 opcodes so far trap as illegal |
+| `sw/rtl/t_x12dif.asm`, `t_x12str.asm`, `t_x12lst.asm`, `t_x12dec.asm`, `t_x12pfx.asm` (new) | RTL only, the cases of §13.4 where sim990 differs: field and conversion results, string and list interrupts (also under LDS/LDD, resuming through map file 2), stack overflow, tags, the exact decode |
+
+| `rtl/tms99k_top.v`, `board/cmoda7/cmoda7_top.v`, `build.tcl`, `build.sh` | Board step `x12`: `ISA12` = 1, personality codes 0 and 1 accepted (`PERS_OK` = 3), in `build/<MHz>mhz_x12/` |
+
+- **Simulation** (2026-12-15, the final RTL):
+  - lint is clean and the unit tests pass, including `tb_mapper` with map code 3;
+  - all 23 core tests match sim990 at both SRAM speeds and on Verilator (two runs timed out in the sim990 driver under load and matched when rerun alone);
+  - all 13 RTL-only tests pass at both speeds and on Verilator;
+  - M2, M3, `top`, `top-bios` (V6 to `Year:`) and the four BIOS scenarios pass.
+  
+  Faults planted to check the new tests were each caught: CK off by two in the strings (`t_x12str`), the list-search interrupt applying the autoincrements (`t_x12lst`), and the saved PC on the instruction instead of its LDS/LDD prefix (`t_x12pfx`).
+- **Timing** (decision 68: the /12 build need not meet 120 MHz):
+  - `build.sh 120 x12`: −2.281 ns;
+  - `build.sh 100 x12`, after the S_SGP split: −0.607 ns;
+  - `build.sh 80 x12`: **+0.850 ns**, bitstream written. 10,211 LUTs (49%) and 4,026 registers, against 5,393 LUTs for the 10A build.
+  
+  The failing paths are in `docs/tomorrow.md`. The /12 bitstream has not been loaded on the board yet. The 10A build (`ISA12` = 0) was not rebuilt for this step. It also gets the mapper's map code 3 and the stack-overflow error input, so it should be timed at 120 MHz again before its next board load.

@@ -12,7 +12,8 @@
 # MEM_KB = 192, in build/<CORE_MHZ>mhz_bram/; probe: a normal build with
 # sw/board/flashprobe.asm as the boot ROM, a read-only test of the
 # configuration flash, in build/<CORE_MHZ>mhz_probe/, ROM image made there
-# by build.sh)
+# by build.sh; x12: a normal build with the 990/12 instructions, ISA12 = 1,
+# and personality codes 0 and 1 accepted, in build/<CORE_MHZ>mhz_x12/)
 # probes file cmoda7.ltx; state machines are kept as written so the probes
 # show the RTL's state numbers).
 # Output in build/<CORE_MHZ>mhz/: cmoda7.bit, reports (utilization, timing
@@ -23,7 +24,7 @@ set here   [file normalize [file dirname [info script]]]
 set root   [file normalize $here/../..]
 set mhz    [expr {[llength $argv] > 0 ? [lindex $argv 0] : 100}]
 set step   [expr {[llength $argv] > 1 ? [lindex $argv 1] : "all"}]
-set out    $here/build/${mhz}mhz[expr {$step eq "ila" ? "_ila" : $step eq "perf" ? "_perf" : $step eq "perfbram" ? "_perfbram" : $step eq "bram" ? "_bram" : $step eq "probe" ? "_probe" : ""}]
+set out    $here/build/${mhz}mhz[expr {$step eq "ila" ? "_ila" : $step eq "perf" ? "_perf" : $step eq "perfbram" ? "_perfbram" : $step eq "bram" ? "_bram" : $step eq "probe" ? "_probe" : $step eq "x12" ? "_x12" : ""}]
 set part   xc7a35tcpg236-1
 file mkdir $out
 
@@ -48,6 +49,7 @@ if {$step eq "ila"} { set extra {-fsm_extraction off} }
 if {$step eq "perf"} { set extra {-generic PERF=1} }
 if {$step eq "perfbram"} { set extra {-generic PERF=1 -generic MEM_KB=128} }
 if {$step eq "bram"} { set extra {-generic MEM_KB=192} }
+if {$step eq "x12"} { set extra {-generic ISA12=1 -generic PERS_OK=3} }
 synth_design -top cmoda7_top -part $part -include_dirs $root/rtl \
     -generic CORE_MHZ=$mhz -generic "BOOTROM_FILE=\"$rom\"" \
     -generic "BIOS_FILE=\"$bios\"" -generic BIOS_EN=$biosen {*}$extra

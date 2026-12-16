@@ -14,6 +14,7 @@ module tb_mapper;
     reg         rst = 1;
     reg  [15:0] la = 0;
     reg  [1:0]  mf = 0;
+    reg  [4:0]  ph = 0;
     wire [20:0] pa;
     wire        err, tpcs;
     reg         men_we = 0, men_d = 0;
@@ -27,7 +28,7 @@ module tb_mapper;
     reg  [2:0]  rd_idx = 0;
     wire [15:0] rd_data;
 
-    mapper dut (.clk(clk), .rst(rst), .la(la), .mf(mf), .pa(pa), .err(err), .tpcs(tpcs),
+    mapper dut (.clk(clk), .rst(rst), .la(la), .mf(mf), .ph(ph), .pa(pa), .err(err), .tpcs(tpcs),
                 .men_we(men_we), .men_d(men_d), .map_en(map_en),
                 .ld_we(ld_we), .ld_idx(ld_idx), .ld_data(ld_data),
                 .ld_commit(ld_commit), .ld_file(ld_file),
@@ -53,11 +54,11 @@ module tb_mapper;
         integer      k;
         begin
             xerr = 0; xtpcs = 0; xpa = 0;
-            if (!ren) begin
+            if (file == 3) begin                // physical (990/12 SLSP)
+                xpa = {ph, a};
+            end else if (!ren) begin
                 xpa = a;
                 if (a >= 16'hF800) begin xpa = a + 21'h1F0000; xtpcs = 1; end
-            end else if (file == 3) begin
-                xerr = 1;
             end else if (file == 0 && a >= 16'hF800) begin
                 xpa = a + 21'h1F0000; xtpcs = 1;
             end else begin
@@ -218,8 +219,8 @@ module tb_mapper;
         expect_pa(16'h801E, 2, 21'h00805E, 0);
         expect_pa(16'h8020, 2, 21'h000000, 1);
         expect_pa(16'hFFFE, 2, 21'h000000, 1);
-        // map file 3 does not exist: error with mapping on
-        expect_pa(16'h0000, 3, 21'h000000, 1);
+        // map code 3 is a physical access (990/12 SLSP), never a mapping error
+        expect_pa(16'h0000, 3, 21'h000000, 0);   // mf = 3 is physical (SLSP), not an error
 
         // ---- Staging: writes without commit don't change any file ----
         @(negedge clk);
@@ -239,6 +240,16 @@ module tb_mapper;
         expect_pa(16'h8020, 2, 21'h008020, 0);
         set_en(1);
         expect_pa(16'h1100, 1, 21'h0322E0, 0);
+
+        // ---- mf = 3: physical, mapping on or off, no TPCS window ----
+        ph = 5'h15;
+        expect_pa(16'hF810, 3, 21'h15F810, 0);
+        check_xlate(16'h1234, 3);
+        set_en(0);
+        expect_pa(16'hFFFE, 3, 21'h15FFFE, 0);
+        check_xlate(16'hF800, 3);
+        set_en(1);
+        ph = 5'h00;
 
         // ---- Random ----
         for (i = 0; i < 2000; i = i + 1) begin

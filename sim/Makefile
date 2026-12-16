@@ -78,6 +78,7 @@ lint:
 	  echo "lint $$m: clean"; \
 	done
 	@$(VERILATOR) --top-module core $(CORE_RTL) && echo "lint core: clean"
+	@$(VERILATOR) -GISA12=1 --top-module core $(CORE_RTL) && echo "lint core (ISA12=1): clean"
 	@$(VERILATOR) --top-module memsys $(MEM_RTL) && echo "lint memsys: clean"
 	@$(VERILATOR) --top-module tms99k_top $(TOP_RTL) && echo "lint tms99k_top: clean"
 

@@ -9,6 +9,8 @@ Each test ends with IDLE at mask 0 and carries comment lines:
   * DUMP >addr words        memory range to dump at the end
   * EXPECT >addr value      value is >hex or a label of the test
   * PLUSARGS +arg ...       extra testbench plusargs (optional)
+  * MODEL 12                assemble for the 990/12 and start in personality
+                            code 1 (+pers=1), as in core_diff.py
   * CONIN text              console input (C escapes such as \r \n)
   * CONOUT text             expected console output, all of it
 Labels resolve from the assembler listing's symbol table.
@@ -18,7 +20,7 @@ import os, re, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from core_diff import build_rom, dump_spec, simcmd  # noqa: E402
+from core_diff import build_rom, dump_spec, model_of, simcmd  # noqa: E402
 
 
 def symbols(lst):
@@ -53,10 +55,11 @@ def run(asm, vvp):
     out = os.path.join(HERE, "build", "rtl", name)
     os.makedirs(out, exist_ok=True)
     lo, words = dump_spec(asm)
-    rom, hexf, wp, pc = build_rom(asm, out)
+    model = model_of(asm)
+    rom, hexf, wp, pc = build_rom(asm, out, model)
     syms = symbols(os.path.join(out, name + ".lst"))
     dumpf = os.path.join(out, "rtl.dump")
-    extra = []
+    extra = ["+pers=1"] if model == "12" else []
     conout_want = None
     conout = os.path.join(out, "conout.txt")
     for line in open(asm):
