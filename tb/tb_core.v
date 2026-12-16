@@ -284,7 +284,7 @@ module tb_core #(
         .clk(clk), .rst(rst),
         .wb_we(wb_we), .wb_addr(wb_addr), .wb_d(wb_d), .c_addr(c_addr), .x_rdata(x_rdata_f),
         .sck(spi_sck), .cs_n(spi_cs_n), .mosi(spi_mosi), .miso(spi_miso));
-    spiflash_mx #(.SIZE(65536), .BUSY_CLKS(300)) u_flashmem (
+    spiflash_mx #(.SIZE(65536), .BUSY_CLKS(30000)) u_flashmem (
         .clk(clk), .sck(spi_sck), .cs_n(spi_cs_n), .mosi(spi_mosi), .miso(spi_miso));
 
     rtclock #(.DIV(RTC_DIV)) u_rtc (

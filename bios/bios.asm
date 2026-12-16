@@ -67,16 +67,8 @@ START	LIMI	0
 	LI	R0,CLKH
 	MOV	R0,@>0016
 	BL	@TTYINI
-	LI	R1,MBANR
-	BL	@PUTS
-	LI	R12,COREID
-	STCR	R0,0
-	BL	@PHEX
 	BL	@PROBE
-	LI	R1,MPERS
-	BL	@PUTS
-	BL	@PLPERS
-	BL	@CRLF
+	BL	@BANNER
 	BL	@LOAD
 	BL	@SHOW
 * the boot delay
@@ -104,7 +96,10 @@ BOOTGO	BL	@BOOT			returns only if nothing boots
 WT3	LIMI	0
 	CKOF
 	BL	@GETC			the key itself
+	MOV	R0,R8
 	BL	@CRLF
+	CI	R8,>0D00		a bare return: the whole page again
+	JEQ	SPAGE
 *
 * ---------------------------------------------------------------- setup
 SETUP	LI	R10,STACK
@@ -115,7 +110,16 @@ SPROMT	LI	R1,MCMD
 	BL	@PUTS
 	BL	@GETC
 	BL	@UPPER
-	BL	@PUTC
+	CI	R0,>0D00		a bare return: the banner page and the
+	JNE	SC0			list again, for a terminal opened late
+	BL	@CRLF
+SPAGE	LI	R10,STACK
+	BL	@BANNER
+	LI	R1,MSETUP
+	BL	@PUTS
+	BL	@SHOW
+	JMP	SPROMT
+SC0	BL	@PUTC
 	MOV	R0,R8			CRLF changes R0
 	BL	@CRLF
 	MOV	R8,R0
@@ -562,7 +566,7 @@ FWREN	DECT	R10
 	MOV	*R10+,R11
 	RT
 *
-* FWAIT: wait while the flash is busy (status bit 0, WIP)
+* FWAIT: wait while the flash is busy (WIP, the status byte's last bit)
 FWAIT	DECT	R10
 	MOV	R11,*R10
 FW1	LI	R12,FLASH
@@ -571,8 +575,8 @@ FW1	LI	R12,FLASH
 	BL	@FXFER
 	BL	@FXFER
 	SBZ	8
-	SLA	R0,8			WIP into the sign... bit 7 of the byte
-	JLT	FW1
+	ANDI	R0,>0100		WIP: bit 7 (the byte is in the left half)
+	JNE	FW1
 	MOV	*R10+,R11
 	RT
 *
@@ -745,6 +749,21 @@ GH4	BL	@CRLF
 GH5	C	R0,R0
 	RT
 *
+* BANNER: the banner, the core ID and the personalities found by PROBE
+BANNER	DECT	R10
+	MOV	R11,*R10
+	LI	R1,MBANR
+	BL	@PUTS
+	LI	R12,COREID
+	STCR	R0,0
+	BL	@PHEX
+	LI	R1,MPERS
+	BL	@PUTS
+	BL	@PLPERS
+	BL	@CRLF
+	MOV	*R10+,R11
+	RT
+*
 * ---------------------------------------------------------------- data
 KTPS	DATA	TPS
 KMAGIC	DATA	MAGIC
@@ -784,7 +803,7 @@ MWAIT	TEXT	'Any key for setup '
 MSETUP	BYTE	>0D,>0A
 	TEXT	'SETUP'
 	BYTE	>0D,>0A,0
-MCMD	TEXT	'1-4 edit, D delay, S save, L load, R defaults, P show, B boot: '
+MCMD	TEXT	'1-4 edit, D delay, S save, L load, R defaults, P show, B boot, CR page: '
 	BYTE	0
 MHELP	TEXT	'?'
 	BYTE	>0D,>0A,0

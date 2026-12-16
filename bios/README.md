@@ -9,7 +9,7 @@ The BIOS that a hard reset starts on the board (decision 64 step 2). Hardware an
 
 Build: `tools/setup-toolchain.sh` makes `bios.hex`, as does every `board/cmoda7/build.sh` build, and `sim/Makefile` makes its own copy in `sim/build/bios/`.
 
-Tests: `make -C sim bios-tests` runs the BIOS on the core testbench with the flash model: defaults, a setup session that saves both copies, and a restart from the saved settings. `make -C sim top-bios` boots V6 to "Year:" through the BIOS on the system top.
+Tests: `make -C sim bios-tests` runs the BIOS on the core testbench with the flash model: defaults, a setup session that saves both copies, the bare-return page, and a restart from the saved settings. `make -C sim top-bios` boots V6 to "Year:" through the BIOS on the system top.
 
 ## On the console
 
@@ -28,7 +28,7 @@ Any key for setup ...
 Boot 1: 990/10A  from the SD card
 ```
 
-A key during the dots enters setup:
+A key during the dots enters setup; a bare return there also prints the banner page again (at the user's request, 2026-12-15):
 
 | Key | Does |
 |---|---|
@@ -39,9 +39,11 @@ A key during the dots enters setup:
 | R | built-in defaults (not saved until S) |
 | P | show the settings |
 | B | boot: the first entry with a device whose personality this build accepts |
+| CR | the banner page and the settings list again, for a terminal opened after the BIOS started |
 
 ## Notes
 
 - Settings live at flash >3FE000 (copy A) and >3FF000 (copy B), far above the bitstream. A save erases one 4 KB sector and programs 44 bytes.
 - R0 can't be an index register on the 990: `@TABLE(R0)` assembles as `@TABLE`.
+- `STCR` with a count of 8 or less puts the byte in the register's left half: the flash status's WIP bit is then bit 7, which `SLA R0,8` pushes out into carry, not into the sign.
 - MOV sets the status bits, so a routine that returns a result in EQ restores R11 from the stack before its last compare.

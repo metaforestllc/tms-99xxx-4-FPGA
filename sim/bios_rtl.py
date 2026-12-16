@@ -57,6 +57,17 @@ SCEN = {
               "Saved to copy B", "Settings: B, sequence >0002",
               "Boot 1: 99105A   - not in this build", "Boot 2: 990/12   from the SD card"],
         err="0001"),
+    # a bare return stops the countdown and shows the whole page again; so
+    # does one at the setup prompt (for a terminal opened late)
+    "page": dict(
+        conin=b"\r\rB", flash=None,
+        want=["Any key for setup", "TMS99105A BIOS 0.1", "Copyright 2026 Metaforest",
+              "Core ID >3C1C", "Personalities: 990/10A  990/12   990/10", "SETUP",
+              " 1: 990/10A  from SD card", "B boot, CR page: ",
+              "TMS99105A BIOS 0.1", "Copyright 2026 Metaforest", "SETUP",
+              " 1: 990/10A  from SD card", "B boot, CR page: B",
+              "Boot 1: 990/10A  from the SD card"],
+        err="0002"),
     "saved": dict(
         conin=b"", flash="setup",
         want=["Settings: B, sequence >0002", " delay 1 s", " 1: 99105A   from SD card",
@@ -112,8 +123,8 @@ def main():
     vl = "--vl" in sys.argv[1:]
     sim = os.path.join(HERE, "build", "vl", "tb_core") if vl else os.path.join(HERE, "build", "tb_core.vvp")
     build()
-    with ThreadPoolExecutor(2) as ex:
-        res = list(ex.map(lambda n: run(n, sim), ["defaults", "setup"]))
+    with ThreadPoolExecutor(3) as ex:
+        res = list(ex.map(lambda n: run(n, sim), ["defaults", "setup", "page"]))
     res.append(run("saved", sim))                  # needs setup's flash
     fails = 0
     for name, bad in res:
