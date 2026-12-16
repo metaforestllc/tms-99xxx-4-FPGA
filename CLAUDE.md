@@ -19,6 +19,7 @@ This repo was exported on 2026-12-11 from the claude.ai Project "TMS99105A in a 
 | `docs/sim990-reference-model.md` | sim990 3.6.0 as the executable reference, its known differences (privilege violations) |
 | `docs/990-family-reference-findings.md`, `docs/tms99000-flowchart-decisions.md`, `docs/lds-ldd-hardware-design-note.md`, `docs/macrostore.md`, `docs/tms99105a-consolidated-design-plan.md` | Background findings and earlier plans (the decision log overrides them where they conflict) |
 | `boot10a/` | Our 990/10A boot ROM (asm990), ROM converter, V6 patch, sim990 test drivers. See `boot10a/README.md`. |
+| `bios/` | The first BIOS (asm990): setup menu, boot entries with a personality, settings in the SPI flash; runs from the BIOS overlay after a hard reset. See `bios/README.md`. |
 | `sim990-tests/` | `privtest.asm` privilege-violation probe and its runner |
 | `reference/` | Scans from the TMS99105A data manual: Figure 4 flowchart pages, timing figures 10–30, privileged-mode textbook pages |
 | `rtl/` | RTL 1 (Verilog-2001); module list and status in `docs/rtl1-core-spec.md` §3 and §17 |

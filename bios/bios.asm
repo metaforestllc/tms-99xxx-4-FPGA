@@ -1,0 +1,840 @@
+	IDT	'BIOS'
+*
+* bios.asm - the first BIOS (decision 64 step 2; spec 10.8, 14 step 10;
+* boot-sequence.md "Personalities and the BIOS"). The design is Claude's.
+*
+* Runs from the BIOS overlay, which is on after a hard reset: logical
+* >E000->F7FF and >FC00->FFFF (the LOAD vector at >FFFC brings us here),
+* with mapping off and the 990/10A personality. RAM >0100->0FFF is ours.
+*
+*   1. 9902 console at >1700 up; banner; core ID; the personality codes
+*      this build accepts (probed through the metaregister field).
+*   2. Settings from the configuration flash: two copies, at >3FE000 and
+*      >3FF000 (one 4 KB sector each), each a 44-byte record with a
+*      CRC-16; the good copy with the higher sequence number is used. No
+*      good copy: built-in defaults.
+*   3. A key within the boot delay (line clock ticks, 120 a second) enters
+*      setup. Setup edits up to 4 boot entries (personality, device, an
+*      optional device map) and the delay, and saves them to the copy not
+*      in use.
+*   4. Boot: the first entry with a device whose personality this build
+*      accepts. Its code is written to the metaregister field (pending, with
+*      its default map), its map to the setup register if it has one, the
+*      overlay is set off (pending), then LREX: the restart applies all
+*      three and the LOAD vector of the resident boot ROM (boot10a) boots
+*      the disk, as on a 990.
+*
+* Settings record (words):
+*   0  >B105 magic     1  version 1       2  sequence number
+*   3  boot delay, seconds (0-9)
+*   4-11  4 entries of 2 words: personality code (left byte), device (right
+*         byte: 0 none, 1 SD card); map: >8000 + the 13-bit setup register
+*         value, or 0 for the personality's default map
+*   12-20 0    21  CRC-16/CCITT (>1021, initial >FFFF) of bytes 0-41
+*
+* Registers: R10 the stack pointer (BL routines that call others push R11),
+* R12 CRU base, R13-R15 context. Routines may change R0-R9 unless noted.
+*
+	COPY	../sw/core/regs.inc
+*
+WPMAIN	EQU	>0100
+WPCLK	EQU	>0120
+TICKS	EQU	>0140		line clock ticks
+PMASK	EQU	>0142		personality codes accepted (bit n, LSB = code 0)
+CURSLT	EQU	>0144		copy in use: 0 none, 1 A, 2 B
+SET	EQU	>0200		the settings record, 44 bytes
+RDBUF	EQU	>0240		a record read back, 44 bytes
+STACK	EQU	>0400		grows down
+*
+TTY	EQU	>1700		9902
+FLASH	EQU	>7F80		spiflash
+BOOTC	EQU	>7F60		boot control: bit 0 overlay
+SETUPR	EQU	>7FA0		setup register
+METAF	EQU	>7FFA		metaregister field, 3 bits
+COREID	EQU	>7FC0
+*
+MAGIC	EQU	>B105
+RECLEN	EQU	44
+TPS	EQU	120		ticks a second
+*
+	AORG	>E000
+*
+* ---------------------------------------------------------------- start
+START	LIMI	0
+	LI	R10,STACK
+	LI	R0,WPCLK		level 5: the line clock
+	MOV	R0,@>0014
+	LI	R0,CLKH
+	MOV	R0,@>0016
+	BL	@TTYINI
+	LI	R1,MBANR
+	BL	@PUTS
+	LI	R12,COREID
+	STCR	R0,0
+	BL	@PHEX
+	BL	@PROBE
+	LI	R1,MPERS
+	BL	@PUTS
+	BL	@PLPERS
+	BL	@CRLF
+	BL	@LOAD
+	BL	@SHOW
+* the boot delay
+	MOV	@SET+6,R5
+	JEQ	BOOTGO
+	LI	R1,MWAIT
+	BL	@PUTS
+	CLR	@TICKS
+	CKON
+	LIMI	5
+WT1	BL	@KEYQ
+	JEQ	WT3			a key
+	C	@TICKS,@KTPS
+	JL	WT1
+	CLR	@TICKS
+	LI	R0,>2E00		'.'
+	BL	@PUTC
+	DEC	R5
+	JNE	WT1
+	LIMI	0
+	CKOF
+	BL	@CRLF
+BOOTGO	BL	@BOOT			returns only if nothing boots
+	JMP	SETUP
+WT3	LIMI	0
+	CKOF
+	BL	@GETC			the key itself
+	BL	@CRLF
+*
+* ---------------------------------------------------------------- setup
+SETUP	LI	R10,STACK
+	LI	R1,MSETUP
+	BL	@PUTS
+	BL	@SHOW
+SPROMT	LI	R1,MCMD
+	BL	@PUTS
+	BL	@GETC
+	BL	@UPPER
+	BL	@PUTC
+	MOV	R0,R8			CRLF changes R0
+	BL	@CRLF
+	MOV	R8,R0
+	CI	R0,>3100		'1'-'4'
+	JL	SC1
+	CI	R0,>3400
+	JH	SC1
+	B	@EDIT
+SC1	CI	R0,>4400		'D'
+	JNE	SC2
+	LI	R1,MDLY
+	BL	@PUTS
+	BL	@GETDIG
+	JNE	SPROMT			nothing entered
+	MOV	R0,@SET+6
+	JMP	SPROMT
+SC2	CI	R0,>5300		'S'
+	JNE	SC3
+	BL	@SAVE
+	JMP	SPROMT
+SC3	CI	R0,>4C00		'L'
+	JNE	SC4
+	BL	@LOAD
+	BL	@SHOW
+	JMP	SPROMT
+SC4	CI	R0,>5200		'R'
+	JNE	SC5
+	BL	@DEFLT
+	LI	R1,MDEF
+	BL	@PUTS
+	BL	@SHOW
+	JMP	SPROMT
+SC5	CI	R0,>4200		'B'
+	JNE	SC6
+	BL	@BOOT
+	JMP	SPROMT
+SC6	CI	R0,>5000		'P'
+	JNE	SC7
+	BL	@SHOW
+	JMP	SPROMT
+SC7	LI	R1,MHELP
+	BL	@PUTS
+	JMP	SPROMT
+*
+* EDIT: edit entry R0 ('1'-'4' in the left byte)
+EDIT	SRL	R0,8
+	AI	R0,->31
+	SLA	R0,2
+	AI	R0,SET+8
+	MOV	R0,R9			R9 = the entry
+	LI	R1,MEPERS
+	BL	@PUTS
+	BL	@GETDIG
+	JNE	ED1
+	SWPB	R0
+	MOVB	R0,*R9
+ED1	LI	R1,MEDEV
+	BL	@PUTS
+	BL	@GETDIG
+	JNE	ED2
+	SWPB	R0
+	MOVB	R0,@1(R9)
+ED2	LI	R1,MEMAP
+	BL	@PUTS
+	BL	@GETHEX
+	JNE	ED3			nothing entered: the default map
+	ANDI	R0,>1FFF
+	ORI	R0,>8000
+	MOV	R0,@2(R9)
+	JMP	ED4
+ED3	CLR	@2(R9)
+ED4	BL	@SHOW
+	B	@SPROMT
+*
+* ---------------------------------------------------------------- boot
+* BOOT: try the entries in order; returns if none can be booted
+BOOT	DECT	R10
+	MOV	R11,*R10
+	LI	R9,SET+8
+	LI	R8,1			entry number
+BT1	MOVB	@1(R9),R0		device
+	JEQ	BTNXT
+	LI	R1,MBOOT
+	BL	@PUTS
+	MOV	R8,R0
+	BL	@PDIG
+	LI	R1,MCOLON
+	BL	@PUTS
+	MOVB	*R9,R0
+	SRL	R0,8
+	MOV	R0,R7			R7 = code
+	BL	@PNAME
+	MOV	@PMASK,R0		accepted?
+	MOV	R7,R1
+	JEQ	BT2
+BT1A	SRL	R0,1
+	DEC	R1
+	JNE	BT1A
+BT2	SRL	R0,1
+	JOC	BT3
+	LI	R1,MNOTIN
+	BL	@PUTS
+	JMP	BTNXT
+BT3	CB	@1(R9),@KSD		SD card
+	JEQ	BT4
+	LI	R1,MNODEV
+	BL	@PUTS
+	JMP	BTNXT
+BT4	LI	R1,MSD
+	BL	@PUTS
+* hand over: personality, map, overlay off (all pending), then LREX
+	MOV	R7,R0
+	SWPB	R0
+	LI	R12,METAF
+	LDCR	R0,3
+	MOV	@2(R9),R0
+	JEQ	BT5
+	LI	R12,SETUPR
+	LDCR	R0,13
+BT5	LI	R12,BOOTC
+	SBZ	0
+	LI	R12,TTY			let the last character go
+BT6	TB	23			XSRE
+	JNE	BT6
+	LREX
+BTNXT	AI	R9,4
+	INC	R8
+	CI	R8,5
+	JL	BT1
+	LI	R1,MNONE
+	BL	@PUTS
+	MOV	*R10+,R11
+	RT
+*
+* ---------------------------------------------------------------- settings
+* DEFLT: built-in defaults into SET
+DEFLT	LI	R0,SET
+	LI	R1,RECLEN/2
+DF1	CLR	*R0+
+	DEC	R1
+	JNE	DF1
+	LI	R0,MAGIC
+	MOV	R0,@SET
+	LI	R0,1
+	MOV	R0,@SET+2
+	LI	R0,3
+	MOV	R0,@SET+6
+	LI	R0,>0001		entry 1: 990/10A, SD card
+	MOV	R0,@SET+8
+	RT
+*
+* LOAD: read both copies, keep the better in SET; CURSLT; prints which
+LOAD	DECT	R10
+	MOV	R11,*R10
+	CLR	@CURSLT
+	BL	@DEFLT
+	LI	R1,>003F		copy A
+	LI	R2,>E000
+	BL	@RDREC
+	JNE	LD1
+	BL	@TAKE
+	LI	R0,1
+	MOV	R0,@CURSLT
+LD1	LI	R1,>003F		copy B
+	LI	R2,>F000
+	BL	@RDREC
+	JNE	LD2
+	MOV	@CURSLT,R0		B wins if A is bad or older
+	JEQ	LD1A
+	C	@RDBUF+4,@SET+4
+	JLE	LD2
+LD1A	BL	@TAKE
+	LI	R0,2
+	MOV	R0,@CURSLT
+LD2	LI	R1,MSETS
+	BL	@PUTS
+	MOV	@CURSLT,R0
+	JNE	LD3
+	LI	R1,MDEFS
+	BL	@PUTS
+	JMP	LD4
+LD3	AI	R0,>40			'A' or 'B'
+	SWPB	R0
+	BL	@PUTC
+	LI	R1,MSEQ
+	BL	@PUTS
+	MOV	@SET+4,R0
+	BL	@PHEX
+LD4	BL	@CRLF
+	MOV	*R10+,R11
+	RT
+*
+* TAKE: RDBUF to SET
+TAKE	LI	R0,RDBUF
+	LI	R1,SET
+	LI	R2,RECLEN/2
+TK1	MOV	*R0+,*R1+
+	DEC	R2
+	JNE	TK1
+	RT
+*
+* RDREC: read the record at flash R1:R2 into RDBUF; EQ if it is good
+RDREC	DECT	R10
+	MOV	R11,*R10
+	LI	R3,RDBUF
+	LI	R4,RECLEN
+	BL	@FREAD
+	C	@RDBUF,@KMAGIC
+	JNE	RR1
+	C	@RDBUF+2,@KONE
+	JNE	RR1
+	LI	R3,RDBUF
+	BL	@CRC
+	MOV	*R10+,R11		before the compare: MOV sets the status
+	C	R1,@RDBUF+42
+	RT
+RR1	MOV	*R10+,R11
+	C	@KONE,@KZERO		NE
+	RT
+*
+* SAVE: write SET to the copy not in use, with the next sequence number,
+* and read it back
+SAVE	DECT	R10
+	MOV	R11,*R10
+	INC	@SET+4
+	LI	R3,SET
+	BL	@CRC
+	MOV	R1,@SET+42
+	LI	R1,>003F
+	LI	R2,>E000		A, unless A is in use
+	LI	R8,1			R8 = the copy written
+	C	@CURSLT,R8
+	JNE	SV1
+	LI	R2,>F000
+	INC	R8
+SV1	MOV	R1,R6
+	MOV	R2,R7
+	BL	@FERASE
+	MOV	R6,R1
+	MOV	R7,R2
+	LI	R3,SET
+	LI	R4,RECLEN
+	BL	@FPROG
+	MOV	R6,R1
+	MOV	R7,R2
+	BL	@RDREC
+	JNE	SV2
+	LI	R3,RDBUF		the same as SET?
+	LI	R4,SET
+	LI	R0,RECLEN/2
+SV1A	C	*R3+,*R4+
+	JNE	SV2
+	DEC	R0
+	JNE	SV1A
+	MOV	R8,@CURSLT
+	LI	R1,MSAVED
+	BL	@PUTS
+	MOV	@CURSLT,R0
+	AI	R0,>40
+	SWPB	R0
+	BL	@PUTC
+	BL	@CRLF
+	MOV	*R10+,R11
+	RT
+SV2	LI	R1,MSVERR
+	BL	@PUTS
+	MOV	*R10+,R11
+	RT
+*
+* CRC: CRC-16/CCITT of the RECLEN-2 bytes at R3 -> R1
+CRC	SETO	R1
+	LI	R4,>1021
+	LI	R5,RECLEN-2
+CR1	CLR	R2
+	MOVB	*R3+,R2
+	XOR	R2,R1
+	LI	R6,8
+CR2	SLA	R1,1
+	JNC	CR3
+	XOR	R4,R1
+CR3	DEC	R6
+	JNE	CR2
+	DEC	R5
+	JNE	CR1
+	RT
+*
+* SHOW: the delay and the entries
+SHOW	DECT	R10
+	MOV	R11,*R10
+	LI	R1,MDLY2
+	BL	@PUTS
+	MOV	@SET+6,R0
+	BL	@PDIG
+	LI	R1,MSECS
+	BL	@PUTS
+	LI	R9,SET+8
+	LI	R8,1
+SH1	LI	R0,>2000
+	BL	@PUTC
+	MOV	R8,R0
+	BL	@PDIG
+	LI	R1,MCOLON
+	BL	@PUTS
+	MOVB	@1(R9),R0
+	JNE	SH2
+	LI	R1,MNONE2
+	BL	@PUTS
+	JMP	SH4
+SH2	MOVB	*R9,R0
+	SRL	R0,8
+	BL	@PNAME
+	LI	R1,MFROM
+	BL	@PUTS
+	CB	@1(R9),@KSD
+	JNE	SH2A
+	LI	R1,MSD2
+	JMP	SH2B
+SH2A	LI	R1,MDEVQ
+SH2B	BL	@PUTS
+	MOV	@2(R9),R0
+	JEQ	SH4
+	LI	R1,MMAP
+	BL	@PUTS
+	MOV	@2(R9),R0
+	ANDI	R0,>1FFF
+	BL	@PHEX
+SH4	BL	@CRLF
+	AI	R9,4
+	INC	R8
+	CI	R8,5
+	JL	SH1
+	MOV	*R10+,R11
+	RT
+*
+* ---------------------------------------------------------------- personalities
+* PROBE: try each code in the metaregister field; PMASK = those accepted.
+* Leaves code 0 pending, as after a hard reset.
+PROBE	CLR	R2			mask
+	LI	R3,7			code
+PR1	MOV	R3,R0
+	SWPB	R0
+	LI	R12,METAF
+	LDCR	R0,3
+	LI	R12,SETUPR+26		pending code, setup bits 13-15
+	STCR	R0,3
+	SRL	R0,8
+	SLA	R2,1
+	C	R0,R3
+	JNE	PR2
+	INC	R2
+PR2	DEC	R3
+	JOC	PR1			down to 0 (DEC 0 clears C)
+	MOV	R2,@PMASK
+	CLR	R0
+	LI	R12,METAF
+	LDCR	R0,3
+	RT
+*
+* PLPERS: print the names of the accepted codes
+PLPERS	DECT	R10
+	MOV	R11,*R10
+	CLR	R7
+PL1	MOV	@PMASK,R0
+	MOV	R7,R1
+	JEQ	PL2
+PL1A	SRL	R0,1
+	DEC	R1
+	JNE	PL1A
+PL2	SRL	R0,1
+	JNC	PL3
+	LI	R0,>2000
+	BL	@PUTC
+	MOV	R7,R0
+	BL	@PNAME
+PL3	INC	R7
+	CI	R7,8
+	JL	PL1
+	MOV	*R10+,R11
+	RT
+*
+* PNAME: print the name of personality code R0 (keeps R7-R9)
+PNAME	SLA	R0,3			8 bytes a name
+	AI	R0,PNAMES
+	MOV	R0,R1
+	LI	R2,8
+	DECT	R10
+	MOV	R11,*R10
+PN1	MOVB	*R1+,R0
+	JEQ	PN2
+	BL	@PUTC
+	DEC	R2
+	JNE	PN1
+PN2	MOV	*R10+,R11
+	RT
+*
+* ---------------------------------------------------------------- flash
+* All with R12 = FLASH. Address in R1 (bits 23-16, right byte) : R2.
+* FXFER: send the left byte of R0; the byte received in the left byte of R0
+FXFER	LI	R12,FLASH
+	LDCR	R0,8
+FX1	TB	9
+	JEQ	FX1
+	STCR	R0,8
+	RT
+*
+* FCMDA: chip select, command (left byte of R0), 3 address bytes
+FCMDA	DECT	R10
+	MOV	R11,*R10
+	LI	R12,FLASH
+	SBO	8
+	BL	@FXFER
+	MOV	R1,R0
+	SWPB	R0
+	BL	@FXFER
+	MOV	R2,R0
+	BL	@FXFER
+	MOV	R2,R0
+	SWPB	R0
+	BL	@FXFER
+	MOV	*R10+,R11
+	RT
+*
+* FREAD: R4 bytes from flash R1:R2 to R3
+FREAD	DECT	R10
+	MOV	R11,*R10
+	LI	R0,>0300
+	BL	@FCMDA
+FR1	BL	@FXFER
+	MOVB	R0,*R3+
+	DEC	R4
+	JNE	FR1
+	SBZ	8
+	MOV	*R10+,R11
+	RT
+*
+* FWREN: write enable
+FWREN	DECT	R10
+	MOV	R11,*R10
+	LI	R12,FLASH
+	SBO	8
+	LI	R0,>0600
+	BL	@FXFER
+	SBZ	8
+	MOV	*R10+,R11
+	RT
+*
+* FWAIT: wait while the flash is busy (status bit 0, WIP)
+FWAIT	DECT	R10
+	MOV	R11,*R10
+FW1	LI	R12,FLASH
+	SBO	8
+	LI	R0,>0500
+	BL	@FXFER
+	BL	@FXFER
+	SBZ	8
+	SLA	R0,8			WIP into the sign... bit 7 of the byte
+	JLT	FW1
+	MOV	*R10+,R11
+	RT
+*
+* FERASE: erase the 4 KB sector at R1:R2
+FERASE	DECT	R10
+	MOV	R11,*R10
+	BL	@FWREN
+	LI	R0,>2000
+	BL	@FCMDA
+	SBZ	8
+	BL	@FWAIT
+	MOV	*R10+,R11
+	RT
+*
+* FPROG: program R4 bytes (one page at most) from R3 at R1:R2
+FPROG	DECT	R10
+	MOV	R11,*R10
+	BL	@FWREN
+	LI	R0,>0200
+	BL	@FCMDA
+FP1	MOVB	*R3+,R0
+	BL	@FXFER
+	DEC	R4
+	JNE	FP1
+	SBZ	8
+	BL	@FWAIT
+	MOV	*R10+,R11
+	RT
+*
+* ---------------------------------------------------------------- console
+* TTYINI: 9902 reset, 8 bits, 1 stop, no parity; RTS; 10A latch DTR
+TTYINI	LI	R12,TTY
+	SBO	31
+	LI	R0,>8300
+	LDCR	R0,8
+	SBZ	13
+	LI	R0,>002B
+	LDCR	R0,0
+	SBO	16
+	SBO	32
+	RT
+*
+* PUTC: send the left byte of R0 (keeps R0-R9)
+PUTC	LI	R12,TTY
+PC1	TB	22			XBRE
+	JNE	PC1
+	LDCR	R0,8
+	RT
+*
+* KEYQ: EQ if a character is waiting
+KEYQ	LI	R12,TTY
+	TB	21			RBRL
+	RT
+*
+* GETC: wait for a character -> left byte of R0
+GETC	LI	R12,TTY
+GC1	TB	21
+	JNE	GC1
+	CLR	R0
+	STCR	R0,8
+	SBZ	18			clears RBRL
+	ANDI	R0,>7F00
+	RT
+*
+* UPPER: R0 left byte to upper case
+UPPER	CI	R0,>6100
+	JL	UP1
+	CI	R0,>7A00
+	JH	UP1
+	AI	R0,->2000
+UP1	RT
+*
+* PUTS: print the zero-terminated string at R1
+PUTS	DECT	R10
+	MOV	R11,*R10
+PS1	MOVB	*R1+,R0
+	JEQ	PS2
+	BL	@PUTC
+	JMP	PS1
+PS2	MOV	*R10+,R11
+	RT
+*
+* CRLF: new line (changes R0, R1)
+CRLF	LI	R1,MCRLF
+	B	@PUTS
+*
+* PHEX: print R0 as 4 hex digits
+PHEX	DECT	R10
+	MOV	R11,*R10
+	MOV	R0,R2
+	LI	R3,4
+PH1	MOV	R2,R1
+	SRL	R1,12
+	MOVB	@HEXD(R1),R0		(R0 can't index)
+	BL	@PUTC
+	SLA	R2,4
+	DEC	R3
+	JNE	PH1
+	MOV	*R10+,R11
+	RT
+*
+* PDIG: print R0 (0-9) as a digit
+PDIG	SWPB	R0
+	AI	R0,>3000
+	B	@PUTC
+*
+* GETDIG: read one digit, echoed: EQ and R0 = its value; NE if CR
+GETDIG	DECT	R10
+	MOV	R11,*R10
+GD1	BL	@GETC
+	CI	R0,>0D00
+	JEQ	GD2
+	CI	R0,>3000
+	JL	GD1
+	CI	R0,>3900
+	JH	GD1
+	BL	@PUTC
+	SRL	R0,8
+	AI	R0,->30
+	DECT	R10
+	MOV	R0,*R10
+	BL	@CRLF
+	MOV	*R10+,R0
+	MOV	*R10+,R11
+	C	R0,R0			EQ
+	RT
+GD2	BL	@CRLF
+	MOV	*R10+,R11
+	LI	R0,1
+	C	R0,@KZERO		NE
+	RT
+*
+* GETHEX: read up to 4 hex digits, echoed, ended by CR: EQ and R0 = the
+* value; NE if none
+GETHEX	DECT	R10
+	MOV	R11,*R10
+	CLR	R4			value
+	CLR	R5			digits
+GH1	BL	@GETC
+	BL	@UPPER
+	CI	R0,>0D00
+	JEQ	GH4
+	C	R5,@KFOUR
+	JEQ	GH1
+	MOV	R0,R6
+	SRL	R6,8
+	AI	R6,->30
+	CI	R6,9
+	JLE	GH3
+	AI	R6,-7			'A'-'F'
+	CI	R6,10
+	JL	GH1
+	CI	R6,15
+	JH	GH1
+GH3	CI	R6,0
+	JLT	GH1
+	BL	@PUTC
+	SLA	R4,4
+	A	R6,R4
+	INC	R5
+	JMP	GH1
+GH4	BL	@CRLF
+	MOV	*R10+,R11
+	MOV	R4,R0
+	C	R5,@KZERO
+	JNE	GH5
+	LI	R1,1			none: NE
+	C	R1,@KZERO
+	RT
+GH5	C	R0,R0
+	RT
+*
+* ---------------------------------------------------------------- data
+KTPS	DATA	TPS
+KMAGIC	DATA	MAGIC
+KONE	DATA	1
+KZERO	DATA	0
+KFOUR	DATA	4
+KSD	BYTE	1			device: SD card
+	EVEN
+HEXD	TEXT	'0123456789ABCDEF'
+PNAMES	TEXT	'990/10A '
+	TEXT	'990/12  '
+	TEXT	'990/10  '
+	TEXT	'code 3  '
+	TEXT	'99105A  '
+	TEXT	'99110A  '
+	TEXT	'code 6  '
+	TEXT	'code 7  '
+MCRLF	BYTE	>0D,>0A,0
+MBANR	BYTE	>0D,>0A
+	TEXT	'TMS99105A BIOS 0.1'
+	BYTE	>0D,>0A
+	TEXT	'Copyright 2026 Metaforest'
+	BYTE	>0D,>0A
+	TEXT	'Core ID >'
+	BYTE	0
+MPERS	BYTE	>0D,>0A
+	TEXT	'Personalities:'
+	BYTE	0
+MSETS	TEXT	'Settings: '
+	BYTE	0
+MDEFS	TEXT	'none saved, defaults'
+	BYTE	0
+MSEQ	TEXT	', sequence >'
+	BYTE	0
+MWAIT	TEXT	'Any key for setup '
+	BYTE	0
+MSETUP	BYTE	>0D,>0A
+	TEXT	'SETUP'
+	BYTE	>0D,>0A,0
+MCMD	TEXT	'1-4 edit, D delay, S save, L load, R defaults, P show, B boot: '
+	BYTE	0
+MHELP	TEXT	'?'
+	BYTE	>0D,>0A,0
+MDLY	TEXT	'Boot delay, seconds (0-9): '
+	BYTE	0
+MDEF	TEXT	'Defaults (not saved)'
+	BYTE	>0D,>0A,0
+MEPERS	TEXT	'Personality (0 10A, 1 /12, 2 /10, 4 99105A, 5 99110A; CR keeps): '
+	BYTE	0
+MEDEV	TEXT	'Device (0 none, 1 SD card; CR keeps): '
+	BYTE	0
+MEMAP	TEXT	'Device map, hex (CR: the default): '
+	BYTE	0
+MBOOT	TEXT	'Boot '
+	BYTE	0
+MCOLON	TEXT	': '
+	BYTE	0
+MNOTIN	TEXT	' - not in this build'
+	BYTE	>0D,>0A,0
+MNODEV	TEXT	' - unknown device'
+	BYTE	>0D,>0A,0
+MSD	TEXT	' from the SD card'
+	BYTE	>0D,>0A,0
+MNONE	TEXT	'Nothing to boot'
+	BYTE	>0D,>0A,0
+MDLY2	TEXT	' delay '
+	BYTE	0
+MSECS	TEXT	' s'
+	BYTE	>0D,>0A,0
+MNONE2	TEXT	'-'
+	BYTE	0
+MFROM	TEXT	' from '
+	BYTE	0
+MSD2	TEXT	'SD card'
+	BYTE	0
+MDEVQ	TEXT	'device ?'
+	BYTE	0
+MMAP	TEXT	', map >'
+	BYTE	0
+MSAVED	TEXT	'Saved to copy '
+	BYTE	0
+MSVERR	TEXT	'Save failed: the copy read back differs'
+	BYTE	>0D,>0A,0
+	EVEN
+*
+* ---------------------------------------------------------------- clock
+CLKH	INC	@TICKS
+	RTWP
+*
+* ---------------------------------------------------------------- vector
+	AORG	>FFFC
+	DATA	WPMAIN,START
+	END

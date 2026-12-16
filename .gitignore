@@ -3,6 +3,7 @@
 *.rom
 *.lst
 boot10a/boot10a.hex
+bios/bios.hex
 *.vvp
 *.vcd
 *.log

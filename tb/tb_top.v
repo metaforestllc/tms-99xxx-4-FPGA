@@ -32,7 +32,9 @@ module tb_top #(
     parameter integer SD_PWRUP  = 100000,
     parameter integer SD_MODE   = 1,
     parameter integer NBLK      = 160000,
-    parameter         ROM       = "../boot10a/boot10a.hex"
+    parameter         ROM       = "../boot10a/boot10a.hex",
+    parameter         BIOS      = "",       // BIOS overlay image (spec §10.8), with BIOS_EN = 1
+    parameter integer BIOS_EN   = 0
 );
 
     reg clk = 0;
@@ -53,7 +55,7 @@ module tb_top #(
     tms99k_top #(
         .SRAM_WAIT(SRAM_WAIT), .RTC_DIV(RTC_DIV), .UART_DIV(UART_DIV), .TIM_UNIT(6400),
         .SD_SLOW_HALF(125), .SD_FAST_HALF(5), .SD_MODE(SD_MODE), .SD_BUS_HALF(2), .SD_PWRUP(SD_PWRUP),
-        .SD_BASE(32'd0), .BOOTROM_FILE(ROM)
+        .SD_BASE(32'd0), .BOOTROM_FILE(ROM), .BIOS_FILE(BIOS), .BIOS_EN(BIOS_EN)
     ) u_sys (
         .clk(clk), .rst(rst), .nmi_in(nmi),
         .sram_a(sram_a), .sram_d_o(sram_d_o), .sram_d_i(sram_d_i), .sram_d_oe(sram_d_oe),

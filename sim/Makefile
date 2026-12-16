@@ -11,6 +11,8 @@
 #   make m4       V6 login and smoke test on the RTL (M4, Verilator); log in build/m4/run.log
 #   make top      the board's system (tms99k_top) on pin-level models: M3 over the SD bus (Icarus)
 #   make top-date the same, V6 to "Year:" (Verilator)
+#   make top-bios the same, through the BIOS (hard reset, BIOS, boot10a, V6)
+#   make bios-tests  the BIOS's scenarios on tb_core (Verilator): defaults, setup and save, saved
 #   make sdimg    the SD host tool (tools/sdimg.py), alone and through sdspi
 #   make rtl-tests  sw/rtl tests, RTL only, checked against their EXPECT lines
 #   make vl       Verilator builds of tb_core (build/vl/: tb_core, tb_core_w3, tb_core_v6)
@@ -51,7 +53,7 @@ TOP_RTL      := $(RTL)/tms99k_top.v $(CORE_RTL) $(RTL)/mapper.v $(MEM_RTL) $(RTL
 CORE_TESTS   := $(sort $(wildcard ../sw/core/t_*.asm))
 RTL_TESTS    := $(sort $(wildcard ../sw/rtl/t_*.asm))
 
-.PHONY: all check unit lint core core-waits m2 m3 m4 top top-date sdimg rtl-tests vl vl-tests clean $(UNITS)
+.PHONY: all check unit lint core core-waits m2 m3 m4 top top-date top-bios bios-tests sdimg rtl-tests vl vl-tests clean $(UNITS)
 
 all: check
 
@@ -191,6 +193,26 @@ top: $(BUILD)/top/tb_top_m3.vvp
 
 top-date: $(BUILD)/vl/tb_top
 	python3 top_rtl.py --date
+
+# The BIOS (spec §10.8): its overlay image, its scenarios on tb_core
+# (bios_rtl.py), and V6 to "Year:" through the BIOS on the system top, with a
+# faster line clock so the BIOS's 3 s boot delay is 36M clocks.
+$(BUILD)/bios/bios.hex: ../bios/bios.asm ../bios/mkbios.py
+	mkdir -p $(BUILD)/bios
+	asm990 -m 10A -I ../bios -l $(BUILD)/bios/bios.lst -o $(BUILD)/bios/bios.obj ../bios/bios.asm >/dev/null
+	python3 ../bios/mkbios.py $(BUILD)/bios/bios.obj $@
+
+bios-tests: $(BUILD)/vl/tb_core
+	python3 bios_rtl.py --vl
+
+$(BUILD)/vl/tb_top_bios: $(TB_TOP_SRC) ../tb/models/sram8_fast.v $(wildcard $(RTL)/*.vh) $(BUILD)/bios/bios.hex
+	mkdir -p $(BUILD)/vl/obj_top_bios
+	$(VL_BUILD:tb_core=tb_top) -GBIOS_EN=1 -GBIOS='"$(abspath $(BUILD)/bios/bios.hex)"' -GRTC_DIV=100000 \
+	  -Mdir $(BUILD)/vl/obj_top_bios -o tb_top $(TB_TOP_SRC) ../tb/models/sram8_fast.v >$(BUILD)/vl_top_bios.log 2>&1 || (tail -20 $(BUILD)/vl_top_bios.log; exit 1)
+	cp $(BUILD)/vl/obj_top_bios/tb_top $@
+
+top-bios: $(BUILD)/vl/tb_top_bios
+	python3 top_rtl.py --date --bin $(BUILD)/vl/tb_top_bios
 
 clean:
 	rm -rf $(BUILD)

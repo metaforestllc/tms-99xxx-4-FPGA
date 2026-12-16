@@ -1,0 +1,47 @@
+# The first BIOS
+
+The BIOS that a hard reset starts on the board (decision 64 step 2). Hardware and behaviour: `docs/rtl1-core-spec.md` §10.8; how it fits the boot design: `docs/boot-sequence.md`, "Personalities and the BIOS". The design is Claude's.
+
+| File | What |
+|---|---|
+| `bios.asm` | The BIOS, asm990 (`-m 10A`), for the overlay at >E000–>F7FF and >FC00–>FFFF |
+| `mkbios.py` | Object file to the overlay image `bios.hex` (3,584 words, `$readmemh`); fails if anything lands in >F800–>FBFF, the device window |
+
+Build: `tools/setup-toolchain.sh` makes `bios.hex`, as does every `board/cmoda7/build.sh` build, and `sim/Makefile` makes its own copy in `sim/build/bios/`.
+
+Tests: `make -C sim bios-tests` runs the BIOS on the core testbench with the flash model: defaults, a setup session that saves both copies, and a restart from the saved settings. `make -C sim top-bios` boots V6 to "Year:" through the BIOS on the system top.
+
+## On the console
+
+```
+TMS99105A BIOS 0.1
+Copyright 2026 Metaforest
+Core ID >3C1C
+Personalities: 990/10A
+Settings: none saved, defaults
+ delay 3 s
+ 1: 990/10A  from SD card
+ 2: -
+ 3: -
+ 4: -
+Any key for setup ...
+Boot 1: 990/10A  from the SD card
+```
+
+A key during the dots enters setup:
+
+| Key | Does |
+|---|---|
+| 1–4 | edit that boot entry: personality (0 990/10A, 1 990/12, 2 990/10, 4 99105A, 5 99110A), device (0 none, 1 SD card), device map in hex for the setup register >7FA0, or CR for the personality's default map |
+| D | boot delay, 0–9 seconds (0 boots without waiting) |
+| S | save to the flash (the copy not in use) |
+| L | load the settings from the flash again |
+| R | built-in defaults (not saved until S) |
+| P | show the settings |
+| B | boot: the first entry with a device whose personality this build accepts |
+
+## Notes
+
+- Settings live at flash >3FE000 (copy A) and >3FF000 (copy B), far above the bitstream. A save erases one 4 KB sector and programs 44 bytes.
+- R0 can't be an index register on the 990: `@TABLE(R0)` assembles as `@TABLE`.
+- MOV sets the status bits, so a routine that returns a result in EQ restores R11 from the stack before its last compare.

@@ -42,13 +42,14 @@ tms99k_top            (system shell for simulation and later the board)
 ├── mapper            990 segment mapper: map files 0/1/2, map control, mapping error
 ├── memsys            physical address decode → SRAM, internal ROM, TPCS devices
 │   ├── bootrom       1 KB ROM overlay at TPCS >FC00–>FFFF (boot10a image)
+│   ├── bios          7 KB BIOS ROM overlay at >E000–>F7FF and >FC00–>FFFF while boot control is on (§10.8)
 │   └── sram16        16-bit word wrapper over the Cmod A7's 512K × 8 SRAM (decision 50)
 ├── crusys            CRU dispatch: internal CRU devices, control block, external CRU
 │   ├── errreg        error status register, CRU >1FC0
 │   ├── mapctl        map control, CRU >1FA0 (registers live in mapper)
 │   ├── panel         front-panel stub, CRU >1FE0
 │   ├── extinstr      external-instruction decode (CKON, CKOF, LREX, IDLE, RSET)
-│   ├── ctlblk        core control block, CRU >7F00–>7FFE (core ID, metaregister)
+│   ├── ctlblk        core control block, CRU >7F00–>7FFE (core ID, metaregister, setup register, boot control >7F60)
 ├── spiflash          configuration flash, SPI master at CRU >7F80 (§10.7)
 │   └── console       the console by personality (§10.4): tms9902 at CRU >1700 (+ 10A latch >1740)
 │                     or eia, the TTY/EIA interface at CRU >0000 (§10.6)
@@ -73,6 +74,8 @@ All modules share `clk` and `rst`. Module boundaries above are a requirement onl
 |---|---|---|
 | `PA_W` | 21 | Physical byte-address width out of the mapper (decision 36). RTL 1 supports 21 only. |
 | `BOOTROM_FILE` | `"boot10a.hex"` | `$readmemh` image for the 1 KB boot ROM (512 words). |
+| `BIOS_FILE` | `""` | `$readmemh` image for the BIOS overlay (3,584 words; `bios/mkbios.py`); "" leaves it empty (§10.8). |
+| `BIOS_EN` | 0 | 1: a hard reset turns the BIOS overlay on (the board build); 0: it starts in `boot10a` as before. |
 | `SRAM_WAIT` | board-dependent | Core clocks per SRAM byte cycle (§9); set from the core clock and the SRAM access time. |
 | `RTC_DIV` | sim-dependent | Core clocks per real-time-clock tick (decision 41). In simulation set small (e.g. 2000) so V6 runs in reasonable time; see §12. |
 | `UART_DIV` | board-dependent | Core clocks per console bit time (`con_uart`'s `CLKS_PER_BIT`; core clock / baud rate). In simulation the testbench replaces the bridge with a byte-level stand-in (§10.5). |
@@ -371,7 +374,8 @@ Decoded from the full 15-bit CRU address in every personality, never wrapped. Pr
 - **`irqroute.v`** picks the highest-priority request among the internal devices (line clock, 9902, EIA, disk) and merges it with `intctl`'s. `intctl` keeps NMI and its 15 request lines, which only the testbench's test device uses; in `tms99k_top` they are 0 and its encoder folds away. The levels and each pair's priority order are registered, since they change only at a restart. The device requests are registered too, so a request reaches the core a clock after the device changes it. That is safe because software can drop a request only in ways that leave the register time to follow before the core's next instruction boundary: CRU writes (crusys now acknowledges a write two clocks after the last bit's strobe, one more than before), memory writes to the disk's registers (memsys spends a clock in `M_DONE` after `d_ack`), and taking the clock's level (the new mask blocks it). All of this keeps the interrupt path into the core short enough for 120 MHz (§17.20).
 - **Not yet:** the active code doesn't change the instruction set (§14 step 11) or the boot ROM (step 10), and a restart doesn't change `CRUIN990`.
 - >7F80–>7F9E: the flash controller (§10.7).
-- >7F00–>7F7E: reserved, read 0, writes ignored.
+- >7F60–>7F7E: boot control (§10.8).
+- >7F00–>7F5E: reserved, read 0, writes ignored.
 
 ### 10.5 TMS9902 console, CRU >1700 (interrupt 8)
 
@@ -447,7 +451,27 @@ Software runs the flash's commands itself, a byte at a time, in single-bit SPI m
 - Cmod A7 pins: CS# K19, DQ0 (MOSI) D18, DQ1 (MISO) D19; DQ2 (WP#) and DQ3 (HOLD#) are driven high. The part is the Macronix MX25L3273F, 4 MB; the bitstream takes about the first 0.8 MB.
 - The testbenches use `tb/models/spiflash_mx.v`, a behavioural model of that part's single-bit commands (RDID, READ, FAST READ, RDSR, WREN, WRDI, PP, SE, BE32, BE, CE), with program and erase times and a count of protocol errors.
 
-## 11. Internal peripherals
+### 10.8 BIOS overlay and boot control, CRU >7F60 (§14 step 10)
+
+The first BIOS (decision 64 step 2) runs from a block-RAM ROM that overlays memory while the **overlay** is on. The design is Claude's proposal.
+
+| Region (physical) | Logical, mapping off | With the overlay on | With it off |
+|---|---|---|---|
+| >00E000–>00F7FF | >E000–>F7FF | BIOS ROM words >000–>BFF | SRAM |
+| >1FF800–>1FFBFF | >F800–>FBFF | TPCS device window (the disk) | the same |
+| >1FFC00–>1FFFFF | >FC00–>FFFF | BIOS ROM words >C00–>DFF, with its LOAD vector | the resident boot ROM (`boot10a`) |
+
+- The BIOS ROM is 3,584 words (`memsys`, `BIOS_FILE`), read only; writes to the overlay are dropped. Only the core sees it: DMA always reaches the SRAM and the resident boot ROM. The overlay is decoded on the physical address, so with mapping off the BIOS sees it at those logical addresses.
+- **Boot control register, CRU >7F60 (bit address >3FB0):** write bit 0 sets the *pending* overlay; read bit 0 is the active overlay, bit 1 the pending one; other bits read 0. A restart (NMI taken, from the pin or LREX) makes the pending value active, as for the personality (§10.4). A hard reset sets both to `BIOS_EN` (1 in the board build, 0 in builds without a BIOS, such as the testbench unless `+bios` is given).
+- So a hard reset enters the BIOS through the overlay's LOAD vector at >FFFC. The BIOS boots by setting the personality, the device map and the overlay off, all pending, then LREX: the restart applies all three before the vector fetch, and the resident boot ROM's LOAD vector runs `boot10a` with the chosen personality active. LOAD from the panel later leaves the overlay off (nothing pending changed), so it warm-boots through `boot10a` as on a 990. Only a hard reset brings the BIOS back.
+- In the 99000 personalities the TPCS window, and with it the overlay's top part, are meant not to be decoded (decision 30); not done yet, since those personalities aren't built.
+
+**The BIOS** (`bios/bios.asm`, Claude's design; how it fits the boot design in `boot-sequence.md`, "Personalities and the BIOS"):
+- Runs in 990/10A with mapping off, workspace and data in RAM >0100–>03FF, the 9902 console. Prints its banner (with "Copyright 2026 Metaforest", at the user's request), the core ID, and the personality codes this build accepts (probed through the metaregister field; code 0 is left pending).
+- Settings in the configuration flash: two copies, one 4 KB sector each at >3FE000 and >3FF000; each a 44-byte record (magic >B105, version 1, sequence number, boot delay, 4 boot entries, CRC-16/CCITT). The good copy with the higher sequence number wins; with none it uses defaults (delay 3 s, entry 1 = 990/10A from the SD card). A save goes to the other copy, with the next sequence number, and is read back and compared.
+- A key during the boot delay (counted in line-clock ticks, 120 a second) enters setup: edit entries (personality, device, optional device map for the setup register), the delay, save, load, defaults, boot. A boot entry whose personality the build refuses is reported and skipped.
+- The only boot device so far is the SD card, unit 0, through `boot10a` (which boots unit 0 only).
+
 
 ### 11.1 Real-time clock (decision 41)
 
@@ -615,7 +639,7 @@ Run each test ROM in sim990 3.6.0 (`-m 10A`, config as in `sim990-tests/priv.cfg
 After RTL 1 (decision 64; the steps are numbered on from RTL 1's):
 
 9. **Personality mechanism** (decision 63): the metaregister field with active and pending copies, the setup register at >7FA0, the restart that applies them, the CPU ID that follows the active code, interrupt levels routed by the active map, and the TTY/EIA console interface at CRU >0000 beside the 9902, one of them on the console UART. Tested in the testbench with an RTL-only test program. Register detail in §10.4 and §10.6; design notes in `compatibility-modes.md`, "Personality field".
-10. **First BIOS:** an SPI flash controller in the control block (STARTUPE2 in the board wrapper; done, §10.7, §17.21), a BIOS in block RAM in place of the 1 KB boot ROM with a setup menu, boot entries that name a personality, settings saved to the flash, and `boot10a`'s disk path inside it (`boot-sequence.md`, "Personalities and the BIOS").
+10. **First BIOS:** an SPI flash controller in the control block (STARTUPE2 in the board wrapper; done, §10.7, §17.21), the BIOS overlay and boot control, and a BIOS in the overlay with a setup menu, boot entries that name a personality, and settings saved to the flash; it hands over to the resident `boot10a` for the disk boot (done, §10.8, §17.22; `boot-sequence.md`, "Personalities and the BIOS"). Still to come in this step: the board run that writes the flash.
 11. **990/12 instructions** (decision 35 groups): the system features first (illegal opcode instead of MID, LIM, EMD/EINT/DINT, STPC, map protect bits, breakpoint register), then the integer extended instructions, then floating point; each tested against sim990 `-m 12`. First system test: V6's /12 build.
 
 ## 15. Out of scope for RTL 1 (interfaces must not preclude them)
@@ -1104,3 +1128,24 @@ Register detail in §10.7. The design is Claude's.
 - **Timing at 120 MHz:** the normal build meets timing with +0.009 ns, 5,335 LUTs; the probe build +0.107 ns. The worst path is the core's memory acknowledge, as in §17.20; no flash path is among the 20 worst.
 - **Board, over JTAG:** the probe build printed `FLASH ID C22016 SR 40` (status bit 6 is Quad Enable, set when Vivado wrote the x4 configuration image), 32 bytes of `FF` at >000000, `00 00 00 BB 11 22 00 44 FF…` at >000020, the same bytes as the image written to the flash (§17.18), and `FF` at >3FF000. So the clock reaches the flash through STARTUPE2, and commands, addresses and data all pass. The normal build then ran V6: the smoke steps passed, except that `make` printed nothing: the card already held `hello` and `romans` from the run of §17.20, so the step's check (which wants `romans` in the output) is only good on a fresh card. `romans` ran correctly on the next line. The 10-minute loop gave 210 commands with no failure. The flash still holds the §17.19 build (decision 62); nothing was written to it.
 - **Not yet:** writing the flash from the core (erase and program are tested only on the model), and the BIOS that will use it.
+
+### 17.22 Step 10 of §14, second part: the BIOS overlay and the first BIOS (2026-12-15)
+
+Hardware and behaviour in §10.8. The design is Claude's.
+
+| File | Change |
+|---|---|
+| `rtl/crusys.v` | Boot control register at CRU >7F60 (bit address >3FB0): pending and active overlay bits, applied by the restart; port `ovl_init` (the value after a hard reset) and output `ovl` |
+| `rtl/memsys.v` | Parameter `BIOS_FILE`, input `ovl`; a 3,584-word ROM that answers core accesses to physical >00E000–>00F7FF and >1FFC00–>1FFFFF while `ovl` is on (the decision is registered with the address, as the rest of the decode); DMA is not affected |
+| `rtl/tms99k_top.v`, `board/cmoda7/cmoda7_top.v` | Parameters `BIOS_FILE` and `BIOS_EN` |
+| `board/cmoda7/build.tcl`, `build.sh` | `build.sh` assembles `bios/bios.hex` before every build; every step but `probe` builds with `BIOS_EN` = 1 |
+| `bios/bios.asm`, `bios/mkbios.py`, `bios/README.md` (new) | The BIOS (§10.8) and its image converter |
+| `tb/tb_core.v` | Plusargs `+bios=FILE` (loads the overlay and starts in it), `+flash=FILE` and `+flashout=FILE` (the flash model's contents in and out) |
+| `tb/tb_top.v` | Parameters `BIOS`, `BIOS_EN` |
+| `sim/bios_rtl.py` (new), `sim/Makefile` | `make bios-tests`: three scenarios on `tb_core` with the flash model. `defaults`: no settings, the countdown runs out, the BIOS hands over and `boot10a` starts with the error register reading the 10A's ID. `setup`: a key enters setup; the delay and three entries are edited (one with a device map), saved twice (copy A then B, sequence 1 then 2), loaded back, and booted: entry 1 (99105A) is refused as not in this build, entry 2 (990/12) boots with the error register reading >0001. `saved`: the flash from `setup` is loaded and the BIOS boots from copy B. `make top-bios`: V6 to "Year:" through the BIOS on the system top (a faster line clock) |
+| `tools/setup-toolchain.sh`, `.gitignore` | `bios.hex` is built there, like `boot10a.hex`, and not kept in git |
+
+- **Bugs found by the scenarios:** an indexed read through R0 (`@HEXD(R0)` is `@HEXD` on the 990), a `MOVB` compare that saw the register's old low byte, the setup command lost in R0 across `CRLF`, a routine that returned its result in EQ but restored R11 with a `MOV` afterwards (MOV sets the status), and a register used both as a loop count and as the copy number.
+- **Simulation:** lint clean (19 modules); 10 unit tests PASS; the 15 core tests match sim990 at both SRAM speeds and on Verilator (one core-waits run timed out in the sim990 driver while ten jobs ran and matched when run again); M2, M3, all 8 RTL-only tests at both speeds, `top`, `top-date`, `top-bios` and the three BIOS scenarios PASS.
+- **Timing at 120 MHz** (BIOS build): +0.191 ns, 5,393 LUTs, 2.5 block-RAM tiles.
+- **Not yet:** the board run. Booting through the BIOS needs only a JTAG load; saving settings writes the flash at >3FE000 and >3FF000.

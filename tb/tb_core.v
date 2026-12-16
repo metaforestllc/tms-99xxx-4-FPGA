@@ -22,6 +22,11 @@
 //
 // Plusargs:
 //   +rom=FILE      $readmemh image (one word per line) for the boot ROM (>1FFC00)
+//   +flash=FILE    $readmemh image (bytes) for the flash model at the start;
+//   +flashout=FILE ... and its contents written at the end (64 KB; the
+//                  model's addresses wrap, so >3FE000 is byte >E000)
+//   +bios=FILE     $readmemh image (3584 words) for the BIOS overlay (§10.8);
+//                  the overlay is then on at reset, so the run starts in the BIOS
 //   +ram=FILE      optional $readmemh image (words) loaded into SRAM at >000000
 //   +trace=FILE    per-instruction trace: PC WP ST IR R0-R15 before each instruction
 //   +dump=FILE     memory dump at the end: +dumplo=ADDR +dumpwords=N (logical = physical)
@@ -48,6 +53,9 @@ module tb_core #(
     reg clk = 0;
     reg rst = 1;
     always #5 clk = ~clk;
+
+    reg  ovl_init = 1'b0;                // set by +bios
+    wire ovl;
 
     // ---------------- core ----------------
     wire        m_req, m_we, m_byte;
@@ -137,7 +145,7 @@ module tb_core #(
     wire        sram_d_oe, sram_ce_n, sram_oe_n, sram_we_n;
 
     memsys #(.SRAM_WAIT(SRAM_WAIT), .MEM_KB(MEM_KB)) u_ms (
-        .clk(clk), .rst(rst),
+        .clk(clk), .rst(rst), .ovl(ovl),
         .m_req(m_req), .m_we(m_we), .m_lock(m_kind == 4'd3), .m_ws(m_kind == 4'd5 || m_kind == 4'd7), .m_wdata(m_wdata),
         .pa(pa), .perr(perr),
         .m_rdata(m_rdata), .m_ack(m_ack), .m_err(m_err), .m_tlto(m_tlto),
@@ -215,10 +223,12 @@ module tb_core #(
     function [15:0] pread;
         input [20:0] p;
         begin
-            if (p[20:19] == 2'b00)
+            if (ovl && p[20:13] == 8'h07 && p[12:11] != 2'b11)
+                pread = u_ms.bios[p[12:1]];
+            else if (p[20:19] == 2'b00)
                 pread = g_mem.rd(p[18:1]);
             else if (p[20:10] == 11'h7FF)
-                pread = u_ms.rom[p[9:1]];
+                pread = ovl ? u_ms.bios[{3'b110, p[9:1]}] : u_ms.rom[p[9:1]];
             else
                 pread = 16'h0000;
         end
@@ -240,7 +250,7 @@ module tb_core #(
         .err_tlto(tl_timeout), .err_irq(err_irq), .errbits(errbits),
         .men_we(men_we), .men_d(men_d), .map_en(map_en),
         .panel_lights(lights), .meta(metareg),
-        .restart(restart), .pers(pers), .eia_sel(eia_sel),
+        .restart(restart), .ovl_init(ovl_init), .ovl(ovl), .pers(pers), .eia_sel(eia_sel),
         .clk_lvl(clk_lvl), .con_lvl(con_lvl), .dsk_lvl(dsk_lvl),
         .xi_idle(xi_idle), .xi_rset(xi_rset), .xi_ckon(xi_ckon), .xi_ckof(xi_ckof),
         .xi_lrex(xi_lrex),
@@ -394,6 +404,12 @@ module tb_core #(
         #1;                                     // after the models' own initial blocks
         if ($value$plusargs("rom=%s", fname))
             $readmemh(fname, u_ms.rom);
+        if ($value$plusargs("flash=%s", fname))
+            $readmemh(fname, u_flashmem.mem);
+        if ($value$plusargs("bios=%s", fname)) begin
+            $readmemh(fname, u_ms.bios);
+            ovl_init = 1'b1;
+        end
         if ($value$plusargs("ram=%s", fname)) begin
             for (i = 0; i < 262144; i = i + 1) ramimg[i] = 16'hxxxx;
             $readmemh(fname, ramimg);
@@ -531,6 +547,10 @@ module tb_core #(
             $display("tb_core: disk: %0d sectors read, %0d written", u_img.reads, u_img.writes);
         if (u_ram.violations != 0)
             $display("tb_core: %0d SRAM timing violations", u_ram.violations);
+        if (u_flashmem.violations != 0)
+            $display("tb_core: %0d flash protocol violations", u_flashmem.violations);
+        if ($value$plusargs("flashout=%s", fname))
+            $writememh(fname, u_flashmem.mem);
         if (progress > 0) begin
             $write("tb_core: last PCs:");
             for (k = 0; k < 16; k = k + 1) $write(" %04X", pcring[pcr_i + k[3:0]]);

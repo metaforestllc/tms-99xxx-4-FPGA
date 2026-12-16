@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # setup-toolchain.sh - rebuild the 990 tool environment for this project.
 #
-#   tools/setup-toolchain.sh          asm990, lnk990, sim990 + the boot10a ROM
+#   tools/setup-toolchain.sh          asm990, lnk990, sim990 + the boot10a ROM and the BIOS
 #   tools/setup-toolchain.sh --v6     also V6 Unix 1.3.1 for the 990/10A + TMS9902
 #                                     (cross C compiler, patched kernel, disk image)
 #
@@ -70,6 +70,11 @@ with open("boot10a.hex", "w") as f:
     for i in range(0, len(d), 2):
         f.write("%02X%02X\n" % (d[i], d[i + 1]))
 EOF
+
+echo "== BIOS overlay image"
+cd "$REPO/bios"
+asm990 -m 10A -I . -l bios.lst -o bios.obj bios.asm
+python3 mkbios.py bios.obj bios.hex
 
 if [ $WANT_V6 = 1 ]; then
     echo "== V6 Unix 1.3.1 (TI990_10A, TTY9902)"

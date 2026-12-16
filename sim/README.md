@@ -28,6 +28,8 @@ Run everything below from `sim/`. Outputs go to `sim/build/`, which `make clean`
 | `make rtl-tests` | each `sw/rtl/t_*.asm` on the RTL at both SRAM speeds, checked against its own expected values; must print `PASS` | asm990 |
 | `make top` | the board's system `rtl/tms99k_top.v` on pin-level models (SRAM, SD card on the 4-bit SD bus, UART): M3 from a card | Icarus, V6 image |
 | `make top-date` | the same on Verilator, V6 to `Year:` (about 4 minutes with the build) | Verilator 5, V6 image |
+| `make top-bios` | V6 to `Year:` through the BIOS (hard reset, BIOS countdown, `boot10a`; about 5 minutes) | Verilator 5, V6 image, asm990 |
+| `make bios-tests` | the BIOS on `tb_core` with the flash model: defaults, setup and save, boot from saved settings | Verilator 5, asm990 |
 | `make sdimg` | the SD host tool `tools/sdimg.py`, on card files and through `sdspi` (`tb_sdimg`); must print `PASS` | Icarus |
 | `make m2` | milestone M2: `sim990-tests/privtest.asm` against the privilege rules of decisions 11 and 15 | asm990 |
 | `make m3` | milestone M3: boot10a loads uboot from the V6 image, and uboot enters the Unix loader | V6 image |

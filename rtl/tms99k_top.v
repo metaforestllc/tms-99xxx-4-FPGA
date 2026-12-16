@@ -50,6 +50,8 @@ module tms99k_top #(
     parameter [31:0]  SD_BASE      = 32'd0,
     parameter         BOOTROM_FILE = "boot10a.hex",
     parameter integer MEM_KB       = 0,         // 0: SRAM; else block RAM main memory (memsys, spec §9.2)
+    parameter         BIOS_FILE    = "",         // BIOS overlay image (§10.8); "" none
+    parameter integer BIOS_EN      = 0,          // 1: the overlay is on at hard reset
     parameter integer SPI_HALF     = 2,          // flash clock: clk / (2 * SPI_HALF)
     parameter [7:0]   PERS_OK      = 8'h01
 ) (
@@ -178,8 +180,9 @@ module tms99k_top #(
     wire [20:0] dma_pa;
     wire [15:0] dma_wdata, dma_rdata;
 
-    memsys #(.SRAM_WAIT(SRAM_WAIT), .BOOTROM_FILE(BOOTROM_FILE), .MEM_KB(MEM_KB)) u_ms (
-        .clk(clk), .rst(srst),
+    wire        ovl;                // BIOS overlay on (crusys, §10.8)
+    memsys #(.SRAM_WAIT(SRAM_WAIT), .BOOTROM_FILE(BOOTROM_FILE), .BIOS_FILE(BIOS_FILE), .MEM_KB(MEM_KB)) u_ms (
+        .clk(clk), .rst(srst), .ovl(ovl),
         .m_req(m_req), .m_we(m_we), .m_lock(m_kind == 4'd3), .m_ws(m_kind == 4'd5 || m_kind == 4'd7), .m_wdata(m_wdata),
         .pa(pa), .perr(perr),
         .m_rdata(m_rdata), .m_ack(m_ack), .m_err(m_err), .m_tlto(m_tlto),
@@ -266,7 +269,7 @@ module tms99k_top #(
         .err_tlto(tl_timeout), .err_irq(err_irq), .errbits(errbits),
         .men_we(men_we), .men_d(men_d), .map_en(map_en),
         .panel_lights(lights), .meta(metareg),
-        .restart(restart), .pers(pers), .eia_sel(eia_sel),
+        .restart(restart), .ovl_init(BIOS_EN != 0), .ovl(ovl), .pers(pers), .eia_sel(eia_sel),
         .clk_lvl(clk_lvl), .con_lvl(con_lvl), .dsk_lvl(dsk_lvl),
         .xi_idle(xi_idle), .xi_rset(xi_rset), .xi_ckon(xi_ckon), .xi_ckof(xi_ckof),
         .xi_lrex(xi_lrex),

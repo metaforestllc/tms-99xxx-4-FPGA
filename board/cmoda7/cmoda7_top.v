@@ -47,6 +47,8 @@
 module cmoda7_top #(
     parameter integer CORE_MHZ     = 100,
     parameter         BOOTROM_FILE = "boot10a.hex",
+    parameter         BIOS_FILE    = "",    // BIOS overlay image (spec §10.8); "" none
+    parameter integer BIOS_EN      = 0,     // 1: hard reset starts the BIOS
     parameter [31:0]  SD_BASE      = 32'd0,
     parameter integer PERF         = 0,     // 1: instruction timing registers (build step perf)
     parameter integer MEM_KB       = 0,     // 0: the SRAM; else block RAM main memory (build steps perfbram, bram)
@@ -166,7 +168,8 @@ module cmoda7_top #(
         .SRAM_WAIT(SRAM_WAIT), .RTC_DIV(RTC_DIV), .UART_DIV(UART_DIV), .TIM_UNIT(TIM_UNIT),
         .SD_SLOW_HALF(SD_SLOW), .SD_FAST_HALF(SD_FAST), .SD_MODE(SD_MODE), .SD_BUS_HALF(SD_BUS),
         .SD_PWRUP(SD_PWRUP),
-        .SD_BASE(SD_BASE), .BOOTROM_FILE(BOOTROM_FILE), .MEM_KB(MEM_KB), .SPI_HALF(2)
+        .SD_BASE(SD_BASE), .BOOTROM_FILE(BOOTROM_FILE), .BIOS_FILE(BIOS_FILE), .BIOS_EN(BIOS_EN),
+        .MEM_KB(MEM_KB), .SPI_HALF(2)
     ) u_sys (
         .clk(clk), .rst(rst), .nmi_in(load),
         .sram_a(MemAdr), .sram_d_o(sram_d_o), .sram_d_i(MemDB), .sram_d_oe(sram_d_oe),

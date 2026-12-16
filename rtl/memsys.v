@@ -15,6 +15,11 @@
 //                    answer an address raises d_nodev with d_ack, which
 //                    counts as no memory
 //   >1FFC00->1FFFFF  boot ROM, 512 words, read only; writes are dropped
+// BIOS overlay (spec §10.8), core accesses only, while ovl is set:
+//   >00E000->00F7FF  BIOS ROM words >000->BFF, in place of the SRAM
+//   >1FFC00->1FFFFF  BIOS ROM words >C00->DFF, in place of the boot ROM
+//   Read only; writes are dropped. DMA always reaches the SRAM and the
+//   boot ROM.
 //   anything else    no memory: TILINE timeout. For the core: completes
 //                    with m_tlto (the core abandons the instruction, as for
 //                    a mapping error) and pulses tl_timeout (error register
@@ -65,12 +70,14 @@
 module memsys #(
     parameter integer SRAM_WAIT    = 2,
     parameter         BOOTROM_FILE = "",
+    parameter         BIOS_FILE    = "",    // BIOS overlay image, 3584 words
     parameter integer WSC_EN       = 1,     // workspace cache on
     parameter integer WSC_AW       = 8,     // its index bits: 2^WSC_AW words
     parameter integer MEM_KB       = 0      // 0: SRAM; else block RAM of this many KB (spec §9.2)
 ) (
     input  wire        clk,
     input  wire        rst,
+    input  wire        ovl,             // BIOS overlay on (crusys, §10.8)
     // core, through the mapper
     input  wire        m_req,
     input  wire        m_we,
@@ -133,6 +140,7 @@ module memsys #(
     reg         dnomem;                 // the device window did not answer
     reg         locked;                 // core interlocked pair in progress
     reg         rws;                    // this access is the core's WS access
+    reg         rovl;                   // core access to the BIOS overlay's low part
 
     wire        take_x  = x_req && !locked;
     wire [20:1] sel_a   = take_x ? x_pa[20:1] : pa[20:1];
@@ -140,8 +148,9 @@ module memsys #(
 
     // decode of the registered request (M_ACC)
     wire        acc     = (state == M_ACC);
-    wire        is_main = (MEM_KB == 0) ? (ra[20:19] == 2'b00) : ({12'd0, ra} < MEM_W);
-    wire        is_rom  = (ra[20:10] == 11'h7FF);
+    wire        is_main = ((MEM_KB == 0) ? (ra[20:19] == 2'b00) : ({12'd0, ra} < MEM_W)) && !rovl;
+    wire        is_top  = (ra[20:10] == 11'h7FF);
+    wire        is_rom  = is_top || rovl;
     wire        is_dev  = (ra[20:10] == 11'h7FE);
     wire        a_ok    = acc && !rerr;
     wire        a_main  = a_ok && is_main;
@@ -153,10 +162,20 @@ module memsys #(
     reg [15:0] rom_q;
     always @(posedge clk) rom_q <= rom[ra[9:1]];
 
+    // BIOS overlay ROM: the low part by ra[12:1] (>00E000->00F7FF gives
+    // >000->BFF), the top 1 KB at >C00->DFF
+    reg [15:0]  bios [0:3583];
+    reg [15:0]  bios_q;
+    wire [11:0] bix = rovl ? ra[12:1] : {3'b110, ra[9:1]};
+    always @(posedge clk) bios_q <= bios[bix];
+    wire [15:0] romd = (rovl || (ovl && !own)) ? bios_q : rom_q;
+
     integer i;
     initial begin
         for (i = 0; i < 512; i = i + 1) rom[i] = 16'h0000;
         if (BOOTROM_FILE != "") $readmemh(BOOTROM_FILE, rom);
+        for (i = 0; i < 3584; i = i + 1) bios[i] = 16'h0000;
+        if (BIOS_FILE != "") $readmemh(BIOS_FILE, bios);
     end
 
     // ---------------- internal memory (MEM_KB != 0) ----------------
@@ -230,7 +249,7 @@ module memsys #(
                      (state == M_SRAM && s_ack);
     wire [15:0] fin_d = (state == M_B1)   ? bram_q :
                         (state == M_SRAM) ? s_rd :
-                        (state == M_ROM)  ? rom_q :
+                        (state == M_ROM)  ? romd :
                         acc ? (a_hit ? wc_q[15:0] : 16'h0000) : rdata;
     // The DMA side's completion and data leave out the cache hit: rws is
     // never set for a DMA access (own), so a_hit is 0 there. Spelled out so
@@ -243,7 +262,7 @@ module memsys #(
                      (state == M_SRAM && s_ack);
     wire [15:0] x_d = (state == M_B1)   ? bram_q :
                       (state == M_SRAM) ? s_rd :
-                      (state == M_ROM)  ? rom_q :
+                      (state == M_ROM)  ? romd :
                       acc ? 16'h0000 : rdata;
     wire   tlto    = a_nomem || ((state == M_DONE) && dnomem);
     assign m_ack   = fin && !own;
@@ -268,6 +287,7 @@ module memsys #(
             dnomem <= 1'b0;
             locked <= 1'b0;
             rws    <= 1'b0;
+            rovl   <= 1'b0;
             wv     <= {WSC_N{1'b0}};
         end else begin
             if (wc_we) wv[wi] <= 1'b1;
@@ -280,6 +300,7 @@ module memsys #(
                     rerr   <= !take_x && perr;
                     dnomem <= 1'b0;
                     rws    <= !take_x && m_ws;
+                    rovl   <= !take_x && ovl && (sel_a[20:13] == 8'h07) && (sel_a[12:11] != 2'b11);
                     if (!take_x) locked <= m_lock;
                     state  <= M_ACC;
                 end

@@ -128,6 +128,7 @@ Recovered on 2026-12-09 from the two earlier chats in this project. This log sep
 
 ## Proposals by Claude (not explicitly confirmed by the user)
 
+- **The first BIOS as an overlay** (2026-12-15, decision 64 step 2; spec §10.8): a block-RAM ROM over >E000–>F7FF and >FC00–>FFFF while a boot-control bit (CRU >7F60) is on; the bit is pending/active like the personality, so the BIOS hands over by LREX to the resident `boot10a`, which stays the 990 loader for warm boots. Settings in two flash copies at >3FE000 and >3FF000.
 - Cycle-exact timing as an optional, low-priority parameter (ISA-exact behaviour is now decision 47).
 - Core with three separate ports (memory, CRU, Macrostore), with the bus status code as a sideband output. (With decision 34 the Macrostore port is internal only.)
 - Portability rules (behavioral inference, thin vendor wrapper, single clock domain, memory wrapper modules).

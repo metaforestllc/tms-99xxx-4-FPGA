@@ -15,6 +15,9 @@
 //                written value (SBZ clears, SBO sets, as sim990)
 //   >0FF0->0FFF  front panel, CRU >1FE0 (§10.3): writes latch the lights;
 //                reads 0 (switches open)
+//   >3FB0->3FBF  boot control, CRU >7F60 (§10.8): bit 0 the BIOS overlay;
+//                a write sets the pending value, a restart applies it;
+//                reads bit 0 active, bit 1 pending
 //   >3FD0->3FDF  setup register, CRU >7FA0 (§10.4): the pending device map
 //                (bits 0-12, read/write) and the pending personality code
 //                (bits 13-15, read-only)
@@ -89,6 +92,8 @@ module crusys #(
     output wire [15:0] meta,
     // personality (§10.4)
     input  wire        restart,     // core: NMI taken
+    input  wire        ovl_init,    // BIOS overlay at hard reset (§10.8): 1 if the build has a BIOS
+    output wire        ovl,         // active BIOS overlay
     output wire [2:0]  pers,        // active code
     output wire        eia_sel,     // active console model
     output wire [3:0]  clk_lvl,
@@ -112,6 +117,7 @@ module crusys #(
                       A_MAP  = 15'h0FD0,
                       A_ERR  = 15'h0FE0,
                       A_PAN  = 15'h0FF0,
+                      A_BOOT = 15'h3FB0,
                       A_SET  = 15'h3FD0,
                       A_ID   = 15'h3FE0,
                       A_META = 15'h3FF0;
@@ -126,6 +132,8 @@ module crusys #(
     reg [2:0]  a_code, p_code, w_code;      // active, pending, being written
     reg [12:0] a_map, p_map;
     reg        w_touch;                     // this write touched the field
+    reg        a_ovl, p_ovl;                // BIOS overlay, active and pending
+    assign ovl = a_ovl;
 
     function [12:0] defmap;                 // {model, disk, console, clock}
         input [2:0] code;
@@ -160,8 +168,10 @@ module crusys #(
         input        men;
         input [15:0] m;
         input [15:0] su;
+        input [1:0]  bc;
         begin
             case (a[14:4])
+                A_BOOT[14:4]: rbit = (a[3:1] == 3'd0) ? bc[a[0]] : 1'b0;
                 A_SET[14:4]:  rbit = su[a[3:0]];
                 A_ERR[14:4]:  rbit = e[a[3:0]];
                 A_MAP[14:4]:  rbit = (a[3:0] == 4'd3) ? men : 1'b0;
@@ -176,7 +186,7 @@ module crusys #(
     genvar g;
     generate
         for (g = 0; g < 16; g = g + 1) begin : rd
-            assign ifield[g] = rbit(c_addr + g, errbits, map_en, meta, setup);
+            assign ifield[g] = rbit(c_addr + g, errbits, map_en, meta, setup, {p_ovl, a_ovl});
         end
     endgenerate
 
@@ -211,6 +221,8 @@ module crusys #(
             a_map        <= defmap(3'd0);
             p_map        <= defmap(3'd0);
             w_touch      <= 1'b0;
+            a_ovl        <= ovl_init;
+            p_ovl        <= ovl_init;
             wa           <= 15'd0;
             wd           <= 16'h0000;
             wn           <= 5'd0;
@@ -260,6 +272,8 @@ module crusys #(
                                 meta_lo[wa[3:0]] <= wd[0];
                         A_SET[14:4]:
                             if (wa[3:0] <= 4'd12) p_map[wa[3:0]] <= wd[0];
+                        A_BOOT[14:4]:
+                            if (wa[3:0] == 4'd0) p_ovl <= wd[0];
                         A_XI[14:4]:
                             case (wa[3:0])
                                 4'h2: xi_idle <= 1'b1;
@@ -296,6 +310,7 @@ module crusys #(
             endcase
 
             if (restart) begin
+                a_ovl  <= p_ovl;
                 a_code <= p_code;
                 a_map  <= p_map;
             end

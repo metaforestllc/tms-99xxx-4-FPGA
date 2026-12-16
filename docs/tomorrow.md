@@ -100,6 +100,13 @@ Things parked on purpose, to pick up when they start to matter. Newest at the bo
   - Device maps for the 99105A and 99110A codes, and the disk's placement there (decision 31's question).
   - `tms99k_top` accepts only code 0 (`PERS_OK` = >01) until the /12 instruction set exists. With code 1 accepted, the board could already run a /12-configured OS whose code stays in the 10A set, on the EIA console.
 
+- **First BIOS, open points** (parked 2026-12-15, from §14 step 10; Claude's notes; spec §10.8, `bios/README.md`).
+  - Recovery: a hard reset always shows the setup window, but with the delay set to 0 the only way into setup is a fresh settings record. A recovery key at any delay (or a held button) is still to do.
+  - Boot devices: only the SD card, unit 0 (`boot10a` boots unit 0 only). A unit field, the flash disk and platform ROMs come later.
+  - A map override is stored and applied as typed; the BIOS doesn't check it (a level 0 disconnects a device).
+  - The overlay's top part should not be decoded in the 99000 personalities (decision 30); not done, as they aren't built.
+  - Stage 0 and stage 1 (a BIOS image in the flash) are later work; this BIOS is all in block RAM.
+
 ## Waiting on the user
 
 Nothing at present.

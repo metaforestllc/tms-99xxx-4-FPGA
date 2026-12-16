@@ -38,6 +38,10 @@ read_xdc $here/cmoda7.xdc
 # The boot ROM image (one word per line), by absolute path for $readmemh.
 set rom $root/boot10a/boot10a.hex
 if {$step eq "probe"} { set rom $out/flashprobe.hex }
+# The BIOS overlay (spec §10.8): every step but probe starts in the BIOS;
+# build.sh assembles bios/bios.hex first.
+set bios $root/bios/bios.hex
+set biosen [expr {$step eq "probe" ? 0 : 1}]
 
 set extra {}
 if {$step eq "ila"} { set extra {-fsm_extraction off} }
@@ -45,7 +49,8 @@ if {$step eq "perf"} { set extra {-generic PERF=1} }
 if {$step eq "perfbram"} { set extra {-generic PERF=1 -generic MEM_KB=128} }
 if {$step eq "bram"} { set extra {-generic MEM_KB=192} }
 synth_design -top cmoda7_top -part $part -include_dirs $root/rtl \
-    -generic CORE_MHZ=$mhz -generic "BOOTROM_FILE=\"$rom\"" {*}$extra
+    -generic CORE_MHZ=$mhz -generic "BOOTROM_FILE=\"$rom\"" \
+    -generic "BIOS_FILE=\"$bios\"" -generic BIOS_EN=$biosen {*}$extra
 write_checkpoint -force $out/synth.dcp
 report_utilization -file $out/synth_util.rpt
 report_timing_summary -file $out/synth_timing.rpt

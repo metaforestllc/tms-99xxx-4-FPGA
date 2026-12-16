@@ -6,7 +6,8 @@
 #                                       perfbram: perf on 128 KB block RAM, build/<MHZ>mhz_perfbram/,
 #                                       bram: 192 KB block RAM, no ILA, build/<MHZ>mhz_bram/,
 #                                       probe: sw/board/flashprobe.asm as the boot ROM,
-#                                       build/<MHZ>mhz_probe/; needs asm990 on PATH)
+#                                       build/<MHZ>mhz_probe/)
+#   Builds assemble bios/bios.asm first, so asm990 must be on PATH.
 #   board/cmoda7/build.sh program [CORE_MHZ] [STEP]   load build/<MHZ>mhz[_STEP]/cmoda7.bit over JTAG
 #                                                     (volatile)
 #   board/cmoda7/build.sh flash [CORE_MHZ] [STEP] [CFGMEM_PART]
@@ -37,6 +38,8 @@ fi
 mhz=${1:-100}
 dir=$(stepdir "$mhz" "$2")
 mkdir -p $dir
+# the BIOS overlay image (every step; unused by probe)
+( cd ../../bios && asm990 -m 10A -I . -l bios.lst -o bios.obj bios.asm >/dev/null && python3 mkbios.py bios.obj bios.hex )
 if [ "$2" = probe ]; then          # the probe ROM: asm990, then one word per line
     asm990 -m 10A -I ../../sw/board -l $dir/flashprobe.lst -o $dir/flashprobe.obj ../../sw/board/flashprobe.asm >/dev/null
     python3 ../../boot10a/obj2rom.py $dir/flashprobe.obj $dir/flashprobe.rom
