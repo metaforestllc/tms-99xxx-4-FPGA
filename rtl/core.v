@@ -104,52 +104,54 @@ module core #(
     // ------------------------------------------------------------------
     // States
     // ------------------------------------------------------------------
-    localparam [6:0]
-        S_RESET = 7'd0,  S_BOUND = 7'd1,  S_IF    = 7'd2,  S_DECODE = 7'd3,
-        S_MEM   = 7'd4,  S_CRU   = 7'd5,
-        S_EA    = 7'd6,  S_EA1   = 7'd7,  S_EA2   = 7'd8,  S_EA2B  = 7'd9,
-        S_EA3   = 7'd10, S_EA3B  = 7'd11,
-        S_F1S   = 7'd12, S_F1SV  = 7'd13, S_F1D   = 7'd14, S_F1DV  = 7'd15,
-        S_ALU   = 7'd16, S_END   = 7'd17,
-        S_CS0   = 7'd18, S_CS1   = 7'd19, S_CS2   = 7'd20, S_CS3   = 7'd21,
-        S_CS4   = 7'd22, S_CS5   = 7'd23, S_CS6   = 7'd24,
-        S_MDS   = 7'd25, S_MD1   = 7'd26, S_MD2   = 7'd27, S_MDW   = 7'd28,
-        S_MDW2  = 7'd29, S_MDE   = 7'd30,
-        S_CRM1  = 7'd31, S_CRM1B = 7'd32, S_CRM2  = 7'd33, S_CRM3  = 7'd34,
-        S_CRM4  = 7'd35,
-        S_CRB1  = 7'd36, S_CRB2  = 7'd37,
-        S_SH1   = 7'd38, S_SH2   = 7'd39,
-        S_F6A   = 7'd40, S_F6B   = 7'd41, S_X1    = 7'd42, S_BL2   = 7'd43,
-        S_BIND2 = 7'd44,
-        S_LD    = 7'd45, S_LD1   = 7'd46,
-        S_IM1   = 7'd47, S_IM2   = 7'd48,
-        S_LMF1  = 7'd49, S_CTL2  = 7'd50,
-        S_RT1   = 7'd51, S_RT2   = 7'd52, S_RT3   = 7'd53,
-        S_LST1  = 7'd54, S_LWP1  = 7'd55, S_CRM5  = 7'd56, S_ERRW  = 7'd57,
+    localparam [7:0]
+        S_RESET = 8'd0,  S_BOUND = 8'd1,  S_IF    = 8'd2,  S_DECODE = 8'd3,
+        S_MEM   = 8'd4,  S_CRU   = 8'd5,
+        S_EA    = 8'd6,  S_EA1   = 8'd7,  S_EA2   = 8'd8,  S_EA2B  = 8'd9,
+        S_EA3   = 8'd10, S_EA3B  = 8'd11,
+        S_F1S   = 8'd12, S_F1SV  = 8'd13, S_F1D   = 8'd14, S_F1DV  = 8'd15,
+        S_ALU   = 8'd16, S_END   = 8'd17,
+        S_CS0   = 8'd18, S_CS1   = 8'd19, S_CS2   = 8'd20, S_CS3   = 8'd21,
+        S_CS4   = 8'd22, S_CS5   = 8'd23, S_CS6   = 8'd24,
+        S_MDS   = 8'd25, S_MD1   = 8'd26, S_MD2   = 8'd27, S_MDW   = 8'd28,
+        S_MDW2  = 8'd29, S_MDE   = 8'd30,
+        S_CRM1  = 8'd31, S_CRM1B = 8'd32, S_CRM2  = 8'd33, S_CRM3  = 8'd34,
+        S_CRM4  = 8'd35,
+        S_CRB1  = 8'd36, S_CRB2  = 8'd37,
+        S_SH1   = 8'd38, S_SH2   = 8'd39,
+        S_F6A   = 8'd40, S_F6B   = 8'd41, S_X1    = 8'd42, S_BL2   = 8'd43,
+        S_BIND2 = 8'd44,
+        S_LD    = 8'd45, S_LD1   = 8'd46,
+        S_IM1   = 8'd47, S_IM2   = 8'd48,
+        S_LMF1  = 8'd49, S_CTL2  = 8'd50,
+        S_RT1   = 8'd51, S_RT2   = 8'd52, S_RT3   = 8'd53,
+        S_LST1  = 8'd54, S_LWP1  = 8'd55, S_CRM5  = 8'd56, S_ERRW  = 8'd57,
         // 990/12 (core12.vh)
-        S_XW    = 7'd58, S_LIM1  = 7'd59, S_MOVA1 = 7'd60, S_MOVA2 = 7'd61,
-        S_RJ1   = 7'd62, S_RJ2   = 7'd63,
-        S_BK1   = 7'd64, S_BK2   = 7'd65, S_BK3   = 7'd66, S_BK4   = 7'd67,
-        S_BK5   = 7'd68,
-        S_TMB1  = 7'd69, S_TMB2  = 7'd70, S_TMB3  = 7'd71, S_TMB4  = 7'd72,
-        S_TMB5  = 7'd73,
-        S_MLDB  = 7'd74, S_MC1   = 7'd75, S_MEA2  = 7'd76, S_MEA3  = 7'd77,
-        S_MLD   = 7'd78, S_MLD1  = 7'd79, S_MOP   = 7'd80, S_MSER  = 7'd81,
-        S_MWD   = 7'd82, S_MWD1  = 7'd83, S_MST   = 7'd84, S_MST1  = 7'd85,
-        S_MFIN  = 7'd86, S_BD2   = 7'd87, S_BD3   = 7'd88, S_DB1   = 7'd89,
-        S_DB2   = 7'd90, S_DB3   = 7'd91,
+        S_XW    = 8'd58, S_LIM1  = 8'd59, S_MOVA1 = 8'd60, S_MOVA2 = 8'd61,
+        S_RJ1   = 8'd62, S_RJ2   = 8'd63,
+        S_BK1   = 8'd64, S_BK2   = 8'd65, S_BK3   = 8'd66, S_BK4   = 8'd67,
+        S_BK5   = 8'd68,
+        S_TMB1  = 8'd69, S_TMB2  = 8'd70, S_TMB3  = 8'd71, S_TMB4  = 8'd72,
+        S_TMB5  = 8'd73,
+        S_MLDB  = 8'd74, S_MC1   = 8'd75, S_MEA2  = 8'd76, S_MEA3  = 8'd77,
+        S_MLD   = 8'd78, S_MLD1  = 8'd79, S_MOP   = 8'd80, S_MSER  = 8'd81,
+        S_MWD   = 8'd82, S_MWD1  = 8'd83, S_MST   = 8'd84, S_MST1  = 8'd85,
+        S_MFIN  = 8'd86, S_BD2   = 8'd87, S_BD3   = 8'd88, S_DB1   = 8'd89,
+        S_DB2   = 8'd90, S_DB3   = 8'd91,
         // 990/12 strings (format 12)
-        S_SR0   = 7'd92, S_SR1   = 7'd93, S_SR2   = 7'd94, S_SR3   = 7'd95,
-        S_SR4   = 7'd96, S_SS0   = 7'd97, S_SQ0   = 7'd98, S_SQ1   = 7'd99,
-        S_SK1   = 7'd100, S_SK2  = 7'd101, S_SK3  = 7'd102, S_SCR  = 7'd103,
-        S_STG   = 7'd104, S_STG1 = 7'd105, S_STG2 = 7'd106, S_SGO  = 7'd107,
-        S_SL    = 7'd108, S_SB1  = 7'd109, S_SB2  = 7'd110, S_SNX  = 7'd111,
-        S_SF    = 7'd112, S_SCK  = 7'd113, S_SI0  = 7'd114, S_SI1  = 7'd115,
-        S_SI2   = 7'd116, S_SI3  = 7'd117, S_SX   = 7'd118, S_SBW  = 7'd119,
+        S_SR0   = 8'd92, S_SR1   = 8'd93, S_SR2   = 8'd94, S_SR3   = 8'd95,
+        S_SR4   = 8'd96, S_SS0   = 8'd97, S_SQ0   = 8'd98, S_SQ1   = 8'd99,
+        S_SK1   = 8'd100, S_SK2  = 8'd101, S_SK3  = 8'd102, S_SCR  = 8'd103,
+        S_STG   = 8'd104, S_STG1 = 8'd105, S_STG2 = 8'd106, S_SGO  = 8'd107,
+        S_SL    = 8'd108, S_SB1  = 8'd109, S_SB2  = 8'd110, S_SNX  = 8'd111,
+        S_SF    = 8'd112, S_SCK  = 8'd113, S_SI0  = 8'd114, S_SI1  = 8'd115,
+        S_SI2   = 8'd116, S_SI3  = 8'd117, S_SX   = 8'd118, S_SBW  = 8'd119,
         // 990/12 list searches (format 20)
-        S_LS1   = 7'd120, S_LS2  = 7'd121, S_LS3  = 7'd122, S_LS6  = 7'd123,
-        S_LS7   = 7'd124, S_LS8  = 7'd125, S_LS9  = 7'd126,
-        S_SGP   = 7'd127;                   // registers the stack check before S_SGO
+        S_LS1   = 8'd120, S_LS2  = 8'd121, S_LS3  = 8'd122, S_LS6  = 8'd123,
+        S_LS7   = 8'd124, S_LS8  = 8'd125, S_LS9  = 8'd126,
+        S_SGP   = 8'd127,                   // registers the stack check before S_SGO
+        // 990/12 floating point
+        S_FP1   = 8'd128, S_FP2  = 8'd129, S_FP3  = 8'd130, S_FP4  = 8'd131;
 
     // Instruction classes
     localparam [4:0]
@@ -176,7 +178,9 @@ module core #(
         X_MVSK  = 6'd35, X_POPS  = 6'd36, X_PSHS  = 6'd37, X_SNEB  = 6'd38,
         X_CRC   = 6'd39, X_TS    = 6'd40,
         // list searches (format 20)
-        X_SLSL  = 6'd41, X_SLSP  = 6'd42;
+        X_SLSL  = 6'd41, X_SLSP  = 6'd42,
+        // floating point: format 6 (AR..STD), format 7 (CRI..CED, XIT)
+        X_FPS   = 6'd43, X_FPR   = 6'd44;
 
     // Format VI sub-operations (ir[9:6])
     localparam [3:0]
@@ -199,7 +203,7 @@ module core #(
     // ------------------------------------------------------------------
     // Registers
     // ------------------------------------------------------------------
-    reg [6:0]  state, mret, ea_ret;
+    reg [7:0]  state, mret, ea_ret;
     reg [15:0] pc, wp, st, ir, ipc;     // ipc: address of the current instruction
     reg [15:0] ppc;                     // address of the previous instruction (an LDS/LDD prefix)
     reg [15:0] mdr;                     // data from the last memory read
@@ -220,7 +224,7 @@ module core #(
     reg [3:0]   msc;                    // shift count (SLAM, SRAM)
     reg [4:0]   mi;                     // byte index in a load or store
     reg         msel;                   // load/store: 0 source (mba), 1 destination (mbb)
-    reg [6:0]   mnext;                  // state after the load or store
+    reg [7:0]   mnext;                  // state after the load or store
     reg [7:0]   mcnt;                   // serial step
     reg [7:0]   mval;                   // added to the destination word
     reg [4:0]   mw;                     // field width (IOF INSF XV XF), 1-16
@@ -238,7 +242,7 @@ module core #(
     reg [15:0]  stos, slim, sbot;       // stack descriptor: top, limit, bottom
     reg [15:0]  sadr;                   // byte access address
     reg         ssel;                   // byte access: 0 source, 1 destination
-    reg [6:0]   sret;                   // byte write: state after
+    reg [7:0]   sret;                   // byte write: state after
     reg [7:0]   sbyte;                  // byte write data
     reg [7:0]   smb, sdb, slast, stag, sb;  // SEQB/SNEB mask, data, last masked byte; tag; CS byte
     reg [15:0]  scrc, spoly, sck_out;
@@ -336,6 +340,54 @@ module core #(
                  .dhi(md_hi), .dlo(md_lo), .busy(md_busy), .done(md_done),
                  .hi(md_rhi), .lo(md_rlo), .wr(md_wr), .f(md_f), .fmask(md_fm));
 
+    // 990/12 floating point (fpu.v, spec §6.8). The multiple-precision
+    // engine loads the operand into mba and the FPA (R0-R3, workspace
+    // memory) into mbb, each left-aligned; the result goes back the same way.
+    // Format 6 (X_FPS): ir[9] double, ir[8:6] AR CIR SR MR DR LR STR.
+    // Format 7 (X_FPR): ir[0] double, ir[2:1] CRI NEGR CRE CER.
+    reg          fp_start;
+    wire         fp_f6  = (x12op == X_FPS);
+    wire         fp_dbl = fp_f6 ? ir[9] : ir[0];
+    wire         fp_cir = fp_f6 && (ir[8:6] == 3'd2);       // CIR CID: a word operand
+    wire         fp_str = fp_f6 && (ir[8:6] == 3'd7);       // STR STD
+    reg  [3:0]   fp_op;                                     // fpu.v's OP_ codes
+    always @(*) begin
+        if (fp_f6)
+            case (ir[8:6])
+                3'd1:    fp_op = 4'd0;      // AR AD
+                3'd2:    fp_op = 4'd6;      // CIR CID
+                3'd3:    fp_op = 4'd1;      // SR SD
+                3'd4:    fp_op = 4'd2;      // MR MD
+                3'd5:    fp_op = 4'd3;      // DR DD
+                3'd6:    fp_op = 4'd8;      // LR LD
+                default: fp_op = 4'd9;      // STR STD
+            endcase
+        else
+            case (ir[2:1])
+                2'd0:    fp_op = 4'd4;      // CRI CDI
+                2'd1:    fp_op = 4'd7;      // NEGR NEGD
+                2'd2:    fp_op = 4'd5;      // CRE CDE
+                default: fp_op = 4'd6;      // CER CED: R0-R1
+            endcase
+    end
+    wire [63:0]  fp_b = !fp_f6 ? {mbb[127:96], 32'h0} :
+                        fp_cir ? {{16{mba[127]}}, mba[127:112], 32'h0} : mba[127:64];
+    wire         fp_done, fp_lgt, fp_agt, fp_eq, fp_c, fp_ov;
+    wire [63:0]  fp_r;
+    generate
+        if (ISA12 != 0) begin : g_fpu
+            fpu u_fp (.clk(clk), .rst(rst), .start(fp_start), .op(fp_op), .dbl(fp_dbl),
+                      .a(mbb[127:64]), .b(fp_b), .done(fp_done), .r(fp_r),
+                      .lgt(fp_lgt), .agt(fp_agt), .eq(fp_eq), .c(fp_c), .ov(fp_ov));
+        end else begin : g_nofpu
+            /* verilator lint_off UNUSEDSIGNAL */
+            wire fp_unused = &{1'b0, fp_start, fp_op, fp_b};   // no floating point
+            /* verilator lint_on UNUSEDSIGNAL */
+            assign fp_done = 1'b0;
+            assign fp_r    = 64'd0;
+            assign {fp_lgt, fp_agt, fp_eq, fp_c, fp_ov} = 5'd0;
+        end
+    endgenerate
 
     // ------------------------------------------------------------------
     // Helpers
@@ -458,6 +510,11 @@ module core #(
                 16'b0000_1110_0001_????: x12dec = X_SNEB;
                 16'b0000_1110_0010_????: x12dec = X_CRC;
                 16'b0000_1110_0011_????: x12dec = X_TS;
+                16'b0000_1100_0000_0???,                    // CRI..CED
+                16'b0000_1100_0000_111?: x12dec = X_FPR;    // XIT
+                16'b0000_11?1_????_????,                    // AR..STD: ir[8:6] != 0
+                16'b0000_11?0_1???_????,
+                16'b0000_11?0_01??_????: x12dec = X_FPS;
                 default:                 x12dec = X_NONE;
             endcase
         end
@@ -643,7 +700,7 @@ module core #(
         input [3:0]  kind;
         input [1:0]  mp;
         input        byt;
-        input [6:0]  ret;
+        input [7:0]  ret;
         begin
             m_req   <= 1'b1;
             m_we    <= we;
@@ -662,7 +719,7 @@ module core #(
         input [14:0] a;
         input [4:0]  n;
         input [15:0] wd;
-        input [6:0]  ret;
+        input [7:0]  ret;
         begin
             c_req   <= 1'b1;
             c_we    <= we;
@@ -679,7 +736,7 @@ module core #(
         input [3:0] r;
         input       byt;
         input       m2;
-        input [6:0] ret;
+        input [7:0] ret;
         begin
             ea_t    <= t;
             ea_r    <= r;
@@ -697,7 +754,7 @@ module core #(
         input [3:0]  r;
         input [15:0] n;
         input        m2;
-        input [6:0]  ret;
+        input [7:0]  ret;
         begin
             ea_t    <= t;
             ea_r    <= r;
@@ -712,7 +769,7 @@ module core #(
     // Read the operand at ea (word containing it).
     task op_read;
         input [3:0] kind;
-        input [6:0] ret;
+        input [7:0] ret;
         begin
             mem_call(1'b0, {ea[15:1], 1'b0}, 16'h0000, ea_reg ? K_WS : kind,
                      (ea_m2 && !ea_reg) ? 2'd2 : curmap, ea_byte, ret);
@@ -723,7 +780,7 @@ module core #(
     task op_write;
         input [15:0] d;
         input [3:0]  kind;
-        input [6:0]  ret;
+        input [7:0]  ret;
         begin
             mem_call(1'b1, {ea[15:1], 1'b0}, d, ea_reg ? K_WS : kind,
                      (ea_m2 && !ea_reg) ? 2'd2 : curmap, ea_byte, ret);
@@ -732,7 +789,7 @@ module core #(
 
     task reg_read;
         input [4:0] r;
-        input [6:0] ret;
+        input [7:0] ret;
         begin
             mem_call(1'b0, radr(wp, r), 16'h0000, K_WS, curmap, 1'b0, ret);
         end
@@ -741,7 +798,7 @@ module core #(
     task reg_write;
         input [4:0]  r;
         input [15:0] d;
-        input [6:0]  ret;
+        input [7:0]  ret;
         begin
             mem_call(1'b1, radr(wp, r), d, K_WS, curmap, 1'b0, ret);
         end
@@ -770,7 +827,7 @@ module core #(
     // Load a field into mba (sel 0) or mbb (sel 1), then go to ret.
     task m_load;
         input       sel;
-        input [6:0] ret;
+        input [7:0] ret;
         begin
             msel  <= sel;
             mi    <= 5'd0;
@@ -782,7 +839,7 @@ module core #(
     // Store mba (sel 0, at msa) or mbb (sel 1, at mda), then go to ret.
     task m_store;
         input       sel;
-        input [6:0] ret;
+        input [7:0] ret;
         begin
             msel  <= sel;
             mi    <= 5'd0;
@@ -796,7 +853,7 @@ module core #(
     task s_rd;
         input        sel;
         input [15:0] a;
-        input [6:0]  ret;
+        input [7:0]  ret;
         begin
             ssel <= sel;
             sadr <= a;
@@ -808,7 +865,7 @@ module core #(
         input        sel;
         input [15:0] a;
         input [7:0]  b;
-        input [6:0]  ret;
+        input [7:0]  ret;
         begin
             sbyte <= b;
             sret  <= ret;
@@ -868,6 +925,7 @@ module core #(
         ml_we      <= 1'b0;
         ml_commit  <= 1'b0;
         md_start   <= 1'b0;
+        fp_start   <= 1'b0;
 
         if (rst) begin
             state   <= S_RESET;
@@ -1158,6 +1216,21 @@ module core #(
                                 if (x12_ir == X_EINT)
                                     inh <= 1'b1;            // effective after the next instruction
                                 state  <= S_END;
+                            end
+                        end
+                        X_FPS:                              // floating point: the operand
+                            ea_startn(ir[5:4], ir[3:0],
+                                      (ir[8:6] == 3'd2) ? 16'd2 : ir[9] ? 16'd8 : 16'd4,
+                                      lds_cur, S_FP1);
+                        X_FPR: begin                        // floating point: the FPA only
+                            if (ir[3])
+                                state <= S_END;             // XIT: no operation
+                            else begin
+                                mda    <= wp;
+                                md_reg <= 1'b1;
+                                md_m2  <= 1'b0;
+                                mdn    <= ir[0] ? 5'd8 : 5'd4;
+                                m_load(1'b1, S_FP3);
                             end
                         end
                         default: begin                      // second word

@@ -1,0 +1,128 @@
+	IDT	'TX12FLT'
+* 990/12 floating point where the RTL follows the Asm Ref and sim990 3.6.0
+* differs (spec §13.4): CRI CDI CRE CDE set C always ("status bit 3 is set
+* to one", Asm Ref 3-75 for CRI, the same for the others),
+* with OV on overflow; CIR CID CER CED reset C and
+* OV (sim990 leaves them). XIT changes nothing. Each status word is stored
+* through R12 from >0200, then the result.
+* MODEL 12
+* DUMP >0200 48
+* EXPECT >0200 >D000
+* EXPECT >0202 >0030
+* EXPECT >0204 >D000
+* EXPECT >0206 >0030
+* EXPECT >0208 >9000
+* EXPECT >020A >FFFB
+* EXPECT >020C >D000
+* EXPECT >020E >0000
+* EXPECT >0210 >0003
+* EXPECT >0212 >D000
+* EXPECT >0214 >1234
+* EXPECT >0216 >5678
+* EXPECT >0218 >3800
+* EXPECT >021A >0000
+* EXPECT >021C >D800
+* EXPECT >021E >C000
+* EXPECT >0220 >441B
+* EXPECT >0222 >FF00
+* EXPECT >0224 >C000
+* EXPECT >0226 >441B
+* EXPECT >0228 >FF00
+* EXPECT >022A >0000
+* EXPECT >022C >0000
+* EXPECT >022E >C000
+* EXPECT >0230 >4330
+* EXPECT >0232 >A000
+* EXPECT >0234 >8000
+* EXPECT >0236 >C880
+* EXPECT >0238 >0000
+* EXPECT >023A >D800
+* EXPECT >023C >D800
+	AORG	>FC00
+START	LI	R12,>0200
+* CRI CDI in range: C set, OV reset
+	LR	@F30A
+	CRI
+	BL	@SAVI
+	LD	@F30A
+	CDI
+	BL	@SAVI
+	LR	@NEG5
+	CRI
+	BL	@SAVI
+* CRE CDE in range
+	LR	@F3A
+	CRE
+	BL	@SAVE
+	LD	@BIGD
+	CDE
+	BL	@SAVE
+* CRI out of range: C and OV, R0 = 0
+	LR	@BIGI
+	CRI
+	BL	@SAVI
+* CIR CID CER CED after an overflow (C OV set): both reset
+	LR	@MAXF
+	AR	@MAXF
+	STST	R6
+	MOV	R6,*R12+		C OV set before
+	CIR	@W1BFF
+	BL	@SAVS
+	LR	@MAXF
+	AR	@MAXF
+	CID	@W1BFF
+	BL	@SAVD
+	LR	@MAXF
+	AR	@MAXF
+	LI	R0,>0000
+	LI	R1,>030A
+	CER
+	BL	@SAVS
+	LR	@MAXF
+	AR	@MAXF
+	LI	R0,>8000
+	CLR	R1
+	CED
+	STST	R6
+	MOV	R6,*R12+
+	MOV	R0,*R12+
+	MOV	R1,*R12+
+* XIT: the status after an overflow stays
+	LR	@MAXF
+	AR	@MAXF
+	STST	R6
+	XIT
+	STST	R7
+	MOV	R6,*R12+
+	MOV	R7,*R12+
+	LIMI	0
+	IDLE
+
+SAVS	STST	R6
+	MOV	R6,*R12+
+	STR	*R12+
+	RT
+SAVD	STST	R6
+	MOV	R6,*R12+
+	STD	*R12+
+	RT
+SAVI	STST	R6
+	MOV	R6,*R12+
+	MOV	R0,*R12+
+	RT
+SAVE	STST	R6
+	MOV	R6,*R12+
+	MOV	R0,*R12+
+	MOV	R1,*R12+
+	RT
+
+F30A	DATA	>4230,>A000,>0000,>0000	30.A
+F3A	DATA	>4130,>A000		3.A
+NEG5	DATA	>C150,>0000		-5
+BIGD	DATA	>4812,>3456,>789A,>BCDE
+BIGI	DATA	>4510,>0000		>10000
+MAXF	DATA	>7FFF,>FFFF
+W1BFF	DATA	>1BFF
+	AORG	>FFFC
+	DATA	>0100,START
+	END

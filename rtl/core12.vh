@@ -242,6 +242,54 @@
             end
             S_MFIN: m_store(1'b1, S_END);                   // SWPM: the second field
 
+            // Floating point (spec §6.8). Format 6: the operand's address
+            // is in ea (aligned to a word, as sim990 reads it); load the
+            // operand into mba, then the FPA into mbb.
+            S_FP1: begin
+                msa    <= {ea[15:1], 1'b0};
+                ms_reg <= ea_reg;
+                ms_m2  <= ea_m2;
+                msn    <= fp_cir ? 5'd2 : fp_dbl ? 5'd8 : 5'd4;
+                mda    <= wp;
+                md_reg <= 1'b1;
+                md_m2  <= 1'b0;
+                mdn    <= fp_dbl ? 5'd8 : 5'd4;
+                if (fp_str)
+                    m_load(1'b1, S_FP3);                    // STR STD: the FPA only
+                else
+                    m_load(1'b0, S_FP2);
+            end
+            S_FP2: m_load(1'b1, S_FP3);
+            S_FP3: begin
+                fp_start <= 1'b1;
+                state    <= S_FP4;
+            end
+            // The status: the result compared with zero; C and OV as the
+            // Asm Ref gives them, which for the conversions is not sim990
+            // (spec §13.4). Then the result: STR STD to the operand, the
+            // rest to the FPA (CRI CDI: R0; CRE CDE: R0-R1).
+            S_FP4: if (fp_done) begin
+                st[15:13] <= {fp_lgt, fp_agt, fp_eq};
+                if (fp_f6 ? (ir[8:6] == 3'd1 || ir[8:6] == 3'd3 ||
+                             ir[8:6] == 3'd4 || ir[8:6] == 3'd5) : 1'b0)
+                    st[12:11] <= {fp_c, fp_ov};             // AR SR MR DR, AD SD MD DD
+                else if (fp_cir || (!fp_f6 && ir[2:1] == 2'd3))
+                    st[12:11] <= 2'b00;                     // CIR CID CER CED: reset
+                else if (!fp_f6 && !ir[1])
+                    st[12:11] <= {1'b1, fp_ov};             // CRI CDI CRE CDE: C set
+                if (fp_str) begin
+                    mba[127:64] <= fp_r;
+                    m_store(1'b0, S_END);
+                end else begin
+                    mbb[127:64] <= fp_r;
+                    if (!fp_f6 && ir[2:1] == 2'd0)
+                        mdn <= 5'd2;                        // CRI CDI
+                    else if (!fp_f6 && ir[2:1] == 2'd2)
+                        mdn <= 5'd4;                        // CRE CDE
+                    m_store(1'b1, S_END);
+                end
+            end
+
             // Operation on the loaded fields.
             S_MOP: begin
                 mcnt   <= 8'd0;

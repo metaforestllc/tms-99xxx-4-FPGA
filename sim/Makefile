@@ -3,7 +3,7 @@
 #   make unit     build and run every unit test; fails if any does not PASS
 #   make lint     Verilator --lint-only -Wall on every RTL module
 #   make check    lint + unit
-#   make tb_alu   one unit test (also tb_muldiv, tb_mapper, tb_sram16, tb_con_uart, tb_sdspi, tb_sdbus, tb_disk, tb_spiflash)
+#   make tb_alu   one unit test (also tb_muldiv, tb_fpu, tb_mapper, tb_sram16, tb_con_uart, tb_sdspi, tb_sdbus, tb_disk, tb_spiflash)
 #   make core     sw/core tests on sim990 and the RTL, compared (core-waits: slow SRAM)
 #   make m2       privtest on the RTL, checked against the spec (M2)
 #   make m3       boot10a loads uboot from the V6 disk image on the RTL (M3)
@@ -30,9 +30,10 @@ VVP      := vvp -n
 VERILATOR := verilator --lint-only -Wall -I$(RTL)
 
 # Unit test -> RTL files it needs.
-UNITS        := tb_alu tb_muldiv tb_mapper tb_sram16 tb_con_uart tb_sdspi tb_sdbus tb_disk tb_memsys tb_spiflash
+UNITS        := tb_alu tb_muldiv tb_fpu tb_mapper tb_sram16 tb_con_uart tb_sdspi tb_sdbus tb_disk tb_memsys tb_spiflash
 tb_alu_SRC    := $(RTL)/alu.v $(RTL)/jcond.v
 tb_muldiv_SRC := $(RTL)/muldiv.v
+tb_fpu_SRC    := $(RTL)/fpu.v
 tb_mapper_SRC := $(RTL)/mapper.v
 tb_sram16_SRC := $(RTL)/sram16.v ../tb/models/sram8.v
 tb_con_uart_SRC := $(RTL)/con_uart.v
@@ -43,9 +44,9 @@ tb_memsys_SRC := $(RTL)/memsys.v $(RTL)/sram16.v ../tb/models/sram8.v
 tb_spiflash_SRC := $(RTL)/spiflash.v ../tb/models/spiflash_mx.v
 
 # RTL modules linted on their own (top = file name), and the core with its submodules.
-LINT_MODULES := alu jcond muldiv mapper sram16 crusys intctl rtclock tms9902 eia irqroute con_uart disk sdspi sdbus spiflash
+LINT_MODULES := alu jcond muldiv fpu mapper sram16 crusys intctl rtclock tms9902 eia irqroute con_uart disk sdspi sdbus spiflash
 MEM_RTL      := $(RTL)/memsys.v $(RTL)/sram16.v
-CORE_RTL     := $(RTL)/core.v $(RTL)/alu.v $(RTL)/jcond.v $(RTL)/muldiv.v
+CORE_RTL     := $(RTL)/core.v $(RTL)/alu.v $(RTL)/jcond.v $(RTL)/muldiv.v $(RTL)/fpu.v
 TOP_RTL      := $(RTL)/tms99k_top.v $(CORE_RTL) $(RTL)/mapper.v $(MEM_RTL) $(RTL)/crusys.v \
                 $(RTL)/intctl.v $(RTL)/rtclock.v $(RTL)/tms9902.v $(RTL)/eia.v $(RTL)/console.v \
                 $(RTL)/irqroute.v $(RTL)/spiflash.v $(RTL)/con_uart.v \
@@ -73,6 +74,14 @@ $(UNITS): %: $(BUILD)/%.vvp
 	@$(VVP) $< > $(BUILD)/$*.log 2>&1; grep -qx PASS $(BUILD)/$*.log \
 	  && echo "$*: PASS ($$(grep -m1 'checks' $(BUILD)/$*.log))" \
 	  || { cat $(BUILD)/$*.log; echo "$*: FAIL"; exit 1; }
+
+# fpu vectors from sim990's own floating point (fpvec.c, spec §6.8).
+SIM990_SRC ?= $(HOME)/ti990/src/sim990
+$(BUILD)/fpvec: fpvec.c $(SIM990_SRC)/ibmfloat.c | $(BUILD)
+	cc -O2 -DUNIX -DLINUX -DANSICRT -I$(SIM990_SRC) -o $@ fpvec.c $(SIM990_SRC)/ibmfloat.c
+$(BUILD)/fpu_vec.txt: $(BUILD)/fpvec
+	$< 4000 > $@
+$(BUILD)/tb_fpu.vvp: $(BUILD)/fpu_vec.txt
 
 lint:
 	@for m in $(LINT_MODULES); do \

@@ -296,7 +296,40 @@ Implementation (Claude's design): one multiple-precision engine in `rtl/core12.v
 
 The testbench's test device (§17.20) has a delayed request for these tests. LDCR 16 at CRU >0C40 sets a delay in clocks. SBO *n* at >0C20 arms level *n*, which is raised when the delay runs out.
 
-Still to do: LST/LWP and the rest of the /12's own encodings (`docs/tomorrow.md`); floating point (decision 66: later).
+Still to do: LST/LWP and the rest of the /12's own encodings (`docs/tomorrow.md`). Floating point is in §6.8.
+
+### 6.8 990/12 floating point (decision 66)
+
+Built and active as §6.7: `ISA12` = 1 and personality code 1; otherwise the opcodes take the illegal-opcode error. The format is IBM hexadecimal floating point (Asm Ref §2.8.6–2.8.8): a sign bit, a 7-bit exponent biased by >40 (powers of 16), and a fraction of 6 hexadecimal digits (single, 2 words) or 14 (double, 4 words). The floating point accumulator (FPA) is R0–R1 (single) or R0–R3 (double), as workspace memory.
+
+| Format | Instructions (opcode) | Operand |
+|---|---|---|
+| 6 (`ga` operand) | AR >0C40, CIR >0C80, SR >0CC0, MR >0D00, DR >0D40, LR >0D80, STR >0DC0; AD >0E40, CID >0E80, SD >0EC0, MD >0F00, DD >0F40, LD >0F80, STD >0FC0 | 2 words single, 4 double; CIR and CID a word. Mode 3 increments by 4, 8, and 2 for CIR and CID. Mapped as a source (LDS), as sim990 does; a word address (an odd address is rounded down) |
+| 7 | CRI >0C00, CDI >0C01, NEGR >0C02, NEGD >0C03, CRE >0C04, CDE >0C05, CER >0C06, CED >0C07, XIT >0C0E and >0C0F | the FPA only. CRI and CDI write R0, CRE and CDE R0–R1, CER R0–R1 from the integer in R0–R1, CED R0–R3. XIT does nothing |
+
+**Arithmetic** follows sim990 3.6.0's `ibmfloat.c` (taken from Hercules), the executable reference where the Asm Ref gives no rule (Claude's choice, matching the authority order in CLAUDE.md):
+- **Add and subtract:** one guard digit, operands aligned by shifting the smaller one right, the result normalized; everything truncates. Equal values of opposite sign give a true zero (all zero bits).
+- **Multiply and divide:** both operands are normalized first; the product or quotient is truncated to 6 or 14 digits. A zero operand gives a true zero. Division by zero sets C and OV and leaves the FPA unchanged.
+- **Exponent out of range:** the exponent is kept to 7 bits (wrapped) and OV is set; overflow also sets C. An add or subtract that overflows gives a positive result.
+- **Real to integer** (CRI CDI CRE CDE): the value is truncated toward zero to a 32-bit integer; CRE and CDE store it in R0–R1, CRI and CDI store its low 16 bits in R0 and set OV if it is outside −32768 to 32767. Past 32 bits the Asm Ref gives no result; the RTL stores what sim990 does, with C and OV (exponents after normalizing):
+  - exponent above >48 (single) or >49 (double): 0, except that CRE stores the FPA's R1 in R0 (R1 = 0) and CDE stores R1–R2 in R0–R1;
+  - single, exponent >47 or >48, too large: >8000 0000 if negative, else 0;
+  - double, exponent >49: the low 32 bits, with C and OV.
+- **Integer to real** (CIR CID CER CED): exact for double; single truncates to 6 digits.
+
+**Status:** L>, A>, EQ compare the result with zero: L> if any bit of it is set, A> if its fraction is not zero and its sign is +, EQ if its fraction is zero (an integer result: the usual signed compare). C and OV follow the Asm Ref's pages:
+
+| Instructions | C, OV |
+|---|---|
+| AR SR MR DR, AD SD MD DD | underflow: OV; overflow or division by zero: C and OV; else both reset |
+| CRI CDI CRE CDE | C set always (Asm Ref 3-75: "Status bit 3 is set to one"); OV on overflow |
+| CIR CID CER CED | both reset |
+| LR LD STR STD NEGR NEGD | unchanged |
+| XIT | no status changes |
+
+The conversion rows differ from sim990 (§13.4).
+
+**Implementation** (Claude's design): `rtl/fpu.v`, a sequential unit started by the core. It works one hexadecimal digit of shift a clock and one bit of multiply or divide a clock, so it adds no wide shifter or multiplier to the clock path; the longest operation takes 74 clocks (decision 47: timing is not cycle-exact). The core loads the operand into the multiple-precision engine's `mba` and the FPA into `mbb` (§6.7), starts the unit with the top 64 bits of each, and stores the result back through the same engine. `tb_fpu` checks it against vectors that sim990's own `ibmfloat.c` computes (`sim/fpvec.c`, linked unchanged): the Asm Ref's examples, then random operands weighted toward the edges (unnormalized fractions, exponents near 0 and 127 and near each other, equal magnitudes), each operation and precision chosen afresh for each vector.
 
 ## 7. Privilege (decision 11, decision 15)
 
@@ -714,6 +747,8 @@ Run each test ROM in sim990 3.6.0 (`-m 10A`, config as in `sim990-tests/priv.cfg
 | /12 list search, reserved condition 10–15 | illegal opcode (Asm Ref table 3-6) | never true: searches to the end | `t_x12lst` |
 | /12 SLSP with ST8 = 1 | physical addresses always | logical addresses through the map file in ST8 | avoided |
 | /12 list search interrupts | between nodes, the pair as checkpoint (Asm Ref) | never interrupted | `t_x12lst` |
+| /12 CRI CDI CRE CDE carry (§6.8) | C set always (Asm Ref 3-75: "Status bit 3 is set to one") | C only with OV, when the value is out of range | `t_x12flt` (RTL only); `t_12fcv` masks C |
+| /12 CIR CID CER CED carry and overflow | C and OV reset (Asm Ref) | left as they were | `t_x12flt`; `t_12fcv` masks C and OV and compares memory only (`* NOTRACE`) |
 
 ## 14. Milestones and order of work
 
@@ -734,7 +769,7 @@ After RTL 1 (decision 64; the steps are numbered on from RTL 1's):
 
 ## 15. Out of scope for RTL 1 (interfaces must not preclude them)
 
-The external bus of `external-bus.md` (decision 50: not on the RTL 1 platform); 99000 personalities; 990/12 floating point (the rest of the /12 set and the 990/10 set have been brought in: §14 step 11, §17.23–§17.25); Macrostore, MID RAM and its load port (decision 34); the 990/12-style write-back workspace cache (RTL 1 has the write-through one of §9.1); prefetch; HOLD/HOLDA and snooping (decisions 39, 45, 46 beyond keeping the ABS pair adjacent); external CRU cycles; sidecar SRAM (decision 49); debug empty-cycle flag; debug unit and breakpoint register; BIOS stages 0/1 and SPI flash (decision 42; RTL 1 uses `boot10a`); USB beyond the Cmod A7's USB-UART; the 10A map chip registers at parallel CRU >9F80; mapper options (decisions 36–37); the TPCS window in 99000 personalities; watchdog; block-move DMA; 9902 modem control beyond the 10A latch.
+The external bus of `external-bus.md` (decision 50: not on the RTL 1 platform); 99000 personalities (the 990/12 set, floating point included, and the 990/10 set have been brought in: §14 step 11, §17.23–§17.26); Macrostore, MID RAM and its load port (decision 34); the 990/12-style write-back workspace cache (RTL 1 has the write-through one of §9.1); prefetch; HOLD/HOLDA and snooping (decisions 39, 45, 46 beyond keeping the ABS pair adjacent); external CRU cycles; sidecar SRAM (decision 49); debug empty-cycle flag; debug unit and breakpoint register; BIOS stages 0/1 and SPI flash (decision 42; RTL 1 uses `boot10a`); USB beyond the Cmod A7's USB-UART; the 10A map chip registers at parallel CRU >9F80; mapper options (decisions 36–37); the TPCS window in 99000 personalities; watchdog; block-move DMA; 9902 modem control beyond the 10A latch.
 
 ## 16. Open items collected
 
@@ -1321,3 +1356,12 @@ Results:
 - **Board, 80 MHz x12 bitstream over JTAG:** the /10 image written to its own card with `tools/sdimg.py`; entry 1 set to the 990/10 in the BIOS (not saved) and booted. The BIOS lists `990/10A  990/12   990/10`. The date answers and a 62-character line were sent each in one burst, typed ahead: all arrived (the `eia.v` fix of §17.24 on the board). All nine smoke steps passed; `uname -a` printed `Unix V6 1.3.1 TI-990 990/10`.
 - **Board, 120 MHz 10A bitstream over JTAG**, on the 10A card: the same steps pass, `uname -a` printed `Unix V6 1.3.1 TI-990/10A 990/10A`. `make` printed nothing at first because `hello` and `romans` were already built on that card; after touching the sources it rebuilt both. At the user's request it was then written to the configuration flash (`build.sh flash 120`, verified), replacing the 2026-12-15 120 MHz build, and the board started from it to `Year:` (decision 62: the flash holds the normal build; decision 65: not the BIOS build).
 - **The silent boots of §17.24:** not reproduced. The later silences today had other causes: a card holding an image for another personality (each image prints only on its own personality's console), and a card write that went to a file named `/dev/sdX` instead of the card (LED 2 then blinks slowly: card started, no valid volume header).
+
+### 17.26 990/12 floating point (2026-12-16)
+
+The 23 floating-point instructions of decision 66 (AR CIR SR MR DR LR STR CRI NEGR CRE CER; AD CID SD MD DD LD STD CDI NEGD CDE CED; XIT as a no-op), under the same `ISA12` parameter. Rules in §6.8; differences from sim990 in §13.4.
+
+- **Files:** `rtl/fpu.v` (new: the sequential IBM-hex unit, 74 clocks at most, for double divide); `rtl/core.v` and `rtl/core12.vh` (decode `X_FPS`/`X_FPR`, states `S_FP1`–`S_FP4`; the state register is now 8 bits); `tb/unit/tb_fpu.v` and `sim/fpvec.c` (vectors from sim990's own `ibmfloat.c`); `sw/core/t_12flt.asm` (arithmetic) and `sw/core/t_12fcv.asm` (conversions and addressing modes), both compared with sim990; `sw/rtl/t_x12flt.asm` (RTL only: the Asm Ref status rules where sim990 differs).
+- **Unit test:** `tb_fpu` passes 80,011 vectors with 0 errors (one run of 800,011 also gave 0). Mutations checked to fail: no guard digit (472 errors), no divisor scaling (3,803), wrong negate (2,474), the old single/double status bug (850).
+- **Regression:** all passes. Lint is clean. The 11 unit tests pass. The 26 sim990 tests match in Icarus and Verilator at both SRAM speeds (104), and the 15 RTL-only tests pass the same four ways (60). M2 and M3 pass, as do `top` and the 4 BIOS tests; `top-bios`, `top-bios12` and `top-bios10` boot V6 to `Year:` over the pins.
+- **Board, 80 MHz x12:** timing met, worst setup slack +0.563 ns, 12,470 LUTs (60 %). Loaded over JTAG with the /12 card; entry 1 set to the 990/12 (not saved). V6 passes the smoke steps, and `uname -a` prints `TI-990/12`. V6 doesn't use floating point (its assembler has no floating-point mnemonics and its C compiler's float code is an unfinished PDP-11 port), so the board run shows only that nothing else broke.

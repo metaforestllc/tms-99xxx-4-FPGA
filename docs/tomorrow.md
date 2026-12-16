@@ -108,7 +108,7 @@ Things parked on purpose, to pick up when they start to matter. Newest at the bo
   - Stage 0 and stage 1 (a BIOS image in the flash) are later work; this BIOS is all in block RAM.
   - Write the BIOS build to the configuration flash after the other personalities exist (decision 65); until then the flash keeps the §17.19 build.
 
-- **990/12 floating point** (parked 2026-12-15 by decision 66): the 23 single- and double-precision instructions (AR CIR SR MR DR LR STR CRI NEGR CRE CER; AD CID SD MD DD LD STD CDI NEGD CDE CED; XIT), under the same /12 parameter, after the integer and string instructions.
+- **V6 C compiler floating point for the 990/12** (parked 2026-12-16 by the user: after all the FPGA models are built). V6's assembler (`as/tables.c`) has no floating-point or /12 mnemonics, and the C compiler's float templates (`ccom/table.c`) are still PDP-11 code (`movif`, `addf`, `fr0`); `crt/ultof.s` says the port waits for a choice of FP instruction set. Work: add the 23 mnemonics to the assembler, then rewrite the compiler's float templates and the run-time conversions for the /12 instructions with the FPA in R0–R3.
 
 ## Waiting on the user
 
@@ -128,7 +128,6 @@ Nothing at present.
 - **990/12 loose ends** (parked 2026-12-15; spec §6.7, Claude's notes):
   - LST and LWP under code 1: check the /12's rules (which ST bits a user-mode LST may change) against the Asm Ref; the core still runs the 10A form.
   - CRC's bit order follows sim990; no Asm Ref example checks it. Check against a 990/12 program that uses CRC, if one turns up.
-  - Floating point (decision 66: later).
 - **Why the 990/12 build misses 120 MHz** (parked 2026-12-15, decision 68: functionality first). `build.sh 120 x12`, before the S_SGP split: worst setup slack −2.281 ns, 549 failing endpoints. Worst groups by start point (Claude's analysis of the routed checkpoint):
   - `sn` (string length) → state, `sadr`, `m_la`, `m_wdata` (down to −2.28): length + tag, then TOS ± length, then the limit compare, all in one clock. The stack-check part is now split off (S_SGP); the byte-address path (`s_off` = total − 1 − index, plus the base) remains. Fix: a registered total and byte address.
   - The 128-bit multiple-precision registers: `mbb` → `st` (−1.85), `msel` → `mbb` (−1.59), `x12op` → `mba`/`mbb` (−1.40), `mba` → `mba` (−0.75, the 128-bit add). Fix: register the compare status and the operation select; consider a 64-bit add over two clocks.

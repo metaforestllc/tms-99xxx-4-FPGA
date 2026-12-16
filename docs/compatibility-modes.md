@@ -178,7 +178,7 @@ Everything below is **Claude's proposal** until confirmed. Spec §10.4 holds the
 | Code | Personality | Status |
 |---|---|---|
 | 0 | 990/10A | hard-reset value (decision 19); RTL 1 |
-| 1 | 990/12 | device map and CPU ID; the integer, bit, field, conversion, string and list-search instructions (decision 66, spec §6.7); floating point to come |
+| 1 | 990/12 | device map and CPU ID; the integer, bit, field, conversion, string and list-search instructions and floating point (decision 66, spec §6.7, §6.8) |
 | 2 | 990/10 | device map, CPU ID and the /10 instruction set (set B illegal; spec §6.1, §17.25) |
 | 3 | reserved | |
 | 4 | 99105A | later (decision 63: Unix for it is deferred) |
