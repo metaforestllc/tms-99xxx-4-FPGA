@@ -490,7 +490,7 @@ The console of the 990/10 and 990/12, selected by the active device map (§10.4)
 | 15 | diagnostic mode (stored) | INT = RRQ or WRQ |
 
 - The interrupt is requested while enabled and (RRQ or WRQ).
-- `rx_ready` is high while RRQ is clear, so the bridge's FIFO holds input until software clears RRQ (decision 54).
+- `rx_ready` (decision 54) is high when RRQ is clear and the character has been read: a CRU read covering any of bits 0–7, but not `TB 0`, which reads the break line. V6 clears RRQ (`SBZ 12` in low.s) before `acarint` reads the character, so with RRQ alone the next character would overwrite one not yet read. This was found booting the V6 /12 image: `2026` arrived as `226`. As a fallback, RX_HOLD clocks with RRQ clear count as a read, so software that clears RRQ and never reads can't stall input. This is the same rule as the 9902's (§10.5) without its acknowledge step; the design is Claude's. Tested by `t_eiarx`.
 - Differences from sim990: all 8 bits are sent (sim990 sends 7); WRQ is set when the character has left, not at once; bits are applied one at a time, so a 16-bit LDCR of control bits sends no NUL; STCR 16 returns the character and the status (sim990: >6000 plus RRQ).
 
 ### 10.7 Configuration flash, CRU >7F80 (§14 step 10)
@@ -1274,3 +1274,21 @@ Decision 66; behaviour in §6.7. The implementation is Claude's design.
   - `build.sh 80 x12`: **+0.850 ns**, bitstream written. 10,211 LUTs (49%) and 4,026 registers, against 5,393 LUTs for the 10A build.
   
   The failing paths are in `docs/tomorrow.md`. The /12 bitstream has not been loaded on the board yet. The 10A build (`ISA12` = 0) was not rebuilt for this step. It also gets the mapper's map code 3 and the stack-overflow error input, so it should be timed at 120 MHz again before its next board load.
+
+### 17.24 Step 11 of §14, second part: V6 990/12 boots on the RTL (2026-12-16)
+
+The V6 Unix 1.3.1 kernel built for the 990/12 (`MODEL=TI990_12 CONSOLE=TTYEIA`: LIM in low.s, the TTY/EIA console at CRU >0000, interrupt 6) runs on the RTL under personality 1 with `ISA12` = 1. The build and the sim990 reference are Claude's work; nothing here is a new user decision.
+
+| File | Change |
+|---|---|
+| `tools/setup-toolchain.sh` | `--v6` also builds the /12 image: a copy of the built tree, the kernel, `uname` and the disk image rebuilt with `MODEL=TI990_12 CONSOLE=TTYEIA` (the runtime library and other user programs don't depend on the model). Writes `~/ti990/v6/v6unix12.dsk`, `unix12.map`, `boot10a-8k.rom` (sim990 `-m 12` loads 8 KB) and `v6-12-min.cfg` (`a ce >0000 6 TTY`, the disk at >F800 level 13) |
+| `sim/v6_to_date.py`, `sim/m4_rtl.py` | Option `--pers N`: `+pers=N`, the personality code at the hard reset |
+| `rtl/eia.v`, `rtl/console.v` | `rx_ready` waits for the character to be read, not only for RRQ to clear (§10.6); input `rd_stb`, parameter `RX_HOLD` |
+| `sw/rtl/t_eiarx.asm` (new) | RTL only, personality 1: EIA input in V6's order (clear RRQ, then read), read-then-clear, a character discarded without reading (the `RX_HOLD` fallback), status reads that must not count as reading the character |
+
+- **sim990 reference:** the /12 image under `sim990 -m 12` with `boot10a` passes all nine steps of `v6smoke.py`.
+- **RTL, first run:** V6 reached `Year:` in 69,180,929 clocks, but the input `2026` arrived as `226`. The kernel's EIA interrupt clears RRQ before `acarint` reads the character, and the model let the next character from the bridge's FIFO overwrite the unread one. The board would lose typed-ahead input the same way. Fixed in `eia.v` with the 9902's rule (decision 54).
+- **RTL, M4 with `--pers 1`** (Verilator, fast SRAM): **PASS**, all nine smoke steps. 97,195,753 instructions in 3,235,415,077 clocks, 8,853 s wall time; the 10A build takes 96,835,059 instructions (§17.19).
+- **Other tests:** lint clean; unit tests pass; the 14 RTL-only tests pass (`t_eiarx` at both SRAM speeds); planting the old rule (`rx_ready = !rrq`) makes `t_eiarx` lose characters. All 23 core tests match sim990 (fast SRAM).
+- **Not done:** the board. The 80 MHz /12 bitstream (§17.23) has not been loaded; the BIOS would boot this image with a personality-1 boot entry.
+

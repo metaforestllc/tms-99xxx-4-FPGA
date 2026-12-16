@@ -10,6 +10,8 @@ Usage (from anywhere): python3 sim/v6_to_date.py [options]
                     the Verilator one (sim/build/vl/tb_core_v6), which is about
                     16 times faster and the default when verilator is on PATH
   --vvp FILE        another testbench (.vvp for Icarus, else a binary)
+  --pers N          personality code at the hard reset (default 0, the 990/10A;
+                    1 runs a 990/12 kernel, with the TTY/EIA console)
 Both builds have the clock tick every 100000 clocks (120 Hz at 12 MHz) and
 are brought up to date with make before the run.
 
@@ -38,6 +40,7 @@ def main():
     ap.add_argument("--image", default=os.environ.get("V6DISK", os.path.expanduser("~/ti990/v6/v6unix.dsk")))
     ap.add_argument("--icarus", action="store_true")
     ap.add_argument("--vvp")
+    ap.add_argument("--pers", type=int, default=0)
     a = ap.parse_args()
     if len(a.stop.encode()) > 16 or " " in a.stop:
         sys.exit("--stop: at most 16 characters, no spaces")
@@ -60,7 +63,7 @@ def main():
                          capture_output=True, text=True).stdout.strip()
 
     args = simcmd(a.vvp) + ["+rom=" + os.path.join(REPO, "boot10a", "boot10a.hex"),
-            "+disk=" + disk, "+conout=" + con, "+stopstr=" + a.stop,
+            "+disk=" + disk, "+conout=" + con, "+pers=%d" % a.pers, "+stopstr=" + a.stop,
             "+maxcycles=%d" % a.maxcycles, "+progress=%d" % a.progress]
     t0 = time.time()
     progress, summary, other = [], [], []

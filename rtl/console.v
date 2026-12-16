@@ -50,10 +50,10 @@ module console #(
         .tx_valid(t_txv), .tx_byte(t_txb), .tx_ready(tx_ready || eia_sel),
         .rx_valid(rx_valid && !eia_sel), .rx_byte(rx_byte), .rx_ready(t_rxr));
 
-    eia #(.BASE(15'h0000)) u_eia (
+    eia #(.BASE(15'h0000), .RX_HOLD(RX_HOLD)) u_eia (
         .clk(clk), .rst(rst), .rst_io(rst_io),
         .wb_we(wb_we && eia_sel), .wb_addr(wb_addr), .wb_d(wb_d),
-        .c_addr(c_addr), .rd_cnt(rd_cnt), .x_rdata(e_rd),
+        .c_addr(c_addr), .rd_stb(rd_stb && eia_sel), .rd_cnt(rd_cnt), .x_rdata(e_rd),
         .irq(eia_irq),
         .tx_valid(e_txv), .tx_byte(e_txb), .tx_ready(tx_ready || !eia_sel),
         .rx_valid(rx_valid && eia_sel), .rx_byte(rx_byte), .rx_ready(e_rxr));

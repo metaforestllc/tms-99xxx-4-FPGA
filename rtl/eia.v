@@ -25,9 +25,14 @@
 // Interrupt request: interrupt enable and (RRQ or WRQ), held until cleared.
 //
 // Serial side (the console bridge, con_uart): tx_valid/tx_byte/tx_ready as
-// the 9902 model. rx_ready is high while RRQ is clear, so the bridge's
-// receive FIFO holds further characters until software takes this one
-// (decision 54); a character is never overwritten.
+// the 9902 model. rx_ready (decision 54) tells the bridge's receive FIFO
+// when the next character may come: RRQ is clear and the character has
+// been read (a CRU read, rd_stb, covering any of bits 0-7; not TB 0). V6 clears RRQ
+// (SBZ 12 in low.s) before acarint reads the character, so RRQ alone would
+// let the next character overwrite one not yet read. Fallback: with RRQ
+// clear, RX_HOLD clocks after the arrival or the clear, so software that
+// clears RRQ and never reads can't stall input. Software sees no difference
+// from the card, where the next character takes a character time to arrive.
 //
 // Differences from sim990 (Claude's choices): sim990 sends only the low 7
 // bits and sends at once; here all 8 bits go to the UART and WRQ is set
@@ -39,7 +44,8 @@
 // status above. RESET and RSET (rst_io) clear the control bits and requests.
 
 module eia #(
-    parameter [14:0] BASE = 15'h0000
+    parameter [14:0]  BASE    = 15'h0000,
+    parameter integer RX_HOLD = 1048576     // clocks; see rx_ready above
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -49,6 +55,7 @@ module eia #(
     input  wire [14:0] wb_addr,
     input  wire        wb_d,
     input  wire [14:0] c_addr,
+    input  wire        rd_stb,      // a CRU read happens (crusys)
     input  wire [4:0]  rd_cnt,      // the read's bit count (0 = 16)
     output wire [15:0] x_rdata,
     // interrupt request
@@ -68,23 +75,33 @@ module eia #(
     reg       wrq, rrq;
     reg [7:0] inchar;
     reg       xmt_d;
+    reg       unread;           // a character arrived and has not been read
+    reg [31:0] hcnt;            // clocks with RRQ clear, not read
+    reg       hclr;             // hcnt clears next clock
 
     wire xmting = tpend || !tx_ready;
     assign tx_valid = tpend;
-    assign rx_ready = !rrq;
+    assign rx_ready = !rrq && !unread;
     assign irq      = ien && (rrq || wrq);
 
     // ---------------- read ----------------
     wire [15:0] rreg = {rrq || wrq, 1'b1, 1'b1, rrq, wrq, 1'b0, 1'b0, xmting, inchar};
 
+    wire [15:0] chr_bit;
     genvar g;
     generate
         for (g = 0; g < 16; g = g + 1) begin : rd
             wire [14:0] off = c_addr + g - BASE;
             assign x_rdata[g] = (off < 15'd16) &&
                                 ((off == 15'd0 && rd_cnt == 5'd1) ? 1'b1 : rreg[off[3:0]]);
+            // field bit g exists (g < count) and is one of bits 0-7; TB 0
+            // reads the break line, not the character
+            localparam [4:0] GI = g;
+            assign chr_bit[g] = (rd_cnt == 5'd0 || GI < rd_cnt) && (off < 15'd8) &&
+                                !(off == 15'd0 && rd_cnt == 5'd1);
         end
     endgenerate
+    wire chr_read = rd_stb && (chr_bit != 16'h0000);
 
     // ---------------- write and state ----------------
     wire [14:0] woff = wb_addr - BASE;
@@ -95,6 +112,7 @@ module eia #(
             tdat <= 7'd0; tpend <= 1'b0; tx_byte <= 8'h00;
             dtr <= 1'b0; rts <= 1'b0; ien <= 1'b0; diag <= 1'b0;
             wrq <= 1'b0; rrq <= 1'b0; inchar <= 8'h00; xmt_d <= 1'b0;
+            unread <= 1'b0; hcnt <= 32'd0; hclr <= 1'b0;
         end else begin
             xmt_d <= xmting;
             if (tpend && tx_ready) tpend <= 1'b0;
@@ -123,6 +141,23 @@ module eia #(
                 inchar <= rx_byte;
                 rrq    <= 1'b1;
             end
+            // read yet? (rx_ready): an arrival wins; each event restarts
+            // the hold count one clock later (hclr)
+            hclr <= 1'b0;
+            if (rx_valid && !rrq) begin
+                unread <= 1'b1;
+                hclr   <= 1'b1;
+            end else if (unread && chr_read) begin
+                unread <= 1'b0;
+                hclr   <= 1'b1;
+            end else if (unread && !rrq && !hclr && hcnt == RX_HOLD - 1) begin
+                unread <= 1'b0;
+                hclr   <= 1'b1;
+            end
+            if (hclr || !unread || rrq)
+                hcnt <= 32'd0;
+            else
+                hcnt <= hcnt + 32'd1;
         end
     end
 

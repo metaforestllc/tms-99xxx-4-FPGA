@@ -2,7 +2,8 @@
 # setup-toolchain.sh - rebuild the 990 tool environment for this project.
 #
 #   tools/setup-toolchain.sh          asm990, lnk990, sim990 + the boot10a ROM and the BIOS
-#   tools/setup-toolchain.sh --v6     also V6 Unix 1.3.1 for the 990/10A + TMS9902
+#   tools/setup-toolchain.sh --v6     also V6 Unix 1.3.1 for the 990/10A + TMS9902, and its
+#                                     990/12 + TTY/EIA build (v6unix12.dsk, personality 1)
 #                                     (cross C compiler, patched kernel, disk image)
 #
 # Installs into $TI990_HOME (default ~/ti990):
@@ -107,6 +108,26 @@ if [ $WANT_V6 = 1 ]; then
     printf 'a c2 >1700 8 TTY\na d0 >F800 13 %s/v6/v6unix.dsk\nbr d0\n' "$H" > "$H/v6/v6-10a-min.cfg"
     echo "V6 disk: $H/v6/v6unix.dsk"
     echo "Smoke test: SIM990=$H/bin/sim990 python3 $REPO/boot10a/tools/v6smoke.py 10A $REPO/boot10a/boot10a.rom $H/v6/v6-10a-min.cfg"
+
+    echo "== V6 Unix 1.3.1 (TI990_12, TTY/EIA console), for personality 1"
+    # A copy of the built tree: the runtime library and user programs don't
+    # depend on the model (only uname prints it), so rebuild the kernel,
+    # uname and the disk image. ~/cc99 is left as the 10A build installed it.
+    cd "$H/src"
+    rm -rf "$V6DIR-12"; cp -a "$V6DIR" "$V6DIR-12"
+    cd "$V6DIR-12"
+    M="MODEL=TI990_12 CONSOLE=TTYEIA"
+    make -C v6 clean
+    rm -f user/dsk/bin/uname
+    make os usr dsk "CC_CFLAGS=-DUNIX -DLINUX" $M
+    cp user/dsk/v6unix.dsk "$H/v6/v6unix12.dsk"
+    cp v6/unix.map "$H/v6/unix12.map"
+    # sim990 -m 12 loads an 8 KB ROM: boot10a, padded.
+    python3 -c "import sys; d=open(sys.argv[1],'rb').read(); open(sys.argv[2],'wb').write(d+bytes(8192-len(d)))" \
+        "$REPO/boot10a/boot10a.rom" "$H/v6/boot10a-8k.rom"
+    printf 'a ce >0000 6 TTY\na d0 >F800 13 %s/v6/v6unix12.dsk\nbr d0\n' "$H" > "$H/v6/v6-12-min.cfg"
+    echo "V6 /12 disk: $H/v6/v6unix12.dsk"
+    echo "Smoke test: SIM990=$H/bin/sim990 python3 $REPO/boot10a/tools/v6smoke.py 12 $H/v6/boot10a-8k.rom $H/v6/v6-12-min.cfg"
 fi
 
 echo "== done. Add to PATH:  export PATH=\"$H/bin:\$PATH\""

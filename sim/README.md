@@ -119,7 +119,7 @@ python3 v6_to_date.py --maxcycles 200000000 --progress 10000000
 - **While it runs:** a progress line every `--progress` clocks shows elapsed time, PC, WP, ST, the error register, console characters and disk sectors read/written. Console output goes to `build/v6run/console.txt` as it arrives.
 - **The log:** `build/v6run/run.log` is short. It has the result, wall time, git revision, the final state, the last 16 instruction addresses, the last 8 progress lines and the last 1,000 console characters.
 
-Options: `--stop TEXT` (up to 16 characters), `--maxcycles N`, `--progress N`, `--image FILE`, `--icarus`, `--vvp FILE`.
+Options: `--stop TEXT` (up to 16 characters), `--maxcycles N`, `--progress N`, `--image FILE`, `--icarus`, `--vvp FILE`, `--pers N` (the personality code at the hard reset: 1 boots the 990/12 build `~/ti990/v6/v6unix12.dsk` on its TTY/EIA console; spec §17.24).
 
 ### M4: V6 login and smoke test (`m4_rtl.py`)
 
@@ -131,7 +131,8 @@ make m4                     # or: python3 m4_rtl.py
   - answers the date prompts and logs in as root;
   - runs `ls /`, `date`, compiles and runs `hello.c`, runs `make` (lex and cc for `romans`), runs `romans` on two numbers, then `ps` and `sync`;
   - checks each command's output against the same patterns as `v6smoke.py`.
-- **How input is sent:** the dialogue runs inside the simulation (`tb_core +script=`; the record format is in `tb/tb_core.v`). Each answer or command goes as one line at 115,200 baud (8,680 clocks a character at 100 MHz). The testbench offers a character only when the 9902 has taken the last one, as the console bridge's receive FIFO does on the board (decision 54).
+- **How input is sent:** the dialogue runs inside the simulation (`tb_core +script=`; the record format is in `tb/tb_core.v`). Each answer or command goes as one line at 115,200 baud (8,680 clocks a character at 100 MHz). The testbench offers a character only when the console (the 9902, or the EIA under `--pers 1`) has taken the last one, as the console bridge's receive FIFO does on the board (decision 54).
+- **The 990/12 build:** `python3 m4_rtl.py --pers 1 --image ~/ti990/v6/v6unix12.dsk --out build/m4_12` (about 2 h 30 min on Verilator).
 - **Testbench:** the Verilator build `build/vl/tb_core_v6` (`--icarus` for the other; much too slow for M4), on a copy of the image in `build/m4/`. `--vvp build/vl/tb_core_v6w3` runs it with the board's SRAM timing (3 clocks per byte cycle); `--out DIR` puts the image copy and logs elsewhere, so two runs can go at once.
 - **Speed counters:** `tb_core` ends with a `speed:` line: clocks in IDLE, clocks with a memory request open, and memory accesses. Results in `docs/rtl1-core-spec.md` §17.14.
 - **Stopping:** the run stops after the last command. It also stops if the console output stops matching for `--stall` clocks while a step waits (default 6,000,000,000), or at `--maxcycles` (15,000,000,000). `make` compiling `romans.c` alone takes over 1,500,000,000 clocks.

@@ -12,6 +12,8 @@ Usage (from anywhere): python3 sim/m4_rtl.py [options]
                     it needs the console-only /etc/ttys (boot10a/README.md)
   --icarus          use the Icarus build instead of Verilator (much slower)
   --vvp FILE        another testbench (.vvp for Icarus, else a binary)
+  --pers N          personality code at the hard reset (default 0, the 990/10A;
+                    1 runs a 990/12 kernel, with the TTY/EIA console)
   --out DIR         output directory (default sim/build/m4)
 
 The console dialogue runs inside the simulation (tb_core +script=): answer the
@@ -119,6 +121,7 @@ def main():
     ap.add_argument("--image", default=os.environ.get("V6DISK", os.path.expanduser("~/ti990/v6/v6unix.dsk")))
     ap.add_argument("--icarus", action="store_true")
     ap.add_argument("--vvp")
+    ap.add_argument("--pers", type=int, default=0)
     ap.add_argument("--out", help="output directory (default sim/build/m4)")
     a = ap.parse_args()
     if not os.path.exists(a.image):
@@ -144,7 +147,7 @@ def main():
                          capture_output=True, text=True).stdout.strip()
 
     args = simcmd(a.vvp) + ["+rom=" + os.path.join(REPO, "boot10a", "boot10a.hex"),
-                            "+disk=" + disk, "+conout=" + con, "+script=" + scr,
+                            "+disk=" + disk, "+conout=" + con, "+pers=%d" % a.pers, "+script=" + scr,
                             "+rxgap=%d" % RXGAP, "+scrstall=%d" % a.stall,
                             "+maxcycles=%d" % a.maxcycles,
                             "+progress=%d" % a.progress]
