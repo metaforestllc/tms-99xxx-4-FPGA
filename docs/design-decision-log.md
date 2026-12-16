@@ -126,6 +126,8 @@ Recovered on 2026-12-09 from the two earlier chats in this project. This log sep
     
     The BIOS chooses the personality from the saved boot entry, sets it and its device map, installs that personality's loader, and restarts. Details are Claude's proposals in `compatibility-modes.md` ("Personality field") and `boot-sequence.md` ("Personalities and the BIOS").
 
+65. **The BIOS build stays out of the configuration flash for now** (2026-12-15). The BIOS works on the board over JTAG, including a settings save and load-back (spec §17.22). The user decided not to write its bitstream to the flash yet: much is still to be added, and the flash has a limited number of write cycles. The flash keeps the §17.19 build (decision 62) until this is revisited after the other personalities exist. Board tests load the BIOS build over JTAG; the settings sectors at >3FE000 and >3FF000 are written only when a test needs it.
+
 ## Proposals by Claude (not explicitly confirmed by the user)
 
 - **The first BIOS as an overlay** (2026-12-15, decision 64 step 2; spec §10.8): a block-RAM ROM over >E000–>F7FF and >FC00–>FFFF while a boot-control bit (CRU >7F60) is on; the bit is pending/active like the personality, so the BIOS hands over by LREX to the resident `boot10a`, which stays the 990 loader for warm boots. Settings in two flash copies at >3FE000 and >3FF000.

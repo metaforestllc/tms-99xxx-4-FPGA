@@ -106,6 +106,7 @@ Things parked on purpose, to pick up when they start to matter. Newest at the bo
   - A map override is stored and applied as typed; the BIOS doesn't check it (a level 0 disconnects a device).
   - The overlay's top part should not be decoded in the 99000 personalities (decision 30); not done, as they aren't built.
   - Stage 0 and stage 1 (a BIOS image in the flash) are later work; this BIOS is all in block RAM.
+  - Write the BIOS build to the configuration flash after the other personalities exist (decision 65); until then the flash keeps the §17.19 build.
 
 ## Waiting on the user
 
