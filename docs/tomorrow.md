@@ -4,10 +4,10 @@ Things parked on purpose, to pick up when they start to matter. Newest at the bo
 
 ## Deferred until the core is well along
 
-- **99105A ID code** (parked 2026-12-13). The 99105A is the other personality we mimic, at least as far as software sees. We don't know of an ID code for it: none is recorded in our docs, and as far as Claude knows the 99000 parts have no CPU ID register (the 990's CPU ID is in bits 0–1 of the error register at >1FC0, a CPU-board feature). Software usually tells a 99105A from a 99110A by trying a 99110A-only instruction.
+- **99115A personality ID code** (parked 2026-12-13; renamed by decision 69). The 99105A is the other processor we mimic, at least as far as software sees. We don't know of an ID code for it: none is recorded in our docs, and as far as Claude knows the 99000 parts have no CPU ID register (the 990's CPU ID is in bits 0–1 of the error register at >1FC0, a CPU-board feature). Software usually tells a 99105A from a 99110A by trying a 99110A-only instruction.
   - Check in the TMS99105A data manual: what bits 0–3 of >1FC0 read in a 99105A system, and whether bits 2–3 are ever set there (the core ID signature >000C, decision 51, assumes not).
-  - If the manual gives no ID, choose the code the 99105A personality shows in >1FC0 bits 0–1, distinct from the 990's 00 (/10), 10 (/10A) and 01 (/12), with decision 51's numbering. Our core ID (>7FC0) and metaregister (>7FE0) already let software tell personalities apart; a real 99105A has neither.
-  - Affects: spec §10.1, `compatibility-modes.md` conflict 6, and the 99105A preset of the metaregister.
+  - If the manual gives no ID, choose the code the 99115A personality (decision 69) shows in >1FC0 bits 0–1, distinct from the 990's 00 (/10), 10 (/10A) and 01 (/12), with decision 51's numbering. Our core ID (>7FC0) and metaregister (>7FE0) already let software tell personalities apart; a real 99105A has neither.
+  - Affects: spec §10.1, `compatibility-modes.md` conflict 6, and the 99115A preset of the metaregister.
 
 - **Baseline: clocks for V6 to take one character from the 9902** (measured 2026-12-13; the yardstick for the three speed items below).
   - **Setup:**
@@ -97,7 +97,7 @@ Things parked on purpose, to pick up when they start to matter. Newest at the bo
 - **Personality mechanism, open points** (parked 2026-12-15, from §14 step 9; Claude's notes). Proposals in `compatibility-modes.md`, "Personality field".
   - Whether the core ID word at >7FC0 should also carry the active code.
   - Whether a restart should load per-personality defaults for the per-conflict bits (`CRUIN990` and later ones), and whether software may then still override them one by one. Not needed while only the 990 personalities exist: they all want 0.
-  - Device maps for the 99105A and 99110A codes, and the disk's placement there (decision 31's question).
+  - The device map for the 99115A code (decision 69), and the disk's placement there (decision 31's question).
   - `tms99k_top` accepts only code 0 (`PERS_OK` = >01) in the normal build. The board's x12 step accepts codes 0, 1 and 2 (`PERS_OK` = >07, `ISA12` = 1) and runs V6 990/12 and V6 990/10 (spec §17.24, §17.25).
 
 - **First BIOS, open points** (parked 2026-12-15, from §14 step 10; Claude's notes; spec §10.8, `bios/README.md`).

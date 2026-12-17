@@ -777,8 +777,8 @@ PNAMES	TEXT	'990/10A '
 	TEXT	'990/12  '
 	TEXT	'990/10  '
 	TEXT	'code 3  '
-	TEXT	'99105A  '
-	TEXT	'99110A  '
+	TEXT	'99115A  '
+	TEXT	'code 5  '
 	TEXT	'code 6  '
 	TEXT	'code 7  '
 MCRLF	BYTE	>0D,>0A,0
@@ -811,7 +811,7 @@ MDLY	TEXT	'Boot delay, seconds (0-9): '
 	BYTE	0
 MDEF	TEXT	'Defaults (not saved)'
 	BYTE	>0D,>0A,0
-MEPERS	TEXT	'Personality (0 10A, 1 /12, 2 /10, 4 99105A, 5 99110A; CR keeps): '
+MEPERS	TEXT	'Personality (0 10A, 1 /12, 2 /10, 4 99115A; CR keeps): '
 	BYTE	0
 MEDEV	TEXT	'Device (0 none, 1 SD card; CR keeps): '
 	BYTE	0

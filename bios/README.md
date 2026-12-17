@@ -32,7 +32,7 @@ A key during the dots enters setup; a bare return there also prints the banner p
 
 | Key | Does |
 |---|---|
-| 1–4 | edit that boot entry: personality (0 990/10A, 1 990/12, 2 990/10, 4 99105A, 5 99110A), device (0 none, 1 SD card), device map in hex for the setup register >7FA0, or CR for the personality's default map |
+| 1–4 | edit that boot entry: personality (0 990/10A, 1 990/12, 2 990/10, 4 99115A), device (0 none, 1 SD card), device map in hex for the setup register >7FA0, or CR for the personality's default map |
 | D | boot delay, 0–9 seconds (0 boots without waiting) |
 | S | save to the flash (the copy not in use) |
 | L | load the settings from the flash again |

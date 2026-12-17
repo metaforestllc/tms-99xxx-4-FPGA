@@ -181,8 +181,8 @@ Everything below is **Claude's proposal** until confirmed. Spec §10.4 holds the
 | 1 | 990/12 | device map and CPU ID; the integer, bit, field, conversion, string and list-search instructions and floating point (decision 66, spec §6.7, §6.8) |
 | 2 | 990/10 | device map, CPU ID and the /10 instruction set (set B illegal; spec §6.1, §17.25) |
 | 3 | reserved | |
-| 4 | 99105A | later (decision 63: Unix for it is deferred) |
-| 5 | 99110A | later; the 99105A plus single-precision floating point |
+| 4 | 99115A | later: the 99105A and 99110A instructions, all in hardware (decision 69); Unix for it is deferred (decision 63) |
+| 5 | reserved | (was the 99110A; merged into code 4 by decision 69) |
 | 6–7 | reserved | |
 
 **Active and pending.** The core keeps two copies of the personality and its device map:
@@ -216,9 +216,9 @@ The reason for the wait: the code that writes the field is usually the boot ROM 
 
 **Defaults each code loads into the pending map.**
 
-| | 990/10A (0) | 990/12 (1) | 990/10 (2) | 99105A / 99110A (4, 5) |
+| | 990/10A (0) | 990/12 (1) | 990/10 (2) | 99115A (4) |
 |---|---|---|---|---|
-| Instructions | 990/10 + 10A set; LDS/LDD 990 form; unknown opcodes → illegal-opcode error (MID once Macrostore exists) | 10A set + 990/12 groups (decision 35); unknown → illegal opcode | 990/10 set | 99105A set; 99110A adds single-precision floating point; LDS/LDD 99000 form; unknown → MID |
+| Instructions | 990/10 + 10A set; LDS/LDD 990 form; unknown opcodes → illegal-opcode error (MID once Macrostore exists) | 10A set + 990/12 groups (decision 35); unknown → illegal opcode | 990/10 set | 99105A set plus the 99110A's, in hardware (decision 69); LDS/LDD 99000 form; unknown → MID |
 | Loader ("boot ROM") | the 990 loader block at >FC00, LOAD vector >FFFC | the same; it uses only the 990/10 subset | the same | a 99000 loader entered through >0000 (decision 28); not designed |
 | Console | TMS9902, CRU >1700, level 8 | TTY/EIA, CRU >0000, level 6 | TTY/EIA, >0000, level 6 | open |
 | Disk | TILINE disk at >F800, level 13 | same | same | open: no TPCS window (decision 30) |
@@ -248,7 +248,7 @@ Leaning on the 990 makes the 990 segment mapper the base. Open points:
 
 ## Next checks
 
-- Opcode-by-opcode comparison of the 99105A/99110A tables against the 990/12 set (Asm Ref instruction-set tables, sim990 decoder).
+- Opcode-by-opcode comparison of the 99105A/99110A tables (both in the 99115A personality, decision 69) against the 990/12 set (Asm Ref instruction-set tables, sim990 decoder).
 - Count LMF / LDS / LDD-with-operand use in DX10 under sim990, to size how much of the 990 mapper must be exact.
 - Check which device owns CRU >1F40 in the 990 manuals.
 - Check whether DX10/DNOS probe for the /12 by executing /12 opcodes (affects MID RAM in the 10A preset).
