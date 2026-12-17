@@ -8,6 +8,7 @@ Things parked on purpose, to pick up when they start to matter. Newest at the bo
   - Check in the TMS99105A data manual: what bits 0–3 of >1FC0 read in a 99105A system, and whether bits 2–3 are ever set there (the core ID signature >000C, decision 51, assumes not).
   - If the manual gives no ID, choose the code the 99115A personality (decision 69) shows in >1FC0 bits 0–1, distinct from the 990's 00 (/10), 10 (/10A) and 01 (/12), with decision 51's numbering. Our core ID (>7FC0) and metaregister (>7FE0) already let software tell personalities apart; a real 99105A has neither.
   - Affects: spec §10.1, `compatibility-modes.md` conflict 6, and the 99115A preset of the metaregister.
+  - **Data manual checked 2026-12-16** (Nov 1982 preliminary, now in `docs/`): it gives no CPU ID. The 99000's error interrupt status at >1FC0 has three flags only: AF at >1FC8, ILLOP at >1FDA, PRIVOP at >1FDC (Table 4); a write of 1 to >1FC0–>1FC7 sets all three, and "when I/O input operations are performed, the external IN input line is ignored". What bits 0–3 read is not stated. So the choice in the item above is ours to make.
 
 - **Baseline: clocks for V6 to take one character from the 9902** (measured 2026-12-13; the yardstick for the three speed items below).
   - **Setup:**

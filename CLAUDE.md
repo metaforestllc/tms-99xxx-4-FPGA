@@ -8,7 +8,7 @@ This repo was exported on 2026-12-11 from the claude.ai Project "TMS99105A in a 
 
 | Path | What |
 |---|---|
-| `docs/design-decision-log.md` | **Read first.** Numbered user decisions (1–69), Claude's unconfirmed proposals, superseded items, open questions. Decisions win over every other doc. |
+| `docs/design-decision-log.md` | **Read first.** Numbered user decisions (1–70), Claude's unconfirmed proposals, superseded items, open questions. Decisions win over every other doc. |
 | `docs/rtl1-core-spec.md` | **Current work item:** specification for the first RTL (990/10A personality, 990 segment mapper, V6 Unix target, Icarus Verilog). Milestones M1–M4 and order of work in §1 and §14. |
 | `docs/tomorrow.md` | Deferred items. Park things here rather than raising them now. |
 | `docs/external-bus.md` | 64-pin module pinout, bus semantics and timing (99000 rules, non-multiplexed), HOLD/snoop, sidecar SRAM |
@@ -18,6 +18,7 @@ This repo was exported on 2026-12-11 from the claude.ai Project "TMS99105A in a 
 | `docs/other-os-support.md` | What DX10, DNOS, TX990 and the floppy systems need beyond V6 (Claude's findings from sim990) |
 | `docs/sim990-reference-model.md` | sim990 3.6.0 as the executable reference, its known differences (privilege violations) |
 | `docs/990-family-reference-findings.md`, `docs/tms99000-flowchart-decisions.md`, `docs/lds-ldd-hardware-design-note.md`, `docs/macrostore.md`, `docs/tms99105a-consolidated-design-plan.md` | Background findings and earlier plans (the decision log overrides them where they conflict) |
+| `docs/99110a-macrorom.md`, `docs/macrorom.bin`, `docs/macrorom.txt` | The 99110A's Macrostore ROM (binary and disassembly) and Claude's reading of it: what the 99115A personality must do in hardware |
 | `boot10a/` | Our 990/10A boot ROM (asm990), ROM converter, V6 patch, sim990 test drivers. See `boot10a/README.md`. |
 | `bios/` | The first BIOS (asm990): setup menu, boot entries with a personality, settings in the SPI flash; runs from the BIOS overlay after a hard reset. See `bios/README.md`. |
 | `sim990-tests/` | `privtest.asm` privilege-violation probe and its runner |
@@ -29,7 +30,7 @@ This repo was exported on 2026-12-11 from the claude.ai Project "TMS99105A in a 
 | `tools/sdimg.py` | SD host tool: writes a sim990 disk image onto a raw SD card in the board's layout (decisions 52, 53), reads it back, verifies |
 | `tools/setup-toolchain.sh` | Rebuilds asm990, lnk990, sim990 into `~/ti990/bin` and the boot ROM; `--v6` also builds the V6 Unix 10A disk image, the 990/12 one (personality 1) and the 990/10 one (personality 2) |
 
-Not in the repo: the TMS99105A data manual PDF (the user has it), the V6 Unix README (in the V6 source tarball), and the 990 manuals on bitsavers (paths in `docs/990-family-reference-findings.md`).
+The TMS99105A/TMS99110A Preliminary Data Manual (Nov 1982, scan with an OCR text layer) is in `docs/`. Not in the repo: the V6 Unix README (in the V6 source tarball), and the 990 manuals on bitsavers (paths in `docs/990-family-reference-findings.md`).
 
 ## Environment
 

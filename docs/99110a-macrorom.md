@@ -1,0 +1,60 @@
+# The TMS99110A Macrostore ROM
+
+`macrorom.bin` is the 99110A's on-chip Macrostore ROM (MROM): 1 KB at Macrostore >0800–>0BFF, big-endian words. `macrorom.txt` is a disassembly of it (512 words; the two agree word for word). The user added both on 2026-12-16. The disassembler knew only 9900 mnemonics, so the 99000 instructions appear as `DATA` words; the table below names them.
+
+The readings below are **Claude's reading of the code** (2026-12-16), checked where marked against the TMS99105A/TMS99110A Preliminary Data Manual (November 1982, `docs/TMS99105A_and_TMS99110A_16-Bit_Microprocessors_Preliminary_Data_Manual_Nov82-text.pdf`, also added by the user on 2026-12-16; "DM" below). Appendix B of the DM describes the 99110A's additions. It matters for the 99115A personality (decision 69): the 99115A is to do in hardware what this ROM does in Macrostore.
+
+## 99000 instructions the disassembly shows as DATA
+
+| Word | Instruction | Where |
+|---|---|---|
+| >001C, >001D + second word | SRAM, SLAM (shift multiple precision) | the fraction shifts throughout |
+| >0029, >002A + second word | SM, AM (subtract, add multiple precision) | the 48-bit fraction add and subtract |
+| >0101, >0102, >0105 | EVAD (evaluate address, Macrostore only) | operand addresses for CR, MM and format 6 |
+| >0165 + >0BBE | BIND @>0BBE(R5) | the jump table |
+| >0382, >0384 | Macrostore-only RTWP forms | MID pass-on, LDS/LDD return |
+
+## Entry points
+
+The entry table at >0800–>0812 has ten words. Six send their opcodes straight on to >0BE0; four have handlers.
+
+| Entry | Goes to | Handles (from what the handler tests in R5, the opcode) |
+|---|---|---|
+| 3 (>0806) | >0B1C | CR (>0301) and MM (>0302); anything above >0302 is passed on |
+| 4 (>0808) | >0B6E | format 7 at >0C00–>0C3F: CRI >0C00, NEGR >0C02, CRE >0C04, CER >0C06 by jump table; XIT >0C0E/>0C0F returns at once (no-op); the rest, including the 990/12's double forms CDI, NEGD, CDE and CED, are passed on |
+| 5 (>080A) | >0B80 | format 6 at >0C40–>0DFF: AR, CIR, SR, MR, DR, LR, STR by jump table |
+| 7 (>080E) | >0AF6 | LDS and LDD in the 99000 form (opcode & >F83F = 0, so R0 as the operand) |
+| others | >0BE0 | passed on: if Macrostore >1000 holds >AAAA, branch to >1002 (external Macrostore); otherwise the >0382 return, a MID trap in main memory |
+
+The jump table at >0BBE is indexed by the op field: CRI >09CE, NEGR >08E4, CRE >09D2, CER >0A86, AR >081E, CIR >0A80, SR >0814, MR >08F4, DR >0946, LR >08D2, STR >08D8.
+
+So the 99110A adds, beyond the 99105A: the 11 single-precision instructions with the 990/12's encodings, CR, MM, LDS/LDD (99000 form) and XIT. It has no double-precision arithmetic. DM Table B.1 lists the same set (without XIT): "12 single precision floating point instructions, 2 memory mapper control instructions and a 32 X 32 signed integer multiply" (B.4.3 calls MM's product unsigned).
+
+## The FPA and operands
+
+- The FPA is the caller's R0–R1, read and written through R13 (`MOV *R13,R0`, `MOV R0,*R13`), as on the 990/12.
+- Format 6 operands: EVAD; a mode-3 operand is incremented by 4, or by 2 for CIR (one integer word). This is the same as the 990/12 rule in spec §6.8.
+- CR and MM are two-word instructions. The second word holds a source field in bits 10–15 (mask >003F) and a destination field in bits 4–9 (mask >0FC0), like a format 1 pair. Mode-3 increments are 4 for the source; for the destination, 4 for CR and 8 for MM.
+- **CR** (compare reals): source minus destination through the AR/SR path (>0830), with no store. It sets L>, A> and EQ.
+- **MM** (Multiply Multiple, DM B.4.3): not floating point. A 32 × 32 integer multiply: (SA,SA+2) × (DA,DA+2) → DA … DA+6, a 64-bit product, "unsigned integer" in B.4.3. The ROM builds it from four MPYs and AM-style adds (>0900–>091C) and stores the four words through `*R7+`. Status (DM Table B.3): L> and A> cleared, EQ if the product is 0, C and OV cleared. The DM's B.1 text calls it signed; B.4.3 and the ROM (MPY is unsigned) say unsigned.
+
+## Status: differs from the 990/12 Asm Ref
+
+Every handler first clears L>, A>, EQ, C and OV in the caller's ST (`ANDI R15,>07FF`), then sets bits.
+
+| Instructions | 99110A MROM | 990/12 (Asm Ref; spec §6.8, as built) | sim990 |
+|---|---|---|---|
+| CRI, CRE | C and OV set together only when the value is out of range (DM Table B.3 agrees: "If real source cannot be represented") (`ORI R15,>1800`, >097C); in range C = 0 | C = 1 always (Asm Ref 3-74, 3-75: "Status bit 3 is set to one"); OV on overflow | as the MROM |
+| CIR, CER | C = 1 always (`ORI R15,>1000`, >0A86), OV = 0 (DM Table B.3: C "Set unconditionally", OV "Cleared unconditionally") | C and OV reset | C and OV unchanged |
+| LR, STR, NEGR | C and OV kept from before (`ANDI R2,>1800` of the old ST), L>, A>, EQ set | only L>, A>, EQ change | same |
+| AR, SR, MR, DR | overflow C and OV (>097C); underflow OV only (`ORI R15,>0800`, >09B0) | the same | the same |
+| CR | L> if the difference is not 0, A> if (SA) > (DA), EQ if equal; C and OV cleared (DM Table B.3) | — | — |
+| MM | L>, A>, C, OV cleared; EQ if the product is 0 (DM Table B.3) | — | — |
+
+The 99110A sets C on the conversions to real, and the 990/12 manual sets it on the conversions to integer; the ROM and DM Table B.3 agree with each other. The 990/12 personality keeps the Asm Ref rule (the authority order in `CLAUDE.md`). The 99115A personality follows the MROM and Table B.3 (decision 70), so the FPU's status output takes the personality into account.
+
+## Still to check
+
+- Rounding and normalization: the MROM works in single precision with a guard digit in R2. Whether its results match `ibmfloat.c` (and so `fpu.v`) bit for bit is not known. Claude's proposal: a small interpreter for the instructions this ROM uses, to run the ROM itself as the reference model for the 99115A's floating point, since there is no 99000 emulator (MAME has none: decision 69).
+- The exact opcode range each entry covers, in the DM's Macrostore section (§7.3.1).
+- The LDS/LDD handler's privilege test (`CZC @>0B1A,R15` tests ST bit 7, >0100) and its `>0384` return.
