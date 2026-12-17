@@ -1,6 +1,6 @@
 #!/bin/bash
 # build.sh - build the Cmod A7 bitstream with Vivado (board/cmoda7/build.tcl).
-#   board/cmoda7/build.sh [CORE_MHZ] [synth|all|ila|perf|perfbram|bram|probe|x12|x12nf|t99|h99]
+#   board/cmoda7/build.sh [CORE_MHZ] [synth|all|ila|perf|perfbram|bram|probe|x12|x12nf|t99|h99|m99]
 #                                       (default 100 all; ila: build/<MHZ>mhz_ila/,
 #                                       perf: instruction timing ILA, build/<MHZ>mhz_perf/,
 #                                       perfbram: perf on 128 KB block RAM, build/<MHZ>mhz_perfbram/,
@@ -13,7 +13,9 @@
 #                                       t99: x12 with sw/board/t99board.asm (99115A test) as the boot ROM,
 #                                       build/<MHZ>mhz_t99/,
 #                                       h99: x12 with sw/board/hello99r.asm (99115A hello, disk on
-#                                       the CRU) as the boot ROM, build/<MHZ>mhz_h99/)
+#                                       the CRU) as the boot ROM, build/<MHZ>mhz_h99/,
+#                                       m99: x12nf with sw/board/ms99board.asm (Macrostore
+#                                       test) as the boot ROM, build/<MHZ>mhz_m99/)
 #   Builds assemble bios/bios.asm first, so asm990 must be on PATH.
 #   board/cmoda7/build.sh program [CORE_MHZ] [STEP]   load build/<MHZ>mhz[_STEP]/cmoda7.bit over JTAG
 #                                                     (volatile)
@@ -28,7 +30,7 @@ command -v vivado >/dev/null || source "$settings" >/dev/null
 cd "$here"
 stepdir() {                         # build directory of CORE_MHZ $1, step $2
     case "$2" in
-        ila|perf|perfbram|bram|probe|x12|x12nf|t99|h99) echo build/${1}mhz_$2 ;;
+        ila|perf|perfbram|bram|probe|x12|x12nf|t99|h99|m99) echo build/${1}mhz_$2 ;;
         *)                      echo build/${1}mhz ;;
     esac
 }
@@ -52,8 +54,8 @@ if [ "$2" = probe ]; then          # the probe ROM: asm990, then one word per li
     python3 ../../boot10a/obj2rom.py $dir/flashprobe.obj $dir/flashprobe.rom
     python3 -c "import sys; d=open(sys.argv[1],'rb').read(); open(sys.argv[2],'w').write(''.join('%02X%02X\\n' % (d[i], d[i+1]) for i in range(0, len(d), 2)))" $dir/flashprobe.rom $dir/flashprobe.hex
 fi
-if [ "$2" = t99 ] || [ "$2" = h99 ]; then   # a 99115A program as the boot ROM
-    rp=t99board; [ "$2" = h99 ] && rp=hello99r
+if [ "$2" = t99 ] || [ "$2" = h99 ] || [ "$2" = m99 ]; then   # a 99115A program as the boot ROM
+    rp=t99board; [ "$2" = h99 ] && rp=hello99r; [ "$2" = m99 ] && rp=ms99board
     asm990 -m 12 -I ../../sw/board -l $dir/$rp.lst -o $dir/$rp.obj ../../sw/board/$rp.asm >/dev/null
     python3 ../../boot10a/obj2rom.py $dir/$rp.obj $dir/$rp.rom
     python3 -c "import sys; d=open(sys.argv[1],'rb').read(); open(sys.argv[2],'w').write(''.join('%02X%02X\\n' % (d[i], d[i+1]) for i in range(0, len(d), 2)))" $dir/$rp.rom $dir/$rp.hex
