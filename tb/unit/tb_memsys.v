@@ -27,7 +27,7 @@ module tb_memsys;
     reg  [20:0] pa    [0:1];
     reg         x_req [0:1];
     reg         x_we  [0:1];
-    reg  [20:0] x_pa  [0:1];
+    reg  [23:0] x_pa  [0:1];
     reg  [15:0] x_wd  [0:1];
     wire [15:0] m_rd0, m_rd1, x_rd0, x_rd1;
     wire        m_ack0, m_ack1, x_ack0, x_ack1;
@@ -43,7 +43,7 @@ module tb_memsys;
     /* verilator lint_on UNUSEDSIGNAL */
 
     memsys #(.SRAM_WAIT(1), .WSC_AW(3)) d0 (
-        .clk(clk), .rst(rst), .ovl(1'b0),
+        .clk(clk), .rst(rst), .ovl(1'b0), .nodev(1'b0),
         .m_req(m_req[0]), .m_we(m_we[0]), .m_lock(1'b0), .m_ws(m_ws[0]), .m_wdata(m_wd[0]),
         .pa(pa[0]), .perr(1'b0), .m_rdata(m_rd0), .m_ack(m_ack0), .m_err(u_err0),
         .m_tlto(u_to0), .tl_timeout(u_tl0),
@@ -54,7 +54,7 @@ module tb_memsys;
         .sram_a(sa0), .sram_d_o(so0), .sram_d_i(dq0), .sram_d_oe(oe0),
         .sram_ce_n(ce0), .sram_oe_n(ro0), .sram_we_n(we0), .wc_hitp());
     memsys #(.SRAM_WAIT(1)) d1 (
-        .clk(clk), .rst(rst), .ovl(1'b0),
+        .clk(clk), .rst(rst), .ovl(1'b0), .nodev(1'b0),
         .m_req(m_req[1]), .m_we(m_we[1]), .m_lock(1'b0), .m_ws(m_ws[1]), .m_wdata(m_wd[1]),
         .pa(pa[1]), .perr(1'b0), .m_rdata(m_rd1), .m_ack(m_ack1), .m_err(u_err1),
         .m_tlto(u_to1), .tl_timeout(u_tl1),

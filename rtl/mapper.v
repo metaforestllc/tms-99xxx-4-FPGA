@@ -14,6 +14,8 @@
 //   Mapping on: segment 1 if la[15:5] <= ~L1[15:5], else segment 2 if
 //     <= ~L2[15:5], else segment 3 if <= ~L3[15:5], else mapping error.
 //     pa = (Bs << 5) + la, truncated to 21 bits.
+//   nowin (the 99115A, decision 74): no TPCS window; la >= >F800 is
+//     translated like any other address.
 //   mf = 3: a physical address, pa = {ph, la}, no TPCS rule and no error
 //     (the 990/12 SLSP instruction, spec §6.7), with PHYS = 1. PHYS = 0
 //     (a build without the 990/12 instructions, where the core never sends
@@ -56,6 +58,7 @@ module mapper #(
     input  wire        men_d,
     output reg         map_en,
     input  wire        nomap,           // 99115A mapper "none" (decision 73): mapping stays off
+    input  wire        nowin,           // 99115A (decision 74): no TPCS window
     // map file load
     input  wire        ld_we,
     input  wire [2:0]  ld_idx,
@@ -129,7 +132,7 @@ module mapper #(
 
     wire mf3 = (PHYS != 0) && (mf == 2'd3);
     wire men = map_en && !nomap;        // mapping in effect
-    assign tpcs = (la[15:11] == 5'b11111) && !mf3 && (!men || mf == 2'd0);
+    assign tpcs = (la[15:11] == 5'b11111) && !mf3 && !nowin && (!men || mf == 2'd0);
 
     // Translation. The file's three limits and biases are picked by a
     // plain 3-way select on mf, not indexed by 3 * mf.

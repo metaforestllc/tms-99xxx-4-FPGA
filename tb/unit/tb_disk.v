@@ -38,7 +38,7 @@ module tb_disk;
     wire        d_ack, d_nodev;
     // DMA port
     wire        x_req, x_we;
-    wire [20:0] x_pa;
+    wire [23:0] x_pa;
     wire [15:0] x_wdata;
     reg         x_ack = 0;
     reg  [15:0] mem [0:4095];
@@ -59,7 +59,7 @@ module tb_disk;
     wire        sclk, mosi, miso, cs_n;
 
     disk u_d (
-        .clk(clk), .rst(rst || !rdy), .rst_io(1'b0),
+        .clk(clk), .rst(rst || !rdy), .rst_io(1'b0), .a24(1'b0),
         .g_ok(gok), .g_cyls(gcyl), .g_heads(ghd), .g_spt(gspt), .g_ovh(govh),
         .d_req(d_req), .d_we(d_we), .d_wa(d_wa), .d_wdata(d_wdata), .d_rdata(d_rdata),
         .d_ack(d_ack), .d_nodev(d_nodev),

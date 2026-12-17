@@ -1,0 +1,90 @@
+# Resource usage
+
+FPGA resources used by the builds, by module, kept current as work proceeds. The user is weighing an Efinix Trion T20 in BGA256 for the module (2026-12-16); this file tracks the design against it. The numbers are Vivado's, on the Cmod A7's Artix-7 35T, after routing (`board/cmoda7/build/<step>/util_hier.rpt`). The T20 estimates are Claude's and need an Efinity synthesis run to be trusted.
+
+## The T20
+
+From Efinix's T20 data sheet (DST20) and distributor listings:
+
+| Resource | T20 |
+|---|---|
+| Logic elements (a 4-input LUT and a flip-flop each) | 19,728 |
+| Embedded memory | 204 blocks of 5 Kbit, 1,044 Kbit |
+| Multipliers | 36, 18 × 18 |
+| Global clocks | 16 |
+| I/O, BGA256 | 195 (distributor figure, to check against the package table) |
+
+The Artix-7 has 6-input LUTs and the T20 4-input ones. A LUT6 design usually needs 1.3 to 2 times as many LUT4s, and more where there are wide multiplexers (the core's register and operand selects, the F7/F8 muxes below). That ratio is a rule of thumb, not a measurement.
+
+## Builds, 2026-12-16
+
+| Build | LUTs | of which LUT RAM | FFs | Block RAM | DSP | Clock |
+|---|---|---|---|---|---|---|
+| Normal, 990/10A only (`build.sh`, `120mhz`) | 5,387 | 236 | 3,062 | 2 × RAMB36 + 1 × RAMB18 | 4 | 120 MHz |
+| x12: /10A, /12, /10, 99115A (`80mhz_t99`, as x12 with another boot ROM) | 13,342 | 236 | 4,655 | the same | 4 | 80 MHz |
+| x12 with the disk on the CRU (decisions 74, 75; `80mhz_x12`) | 13,269 | 236 | 4,668 | the same | 4 | 80 MHz, slack +0.381 ns |
+
+Decisions 74 and 75 cost little: crusys grew by 57 LUTs and 21 FFs (the disk's register port), disk by 6 FFs; memsys came out 118 LUTs smaller after the decode changed, so the build is 73 LUTs smaller than the t99 build (placement varies by tens of LUTs between runs).
+
+By module (LUTs / FFs, before decisions 74 and 75):
+
+| Module | 10A build | x12 build | Notes |
+|---|---|---|---|
+| core, without the FPU | 1,944 / 555 | 7,375 / 1,578 | the /12 and 99115A instructions: about 5,400 LUTs |
+| FPU (`fpu`) | — | 2,151 / 562 | /12 and 99115A floating point |
+| muldiv | 333 / 100 | 322 / 100 | 1 DSP |
+| alu, jcond | 237 / 0 | 237 / 0 | |
+| memsys (with `sram16`) | 679 / 415 | 775 / 420 | the boot ROM and BIOS ROM block RAM; 104 LUT RAM (workspace cache) |
+| sdbus (4-bit SD) | 932 / 570 | 907 / 568 | 132 LUT RAM (sector buffer) |
+| crusys | 487 / 141 | 526 / 146 | |
+| disk | 366 / 356 | 363 / 356 | 3 DSPs (the sector number) |
+| mapper | 95 / 325 | 170 / 325 | |
+| console (9902, EIA) | 230 / 192 | 247 / 192 | |
+| con_uart | 92 / 130 | 94 / 130 | 1 RAMB18 |
+| board wrapper, others | about 230 | about 240 | |
+
+Memory is not a concern: the ROMs, caches and buffers are under 100 Kbit, about a tenth of the T20's. The `bram` build's 192 KB of block-RAM main memory (1.5 Mbit) would not fit; the module uses external SRAM anyway.
+
+## Efinity synthesis for the T20, 2026-12-16
+
+`tools/efx_synth.sh <dir> [10a|x12]` runs Efinity 2026.1's `efx_map` on `tms99k_top` for the T20F256: synthesis only, with no place and route, so no timing and no final packing. The board wrapper is left out, because it holds the Xilinx MMCM and STARTUPE2. The core's pins stay as top-level ports, so nothing is pruned.
+
+| Build | LUT4 | Adder cells | FFs | 5 Kbit RAM | Multipliers |
+|---|---|---|---|---|---|
+| 990/10A only | 10,152 | 497 | 5,235 | 22 of 204 | 4 of 36 |
+| x12 (`ISA12=1 PERS_OK=23`) | 22,323 | 2,011 | 6,815 | 22 of 204 | 4 of 36 |
+
+On a Trion, a logic element holds one LUT4 or one adder bit, with one flip-flop. So LUT4s plus adder cells is a floor on the LE count; place and route can only add to it.
+
+| Build | LEs, at least | Of the T20's 19,728 |
+|---|---|---|
+| 990/10A only | 10,649 | 54 % |
+| x12 | 24,334 | 123 % |
+
+By module (LUT4 / FFs; the x12 build, with the 10A build where they differ):
+
+| Module | x12 | 10A | Vivado x12, LUT6 / FF |
+|---|---|---|---|
+| core, without the FPU | 11,767 / 1,653 | 3,038 / 558 | 7,360 / 1,569 |
+| FPU | 3,063 / 557 | — | 2,148 / 562 |
+| muldiv | 266 / 100 | 282 / 100 | 329 / 100 |
+| sdbus | 3,602 / 2,874 | 3,566 / 2,874 | 912 / 568 |
+| crusys | 1,136 / 183 | 1,070 / 152 | 583 / 167 |
+| memsys with sram16 | 821 / 413 | 814 / 416 | 657 / 415 |
+| disk | 608 / 386 | 600 / 386 | 362 / 362 |
+| mapper | 497 / 325 | 233 / 325 | 170 / 325 |
+| console | 314 / 192 | 312 / 192 | 245 / 192 |
+| con_uart | 151 / 131 | 153 / 131 | 94 / 130 |
+
+What this shows (Claude's reading):
+
+- **The sdbus sector buffer** (`dbuf`, 144 × 16, `sdbus.v`) became about 2,300 flip-flops and their read multiplexers. Its `wword` read is combinational. The Trion has no LUT RAM, and its RAM blocks read only on a clock edge, so Efinity could not use a block. A registered read would put it in one 5 Kbit block and save about 2,700 LUT4s and 2,300 FFs in every build. That makes the 10A about 7,900 LEs (40 %) and the x12 about 21,600 (110 %).
+- **The x12 core** is 11,767 LUT4s without the FPU, 1.6 times its Vivado LUT6 count; the FPU is 1.4 times. Together they are 61 % of the T20 on their own. That is the part to bring down for all four personalities to fit, or a T20 image leaves some out (`ISA12`, `PERS_OK`).
+- **Memory and multipliers** are not a concern: 22 of 204 RAM blocks and 4 of 36 multipliers.
+- Place and route would add LEs for routing and packing, and give the clock rate. It needs an Efinity project with the T20 pinout and the interface designer, which can wait for a T20 board design.
+
+## To do
+
+- Efinity place and route for the T20, once there is a T20 pinout (above).
+- If the T20 is chosen: the sdbus buffer's registered read, then the x12 core's size.
+- Update these tables with each build.

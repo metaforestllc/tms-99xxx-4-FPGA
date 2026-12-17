@@ -15,7 +15,8 @@
 # by build.sh; x12: a normal build with the 990/12 instructions, ISA12 = 1,
 # and personality codes 0, 1, 2 and 4 accepted (990/10A, 990/12, 990/10, 99115A), in build/<CORE_MHZ>mhz_x12/;
 # t99: x12 with sw/board/t99board.asm, the 99115A test program, as the boot
-# ROM in place of boot10a, in build/<CORE_MHZ>mhz_t99/, ROM image made there
+# ROM in place of boot10a, in build/<CORE_MHZ>mhz_t99/, ROM image made there.
+# h99: the same with sw/board/hello99r.asm, in build/<CORE_MHZ>mhz_h99/
 # by build.sh)
 # probes file cmoda7.ltx; state machines are kept as written so the probes
 # show the RTL's state numbers).
@@ -27,7 +28,7 @@ set here   [file normalize [file dirname [info script]]]
 set root   [file normalize $here/../..]
 set mhz    [expr {[llength $argv] > 0 ? [lindex $argv 0] : 100}]
 set step   [expr {[llength $argv] > 1 ? [lindex $argv 1] : "all"}]
-set out    $here/build/${mhz}mhz[expr {$step eq "ila" ? "_ila" : $step eq "perf" ? "_perf" : $step eq "perfbram" ? "_perfbram" : $step eq "bram" ? "_bram" : $step eq "probe" ? "_probe" : $step eq "x12" ? "_x12" : $step eq "t99" ? "_t99" : ""}]
+set out    $here/build/${mhz}mhz[expr {$step eq "ila" ? "_ila" : $step eq "perf" ? "_perf" : $step eq "perfbram" ? "_perfbram" : $step eq "bram" ? "_bram" : $step eq "probe" ? "_probe" : $step eq "x12" ? "_x12" : $step eq "t99" ? "_t99" : $step eq "h99" ? "_h99" : ""}]
 set part   xc7a35tcpg236-1
 file mkdir $out
 
@@ -43,6 +44,7 @@ read_xdc $here/cmoda7.xdc
 set rom $root/boot10a/boot10a.hex
 if {$step eq "probe"} { set rom $out/flashprobe.hex }
 if {$step eq "t99"} { set rom $out/t99board.hex }
+if {$step eq "h99"} { set rom $out/hello99r.hex }
 # The BIOS overlay (spec §10.8): every step but probe starts in the BIOS;
 # build.sh assembles bios/bios.hex first.
 set bios $root/bios/bios.hex
@@ -53,7 +55,7 @@ if {$step eq "ila"} { set extra {-fsm_extraction off} }
 if {$step eq "perf"} { set extra {-generic PERF=1} }
 if {$step eq "perfbram"} { set extra {-generic PERF=1 -generic MEM_KB=128} }
 if {$step eq "bram"} { set extra {-generic MEM_KB=192} }
-if {$step eq "x12" || $step eq "t99"} { set extra {-generic ISA12=1 -generic PERS_OK=23} }
+if {$step eq "x12" || $step eq "t99" || $step eq "h99"} { set extra {-generic ISA12=1 -generic PERS_OK=23} }
 synth_design -top cmoda7_top -part $part -include_dirs $root/rtl \
     -generic CORE_MHZ=$mhz -generic "BOOTROM_FILE=\"$rom\"" \
     -generic "BIOS_FILE=\"$bios\"" -generic BIOS_EN=$biosen {*}$extra

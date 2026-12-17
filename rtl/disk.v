@@ -29,7 +29,8 @@
 //   6 seek, 7 restore   no motion; attention bit for the unit set in W0
 //   1 write format, 5 write unformatted: complete with no effect
 // Only unit 0 exists (and only while g_ok); others answer W0 off line and
-// W7 error, unit error. The buffer address is (W6 bits 4-0 << 16) | W5, and
+// W7 error, unit error. The buffer address is (W6 bits 4-0 << 16) | W5
+// (with a24, the 99115A: W6 bits 7-0, a 24-bit address, decision 75), and
 // address and count are rounded up to even, as sim990. DMA to physical
 // memory that isn't there is ignored (as sim990). Transfer inhibit reads
 // the sectors without storing them.
@@ -61,6 +62,7 @@ module disk (
     input  wire        clk,
     input  wire        rst,
     input  wire        rst_io,              // RSET
+    input  wire        a24,                 // 99115A (decision 75): W6 bits 7-0 are address bits 23-16
     // geometry of unit 0
     input  wire        g_ok,                // a volume is present
     input  wire [10:0] g_cyls,
@@ -78,7 +80,7 @@ module disk (
     // DMA (memsys x_*)
     output reg         x_req,
     output reg         x_we,
-    output reg  [20:0] x_pa,
+    output reg  [23:0] x_pa,
     output reg  [15:0] x_wdata,
     input  wire [15:0] x_rdata,
     input  wire        x_ack,
@@ -124,7 +126,7 @@ module disk (
     reg [10:0] cyl;
     reg [5:0]  head;
     reg [7:0]  sect;
-    reg [20:0] addr;
+    reg [23:0] addr;
     reg [16:0] left;                        // bytes still to move
     reg [7:0]  wi;                          // word within the sector
     reg [15:0] w0n, w7n;                    // W0/W7 posted at completion
@@ -181,7 +183,7 @@ module disk (
             st       <= S_IDLE;
             x_req    <= 1'b0;
             x_we     <= 1'b0;
-            x_pa     <= 21'd0;
+            x_pa     <= 24'd0;
             x_wdata  <= 16'h0000;
             b_req    <= 1'b0;
             b_we     <= 1'b0;
@@ -191,7 +193,7 @@ module disk (
             b_wdata  <= 16'h0000;
             d_rdata  <= 16'h0000;
             cmd <= 3'd0; tih <= 1'b0; cyl <= 11'd0; head <= 6'd0; sect <= 8'd0;
-            addr <= 21'd0; left <= 17'd0; wi <= 8'd0;
+            addr <= 24'd0; left <= 17'd0; wi <= 8'd0;
             w0n <= 16'h0000; w7n <= 16'h0000; normal <= 1'b1; ri <= 2'd0;
             wbuf <= 16'h0000; wbuf_ok <= 1'b0; lwait <= 2'd0;
         end else begin
@@ -222,7 +224,7 @@ module disk (
                     sect    <= w[2][7:0];
                     cyl     <= w[3][10:0];
                     left    <= ({1'b0, w[4]} + 17'd1) & 17'h1FFFE;
-                    addr    <= ({w[6][4:0], w[5]} + 21'd1) & 21'h1FFFFE;
+                    addr    <= ({a24 ? w[6][7:5] : 3'b000, w[6][4:0], w[5]} + 24'd1) & 24'hFFFFFE;
                     w0n     <= {8'h00, w[0][7:0]};
                     w7n     <= w[7];
                     normal  <= 1'b1;
@@ -351,7 +353,7 @@ module disk (
                 end
 
                 S_DMAD: begin
-                    addr  <= addr + 21'd2;
+                    addr  <= addr + 24'd2;
                     if (left != 17'd0) left <= left - 17'd2;
                     case (cmd)
                         C_STORE, C_RUFMT: begin

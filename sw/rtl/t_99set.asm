@@ -9,6 +9,7 @@
 * loaded and mapping turned on, yet LDD does not send the destination
 * through map file 1: with no mapper the write lands at logical >0300
 * (the 10A mapper would put it at physical >10300).
+* ROMRAM
 * DUMP >0200 16
 * EXPECT >0200 >0007	pass 1: pending field as written
 * EXPECT >0202 >0000	code 4 chosen: defaults

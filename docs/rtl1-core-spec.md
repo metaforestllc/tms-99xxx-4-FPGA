@@ -331,7 +331,7 @@ The conversion rows differ from sim990 (§13.4).
 
 **Implementation** (Claude's design): `rtl/fpu.v`, a sequential unit started by the core. It works one hexadecimal digit of shift a clock and one bit of multiply or divide a clock, so it adds no wide shifter or multiplier to the clock path; the longest operation takes 74 clocks (decision 47: timing is not cycle-exact). The core loads the operand into the multiple-precision engine's `mba` and the FPA into `mbb` (§6.7), starts the unit with the top 64 bits of each, and stores the result back through the same engine. `tb_fpu` checks it against vectors that sim990's own `ibmfloat.c` computes (`sim/fpvec.c`, linked unchanged): the Asm Ref's examples, then random operands weighted toward the edges (unnormalized fractions, exponents near 0 and 127 and near each other, equal magnitudes), each operation and precision chosen afresh for each vector.
 
-### 6.9 99115A personality (decisions 69, 70, 73)
+### 6.9 99115A personality (decisions 69, 70, 73, 74, 75)
 
 Personality code 4 (decision 69): the TMS99105A instruction set and the TMS99110A's Macrostore instructions, all in hardware. It is built with the /12 logic (`ISA12` = 1) and active while the core input `isa99` is high; the x12 build accepts codes 0, 1, 2 and 4 (`PERS_OK` = >17). Sources: the TMS99105A/99110A preliminary data manual (DM) and the 99110A's Macrostore ROM (`docs/99110a-macrorom.md`).
 
@@ -357,9 +357,15 @@ Personality code 4 (decision 69): the TMS99105A instruction set and the TMS99110
 - **User-mode RTWP and LST:** load ST bits 0–5 and 10 and clear bit 6, as the 10A already does (conflict 5).
 - **XOP** (DM §10.5.4): with ST11 = 1 it is a MID (DM §4.4.2), so it takes the level-2 ILLOP trap like the others, with the saved PC after the opcode and no operand evaluated. With ST11 = 0 it runs through its vector and sets ST6 and clears ST7–ST11; the 990 rule clears only ST7 and ST8.
 - **Interrupts and traps** clear ST7–ST11 and keep ST6 (DM §4.3, Table 15); the 990 rule (sim990) clears ST6, ST7, ST8, ST10, ST11 and keeps ST9. Checked by `sw/rtl/t_99xop.asm`.
-- **Setup fields** (decision 73; register layout Claude's design): the 99115A setup register at **>7F40** (§10.4), pending and active like >7FA0, in effect only under code 4. Bit 0, the MID mode: 0 = baseline (MID opcodes take the level-2 ILLOP trap); 1 = Macrostore first, which behaves as baseline until MID RAM exists (an unhandled MID ends in the level-2 trap, as the 99110A's pass-on does with no external Macrostore). Bits 1–2, the mapper: 0 = the 10A segment mapper; 1 = 99000-style, which behaves as 0 until it is designed; 2 = none: mapping stays off whatever map control >1FA0 bit 3 says, so addresses are logical >0000–>FFFF, LDS and LDD change nothing and no mapping error occurs (the bit itself still reads back as written, and the map files can still be loaded); 3 = reserved, behaves as 0. Defaults 0 and 0. The >F800–>FFFF window keeps the mapping-off rule (§8) under all three; dropping it under code 4 is decision 30's item, still open.
+- **Setup fields** (decision 73; register layout Claude's design): the 99115A setup register at **>7F40** (§10.4), pending and active like >7FA0, in effect only under code 4. Bit 0, the MID mode: 0 = baseline (MID opcodes take the level-2 ILLOP trap); 1 = Macrostore first, which behaves as baseline until MID RAM exists (an unhandled MID ends in the level-2 trap, as the 99110A's pass-on does with no external Macrostore). Bits 1–2, the mapper: 0 = the 10A segment mapper; 1 = 99000-style, which behaves as 0 until it is designed; 2 = none: mapping stays off whatever map control >1FA0 bit 3 says, so addresses are logical >0000–>FFFF, LDS and LDD change nothing and no mapping error occurs (the bit itself still reads back as written, and the map files can still be loaded); 3 = reserved, behaves as 0. Defaults 0 and 0. There is no >F800–>FFFF window under code 4 (below).
 - **CPU ID** at >7FC0: bits 0 (the DM gives no CPU ID; Claude's choice, in `tomorrow.md`).
 - **Default device map:** the 10A's (decision 69 names no other).
+- **Platform** (decisions 74, 75; the addresses and formats are Claude's design). Programming details for the disk are in `docs/disk-programming.md`.
+  - **No TPCS window:** the mapper's `nowin` input turns off the forcing of logical >F800–>FFFF to physical >1FF800 (§8), so with mapping off those addresses are RAM at >00F800–>00FFFF, and the LOAD vector at >FFFC is RAM. `memsys` (input `nodev`) doesn't decode the device page at physical >1FF800: an access there is a TILINE timeout, as for any address with nothing behind it.
+  - **Disk controller on the CRU:** registers W0–W7 (§11.2) are the parallel CRU words at R12 = >9F40–>9F4E (bit addresses >4FA0–>4FA7), privileged as all CRU from >9C00 up (§7.2). A word transfer (LDCR or STCR with a count of 0 or 9–15, and R12 bit 0 set as for all parallel transfers, above) reads or writes the register; a byte read returns its left byte; a byte write is ignored. `crusys` takes the transfer and passes it to the controller's register port, which `memsys` uses in the other personalities. Interrupt level and DMA are as in §11.2.
+  - **24-bit buffer address** (decision 75): W6 bits 7–0 are buffer address bits 23–16 (bits 4–0 only in the 990 personalities). The RTL's physical space is 21 bits: a DMA access with bits 23–21 not 0 reaches no memory, and is not reported (a memory access has no acknowledge, so the controller can't know; the user, decision 75).
+  - **Console:** the 9902 at >1700, on the CRU already, with the 10A's levels.
+  - **Boot:** the BIOS loads the entry's device into RAM before the hand-over (§10.8): a boot image from the SD card (sector 0 on) or from the configuration flash (>3C0000), or the resident boot ROM's 512 words. The restart under code 4 then takes the LOAD vector from RAM. Boot image header, 5 words: >9915; the load address (even); the length in words, header included (5 or more); WP; PC. The BIOS loads the image whole at the load address and writes WP and PC to >FFFC. The image may not touch >0100–>0FFF (the BIOS's RAM) or >E000–>F7FF (the overlay); an image that breaks a rule, or has the wrong magic, is refused. `sw/board/hello99.asm` is an example.
 
 **CR and MM** (DM B.4; Claude's design for the RTL): both load their operands through the multiple-precision engine (§6.7), two words each, word-aligned; mode 3 steps the source by 4 and the destination by 4 (CR) or 8 (MM), and LDS/LDD apply as to any source and destination.
 - **CR** (compare reals): the FPU computes (DA) − (SA) and nothing is stored. L> if the difference is not 0, A> if (SA) > (DA), EQ if equal, C and OV reset (decision 70). When the difference overflows (the FPU then forces its sign +) the operands' signs differ, and SA's sign gives A>.
@@ -414,7 +420,7 @@ With map enable on, for logical byte address LA (16 bits) and the selected map f
 - Map file 0 when ST8 = 0, map file 1 when ST8 = 1 (`m_map` from the core).
 - **Vector fetches** (INTA) use map file 0.
 - **Map file 2** for an operand selected by LDS/LDD (§8.5).
-- **TPCS window:** with mapping off, or with map file 0, logical >F800–>FFFF goes to physical >1F0000 + LA (>1FF800–>1FFFFF), whatever the limit registers say: the mapper forces bits 16–20 to 1. Under map files 1 and 2 those logical addresses are mapped like any other. This is the 990/10 behaviour in `compatibility-modes.md` (conflict 2). Taken from sim990 3.6.0 `mapaddr()` (2026-12-13) and implemented in `rtl/mapper.v`; the 990/10 HW Ref memory-mapping section has not been checked against it yet.
+- **TPCS window:** with mapping off, or with map file 0, logical >F800–>FFFF goes to physical >1F0000 + LA (>1FF800–>1FFFFF), whatever the limit registers say: the mapper forces bits 16–20 to 1. Not under code 4, the 99115A (decision 74, §6.9). Under map files 1 and 2 those logical addresses are mapped like any other. This is the 990/10 behaviour in `compatibility-modes.md` (conflict 2). Taken from sim990 3.6.0 `mapaddr()` (2026-12-13) and implemented in `rtl/mapper.v`; the 990/10 HW Ref memory-mapping section has not been checked against it yet.
 
 ### 8.4 Map control and errors
 
@@ -613,17 +619,18 @@ The first BIOS (decision 64 step 2) runs from a block-RAM ROM that overlays memo
 | >00E000–>00F7FF | >E000–>F7FF | BIOS ROM words >000–>BFF | SRAM |
 | >1FF800–>1FFBFF | >F800–>FBFF | TPCS device window (the disk) | the same |
 | >1FFC00–>1FFFFF | >FC00–>FFFF | BIOS ROM words >C00–>DFF, with its LOAD vector | the resident boot ROM (`boot10a`) |
+| >1FF000–>1FF3FF | (none) | the resident boot ROM, read only | the same |
 
 - The BIOS ROM is 3,584 words (`memsys`, `BIOS_FILE`), read only; writes to the overlay are dropped. Only the core sees it: DMA always reaches the SRAM and the resident boot ROM. The overlay is decoded on the physical address, so with mapping off the BIOS sees it at those logical addresses.
 - **Boot control register, CRU >7F60 (bit address >3FB0):** write bit 0 sets the *pending* overlay; read bit 0 is the active overlay, bit 1 the pending one; other bits read 0. A restart (NMI taken, from the pin or LREX) makes the pending value active, as for the personality (§10.4). A hard reset sets both to `BIOS_EN` (1 in the board build, 0 in builds without a BIOS, such as the testbench unless `+bios` is given).
 - So a hard reset enters the BIOS through the overlay's LOAD vector at >FFFC. The BIOS boots by setting the personality, the device map and the overlay off, all pending, then LREX: the restart applies all three before the vector fetch, and the resident boot ROM's LOAD vector runs `boot10a` with the chosen personality active. LOAD from the panel later leaves the overlay off (nothing pending changed), so it warm-boots through `boot10a` as on a 990. Only a hard reset brings the BIOS back.
-- In the 99000 personalities the TPCS window, and with it the overlay's top part, are meant not to be decoded (decision 30); not done yet, since those personalities aren't built.
+- Under code 4, the 99115A, the TPCS window is not decoded (decisions 30, 74; §6.9). The overlay's top part sits at physical >1FFC00 and is reached through the window, so it is out of sight there too; the BIOS never runs under code 4. The copy of the resident boot ROM at physical >1FF000 (Claude's design) lets the BIOS read it while the overlay hides >1FFC00, for the 99115A's boot from the boot ROM.
 
 **The BIOS** (`bios/bios.asm`, Claude's design; how it fits the boot design in `boot-sequence.md`, "Personalities and the BIOS"):
-- Runs in 990/10A with mapping off, workspace and data in RAM >0100–>03FF, the 9902 console. Prints its banner (with "Copyright 2026 Metaforest", at the user's request), the core ID, and the personality codes this build accepts (probed through the metaregister field; code 0 is left pending).
+- Runs in 990/10A with mapping off, workspace and data in RAM >0100–>0FFF, the 9902 console. Prints its banner (with "Copyright 2026 Metaforest", at the user's request), the core ID, and the personality codes this build accepts (probed through the metaregister field; code 0 is left pending).
 - Settings in the configuration flash: two copies, one 4 KB sector each at >3FE000 and >3FF000; each a 44-byte record (magic >B105, version 1, sequence number, boot delay, 4 boot entries, CRC-16/CCITT). The good copy with the higher sequence number wins; with none it uses defaults (delay 3 s, entry 1 = 990/10A from the SD card). A save goes to the other copy, with the next sequence number, and is read back and compared.
 - A key during the boot delay (counted in line-clock ticks, 120 a second) enters setup. A bare return, there or at the setup prompt, prints the banner page and the settings list again, for a terminal opened late (the user's request, 2026-12-15). Setup offers: edit entries (personality, device, optional device map for the setup register), the delay, save, load, defaults, boot. A boot entry whose personality the build refuses is reported and skipped.
-- The only boot device so far is the SD card, unit 0, through `boot10a` (which boots unit 0 only).
+- In the 990 personalities the only boot device is the SD card, unit 0, through `boot10a` (which boots unit 0 only). A 99115A entry (code 4) has three (decision 74): 1, a boot image from the SD card; 2, a boot image from the configuration flash at >3C0000; 3, the resident boot ROM. The BIOS loads it before the hand-over (§6.9): the SD card by one DMA read from sector 0 of the length the header gives; the flash word by word; the boot ROM from its copy at >1FF000 with LDS (a map file with bias >F7A0) to RAM >FC00. Stores at >F800 and above go through LDD with an identity map file and mapping on (map file 0 also the identity), as the TPCS window is still decoded in the BIOS's own personality.
 
 
 ### 11.1 Real-time clock (decision 41)
@@ -632,9 +639,9 @@ A timer dividing the core clock by `RTC_DIV`, requesting **interrupt level 5** e
 
 As built (`rtl/rtclock.v`, Claude's choices where the spec was silent): the divider runs freely, and CKON doesn't restart it. A tick sets the request only while enabled. The request is cleared by taking level 5 (`irq_ack`), by CKOF and by RSET; RSET also disables the clock, as sim990's `stopclk`. A tick while a request is already waiting is lost. Reset leaves the clock disabled. The level is a parameter (`LEVEL`, 5); making it selectable at run time (decision 41: 5 or 15) is left for the control block.
 
-### 11.2 Disk controller, TPCS >F800 (interrupt 13)
+### 11.2 Disk controller, TPCS >F800, or CRU >9F40 under the 99115A (interrupt 13)
 
-A register-compatible model of the TI TILINE disk controller as used by `boot10a`, `uboot` and V6 (`v6-boot-contract.md`), eight words at >F800–>F80E. As built in `rtl/disk.v` (2026-12-13). The behaviour follows sim990 3.6.0 `simdsk.c` (Claude's reading), except where §13.4 says otherwise:
+A register-compatible model of the TI TILINE disk controller as used by `boot10a`, `uboot` and V6 (`v6-boot-contract.md`), eight words at >F800–>F80E; under code 4 the same eight registers are parallel CRU words at R12 = >9F40–>9F4E (decision 74, §6.9). A guide for programmers is in `docs/disk-programming.md`. As built in `rtl/disk.v` (2026-12-13). The behaviour follows sim990 3.6.0 `simdsk.c` (Claude's reading), except where §13.4 says otherwise:
 
 | Offset | Register |
 |---|---|
@@ -644,7 +651,7 @@ A register-compatible model of the TI TILINE disk controller as used by `boot10a
 | +6 | W3: cylinder (bits 10–0) |
 | +8 | W4: byte count |
 | +>A | W5: buffer address, bits 15–0 |
-| +>C | W6: unit select (>0800 = unit 0, >0400, >0200, >0100), buffer address bits 20–16 in bits 4–0 (V6's `dskslot`) |
+| +>C | W6: unit select (>0800 = unit 0, >0400, >0200, >0100), buffer address bits 20–16 in bits 4–0 (V6's `dskslot`); under code 4, bits 23–16 in bits 7–0 (decision 75) |
 | +>E | W7: >8000 idle, >4000 complete, >2000 error, >1000 interrupt enable, >0100 abnormal completion, >0040 data error, >0001 unit error |
 
 - **Starting a command:** a CPU write to W7 with bit 0 (MSB) clear, while no command is running. A CPU write to W1–W6 clears W0 (sim990 does this for DNOS). The CPU reads and writes the registers as plain memory at any time.
@@ -1467,3 +1474,34 @@ The BIOS entries carry decision 73's setup fields, and a 99115A test program run
 - **Board test (`sw/board/t99board.asm`):** a boot ROM for the `t99` build step (`board/cmoda7/build.sh`: the x12 build with this program as the boot ROM, in `build/<MHz>mhz_t99/`). The BIOS boots it as a code 4 entry. It runs 17 checks and prints each on the console, then PASS or FAIL: metaregister and error register, the MID trap (ILLOP, saved PC), XOP with ST11 set (a MID) and clear (its status rule), AM, MM, CIR/AR/CRI, CR, and an LDD write whose result depends on the mapper field (>CAFE at logical >0300 with mapper "none", >0000 with the 10A mapper). On `tb_core` under code 4 all 17 pass.
 - **Regression:** all passes: lint, the 11 unit tests, the 26 sim990 tests at both speeds (the SRAM-wait run once timed out in sim990 and passed when rerun), the RTL-only tests in Icarus and Verilator, M2, M3, `top`, the 5 BIOS tests, and V6 to `Year:` in `top-bios`, `top-bios12` and `top-bios10`.
 - **Board, 80 MHz t99:** timing met, worst setup slack +0.543 ns, 13,342 LUTs (64 %). Loaded over JTAG twice (a hard reset between): the BIOS entry edited in setup and booted without saving, so the flash is unchanged. With mapper "none" (setup >0004) all 17 checks pass and LDD gives >CAFE; with the 10A mapper (setup >0000) all 17 pass and LDD gives >0000.
+
+### 17.32 The 99115A platform: the disk on the CRU, boot sources (2026-12-16)
+
+Decisions 74 and 75 (§6.9): under code 4 the >F800 window is gone, the disk controller's registers are parallel CRU words at >9F40–>9F4E, its buffer address is 24 bits, and the BIOS loads the boot entry's device into RAM before the hand-over. `docs/disk-programming.md` is the programmer's guide to the controller in both placements.
+
+- **Files:**
+  - `rtl/mapper.v`: input `nowin`, no TPCS window.
+  - `rtl/memsys.v`: input `nodev`, no device page; the boot ROM's read-only copy at >1FF000; a 24-bit `x_pa`, where bits 23–21 not 0 mean no memory.
+  - `rtl/disk.v`: input `a24`, W6 bits 7–0 as address bits 23–16.
+  - `rtl/crusys.v`: the disk's registers at bit addresses >4FA0–>4FA7 under code 4, through a new `dq_*` port and state `C_DSK`.
+  - `rtl/tms99k_top.v`, `tb/tb_core.v`: `c4` = `ISA12` and code 4; the disk's register port takes memsys or crusys.
+  - Unit testbenches: the new ports.
+  - `sim/rtl_expect.py`: `ROMRAM` (implied by `MODEL 99115A`) and `DISK`.
+  - `sw/rtl/t_99dsk.asm` (new); `sw/rtl/t_99set.asm` (`ROMRAM`).
+  - `bios/bios.asm`: devices 2 and 3; `LOAD4`, `DSKRD`.
+  - `sw/board/hello99.asm`: an example boot image.
+  - `sim/bios_rtl.py`: scenarios `x99` (now the boot ROM), `x99d`, `x99f`, `x99n`.
+- **t_99dsk:** W7 after reset; a 32-byte read through LDCR with count 11; the same read with W6 = >0820, which stores nothing and completes; W6 read back; a byte read (left byte) and an ignored byte write; interrupt 13 with the handler's acknowledge; >F800 and >F80E as RAM, the controller untouched; error register 0.
+- **BIOS scenarios:**
+  - `x99`: the boot ROM copied, then boot10a entered from RAM under code 4.
+  - `x99d`: hello99 from sectors 0–1 of a disk image prints its line, past the first sector.
+  - `x99f`: the same from the flash model with mapper field 1.
+  - `x99n`: a disk with no image is refused, and nothing else boots.
+- **Mutation checks** (each fails as it should):
+  - the window kept under code 4: `t_99dsk`, `x99d`, `x99f`;
+  - `a24` tied to 0: `t_99dsk`;
+  - the CRU decode moved: `t_99dsk`;
+  - a BIOS that loads only the first sector: `x99d`.
+  - `x99` can't see the window mutation, since the ROM in RAM and the ROM are the same.
+- **Regression (2026-12-16):** all suites pass: check, core, core-waits, rtl-tests, m2, m3, vl, vl-tests, top, bios-tests (8 PASS), and V6 to "Year:" through the BIOS in top-bios, top-bios12 and top-bios10.
+- **Board:** the x12 build (80 MHz, slack +0.381 ns) and the `h99` build, which is x12 with `sw/board/hello99r.asm` as its boot ROM (`build.sh 80 h99`; slack +0.204 ns). The BIOS entry was set to 99115A, boot ROM, MID 0 and mapper 0, then booted without saving. The ROM printed its line, and read W7 >A100 then >C000 around a store registers command through the CRU. The command's DMA gave the SD card's geometry (>1560 >2600 >2B2F: 38 sectors of 144 words, 5 heads, 815 cylinders).

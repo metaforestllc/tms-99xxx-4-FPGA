@@ -16,6 +16,8 @@ This repo was exported on 2026-12-11 from the claude.ai Project "TMS99105A in a 
 | `docs/boot-sequence.md` | BIOS-style boot firmware (stage 0/1, settings, boot order, platform ROMs) |
 | `docs/first-target-platform.md`, `docs/v6-boot-contract.md` | The 990/10A + V6 Unix target and what the boot path must provide |
 | `docs/other-os-support.md` | What DX10, DNOS, TX990 and the floppy systems need beyond V6 (Claude's findings from sim990) |
+| `docs/disk-programming.md` | How software drives the disk controller: registers, memory placement (>F800) and CRU placement (99115A, >9F40), DMA, interrupts, examples, the 99115A boot image |
+| `docs/resource-usage.md` | FPGA resources by build and module, and the estimate against a Trion T20 (BGA256), which the user is weighing |
 | `docs/sim990-reference-model.md` | sim990 3.6.0 as the executable reference, its known differences (privilege violations) |
 | `docs/990-family-reference-findings.md`, `docs/tms99000-flowchart-decisions.md`, `docs/lds-ldd-hardware-design-note.md`, `docs/macrostore.md`, `docs/tms99105a-consolidated-design-plan.md` | Background findings and earlier plans (the decision log overrides them where they conflict) |
 | `docs/99110a-macrorom.md`, `docs/macrorom.bin`, `docs/macrorom.txt` | The 99110A's Macrostore ROM (binary and disassembly) and Claude's reading of it: what the 99115A personality must do in hardware |
@@ -28,6 +30,7 @@ This repo was exported on 2026-12-11 from the claude.ai Project "TMS99105A in a 
 | `sim/` | Makefile and test runners. **`sim/README.md`: how to run the tests** |
 | `board/cmoda7/` | Cmod A7 board build (decision 55: Vivado 2022.2 here, `~/settings64.sh`): wrapper, XDC, build and program scripts, netlist simulation. See its `README.md` |
 | `tools/sdimg.py` | SD host tool: writes a sim990 disk image onto a raw SD card in the board's layout (decisions 52, 53), reads it back, verifies |
+| `tools/efx_synth.sh` | Efinity synthesis (no place and route) of `tms99k_top` for the Trion T20F256, 10A or x12; results in `docs/resource-usage.md` |
 | `tools/setup-toolchain.sh` | Rebuilds asm990, lnk990, sim990 into `~/ti990/bin` and the boot ROM; `--v6` also builds the V6 Unix 10A disk image, the 990/12 one (personality 1) and the 990/10 one (personality 2) |
 
 The TMS99105A/TMS99110A Preliminary Data Manual (Nov 1982, scan with an OCR text layer) is in `docs/`. Not in the repo: the V6 Unix README (in the V6 source tarball), and the 990 manuals on bitsavers (paths in `docs/990-family-reference-findings.md`).

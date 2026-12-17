@@ -12,7 +12,14 @@ Each test ends with IDLE at mask 0 and carries comment lines:
   * MODEL 12                assemble for the 990/12 and start in personality
                             code 1 (+pers=1), as in core_diff.py
   * MODEL 10                the 990/10, personality code 2 (+pers=2)
-  * MODEL 99115A            the 99115A, code 4 (+pers=4), assembled as the 990/12
+  * MODEL 99115A            the 99115A, code 4 (+pers=4), assembled as the 990/12;
+                            implies ROMRAM
+  * ROMRAM                  also load the ROM image into RAM at >FC00: under
+                            code 4 there is no >F800 window (decision 74), so
+                            the LOAD vector and the code after a restart into
+                            code 4 come from RAM
+  * DISK DS31               a patterned image (sim/mkdisk.py) on the disk, as
+                            in core_diff.py
   * CONIN text              console input (C escapes such as \r \n)
   * CONOUT text             expected console output, all of it
 Labels resolve from the assembler listing's symbol table.
@@ -62,6 +69,18 @@ def run(asm, vvp):
     syms = symbols(os.path.join(out, name + ".lst"))
     dumpf = os.path.join(out, "rtl.dump")
     extra = ["+pers=%d" % PERS[model]] if model in PERS else []
+    text = open(asm).read()
+    if model == "99115A" or re.search(r"^\*\s*ROMRAM\b", text, re.M):
+        ramf = os.path.join(out, name + ".ram")
+        with open(ramf, "w") as f:
+            f.write("@7E00\n" + open(hexf).read())
+        extra.append("+ram=" + ramf)
+    m = re.search(r"^\*\s*DISK\s+(\S+)", text, re.M)
+    if m:
+        import mkdisk
+        img = os.path.join(out, "rtl.dsk")
+        mkdisk.make(m.group(1), img)
+        extra.append("+disk=" + img)
     conout_want = None
     conout = os.path.join(out, "conout.txt")
     for line in open(asm):

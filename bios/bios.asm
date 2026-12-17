@@ -23,12 +23,25 @@
 *      setup register if it has one, the overlay is set off (pending), then
 *      LREX: the restart applies them all and the LOAD vector of the
 *      resident boot ROM (boot10a) boots the disk, as on a 990.
+*   5. A 99115A entry (code 4, decision 74) has no >F800 window after the
+*      restart, so the LOAD vector at >FFFC is RAM. Before the hand-over
+*      the BIOS loads the entry's device: 1 a boot image from the SD card
+*      (sector 0 on), 2 a boot image from the configuration flash at
+*      >3C0000, 3 the resident boot ROM copied to RAM >FC00 (its own
+*      vector). A boot image starts with a 5-word header (spec 6.9):
+*      >9915, load address, length in words (header included), WP, PC;
+*      it is loaded whole at the load address, and WP and PC go to >FFFC.
+*      It may not touch >0100->0FFF (ours) or >E000->F7FF (the overlay).
+*      Writes at >F800 and up, and the boot ROM's copy at physical
+*      >1FF000, go through map file 2 (LDS, LDD) with mapping on and map
+*      file 0 the identity.
 *
 * Settings record (words):
 *   0  >B105 magic     1  version 1       2  sequence number
 *   3  boot delay, seconds (0-9)
 *   4-11  4 entries of 2 words: personality code (left byte), device (right
-*         byte: 0 none, 1 SD card); map: >8000 + the 13-bit setup register
+*         byte: 0 none, 1 SD card, 2 flash image and 3 boot ROM for code 4
+*         only); map: >8000 + the 13-bit setup register
 *         value, or 0 for the personality's default map
 *   12-13 bytes 24-27: each entry's 99115A setup value for CRU >7F40
 *         (decision 73: bit 0 MID mode, bits 1-2 mapper; 0 = defaults),
@@ -56,6 +69,11 @@ BOOTC	EQU	>7F60		boot control: bit 0 overlay
 SETUPR	EQU	>7FA0		setup register
 S99R	EQU	>7F40		99115A setup fields
 METAF	EQU	>7FFA		metaregister field, 3 bits
+MAPC	EQU	>1FA0		map control: bit 3 mapping on
+DSK	EQU	>F800		disk controller (TPCS window, this personality)
+HDR	EQU	>0F00		a boot image's header, 5 words
+IMAGIC	EQU	>9915		boot image magic
+FIMG	EQU	>003C		flash image: address bits 23-16 (>3C0000)
 COREID	EQU	>7FC0
 *
 MAGIC	EQU	>B105
@@ -259,13 +277,29 @@ BT2	SRL	R0,1
 	LI	R1,MNOTIN
 	BL	@PUTS
 	JMP	BTNXT
-BT3	CB	@1(R9),@KSD		SD card
+BT3	CB	*R9,@KC4		99115A: devices 1-3, loaded here
+	JNE	BT3A
+	MOVB	@1(R9),R6
+	SRL	R6,8
+	CI	R6,3
+	JH	BT3N
+	MOV	R6,R1
+	DEC	R1
+	SLA	R1,1
+	MOV	@MSRC(R1),R1
+	BL	@PUTS
+	BL	@LOAD4			R6 = device; R0 = 0 if loaded
+	MOV	R0,R0
+	JNE	BTNXT
+	JMP	BT4A
+BT3A	CB	@1(R9),@KSD		SD card
 	JEQ	BT4
-	LI	R1,MNODEV
+BT3N	LI	R1,MNODEV
 	BL	@PUTS
 	JMP	BTNXT
 BT4	LI	R1,MSD
 	BL	@PUTS
+BT4A	EQU	$
 * hand over: personality, map, overlay off (all pending), then LREX
 	MOV	R7,R0
 	SWPB	R0
@@ -291,6 +325,131 @@ BTNXT	AI	R9,4
 	LI	R1,MNONE
 	BL	@PUTS
 	MOV	*R10+,R11
+	RT
+*
+* LOAD4: load a 99115A entry's device into RAM (R6: 1 SD card, 2 flash,
+* 3 boot ROM); R0 = 0 if loaded, else a reason was printed. Keeps R7-R9.
+LOAD4	AI	R10,-8
+	MOV	R11,@6(R10)
+	MOV	R7,@4(R10)
+	MOV	R8,@2(R10)
+	MOV	R9,*R10
+	LI	R0,MFID			map file 0: the identity
+	LMF	R0,0
+	CI	R6,3
+	JEQ	LROM
+	CI	R6,1			the header
+	JNE	LH1
+	LI	R0,10
+	LI	R1,HDR
+	BL	@DSKRD
+	JNE	LDERR
+	JMP	LH2
+LH1	LI	R1,FIMG
+	CLR	R2
+	LI	R3,HDR
+	LI	R4,10
+	BL	@FREAD
+LH2	C	@HDR,@KIMAG
+	JNE	LBAD
+	MOV	@HDR+2,R3		R3 = load address
+	MOV	@HDR+4,R4		R4 = length in words
+	CI	R4,5
+	JL	LBAD
+	MOV	R3,R0
+	ANDI	R0,1
+	JNE	LBAD
+	MOV	R4,R5			R5 = the last byte
+	A	R5,R5
+	JOC	LBAD
+	DEC	R5
+	A	R3,R5
+	JOC	LBAD
+	CI	R3,>1000		not >0100->0FFF
+	JHE	LH3
+	CI	R5,>0100
+	JHE	LBAD
+LH3	CI	R3,>F800		not >E000->F7FF
+	JHE	LH4
+	CI	R5,>E000
+	JHE	LBAD
+LH4	CI	R6,1
+	JNE	LFL
+	MOV	R4,R0			SD card: one DMA read from sector 0
+	A	R0,R0
+	MOV	R3,R1
+	BL	@DSKRD
+	JNE	LDERR
+	JMP	LVEC
+LFL	LI	R12,MAPC		flash: word by word through LDD
+	SBO	3
+	LI	R0,>0300
+	LI	R1,FIMG
+	CLR	R2
+	BL	@FCMDA
+LF1	BL	@FXFER
+	MOV	R0,R6
+	ANDI	R6,>FF00
+	BL	@FXFER
+	SRL	R0,8
+	SOC	R0,R6
+	LDD	@MFID
+	MOV	R6,*R3+
+	DEC	R4
+	JNE	LF1
+	SBZ	8
+LVEC	LI	R12,MAPC		the image's WP and PC to >FFFC
+	SBO	3
+	LDD	@MFID
+	MOV	@HDR+6,@>FFFC
+	LDD	@MFID
+	MOV	@HDR+8,@>FFFE
+	JMP	LOK
+LROM	LI	R12,MAPC		boot ROM: >1FF000 to >00FC00
+	SBO	3
+	LI	R1,>FC00
+	LI	R2,512
+LR1	LDS	@MFRC
+	MOV	*R1,R5
+	LDD	@MFID
+	MOV	R5,*R1+
+	DEC	R2
+	JNE	LR1
+LOK	LI	R12,MAPC
+	SBZ	3
+	CLR	R0
+	JMP	LRET
+LDERR	LI	R1,MDERR
+	JMP	LFAIL
+LBAD	LI	R1,MBADI
+LFAIL	BL	@PUTS
+	SETO	R0
+LRET	MOV	*R10+,R9
+	MOV	*R10+,R8
+	MOV	*R10+,R7
+	MOV	*R10+,R11
+	RT
+*
+* DSKRD: read R0 bytes from sector 0 (cylinder 0, head 0) of unit 0 to
+* physical R1 (the low 64K); EQ if no error. Uses R7, R8.
+DSKRD	LI	R7,DSK
+DR1	MOV	@14(R7),R8		wait for idle
+	JLT	DR2
+	JMP	DR1
+DR2	CLR	*R7+			W0
+	LI	R8,>0200		W1: read data, head 0
+	MOV	R8,*R7+
+	CLR	*R7+			W2: sector 0
+	CLR	*R7+			W3: cylinder 0
+	MOV	R0,*R7+			W4: byte count
+	MOV	R1,*R7+			W5: buffer
+	LI	R8,>0800		W6: unit 0
+	MOV	R8,*R7+
+	CLR	*R7			W7: start
+DR3	MOV	*R7,R8
+	JLT	DR4
+	JMP	DR3
+DR4	ANDI	R8,>2000		error
 	RT
 *
 * ---------------------------------------------------------------- settings
@@ -472,9 +631,13 @@ SH2	MOVB	*R9,R0
 	BL	@PNAME
 	LI	R1,MFROM
 	BL	@PUTS
-	CB	@1(R9),@KSD
-	JNE	SH2A
-	LI	R1,MSD2
+	MOVB	@1(R9),R1
+	SRL	R1,8
+	CI	R1,3
+	JH	SH2A
+	DEC	R1
+	SLA	R1,1
+	MOV	@MDEVN(R1),R1
 	JMP	SH2B
 SH2A	LI	R1,MDEVQ
 SH2B	BL	@PUTS
@@ -827,6 +990,11 @@ KFOUR	DATA	4
 KSD	BYTE	1			device: SD card
 KC4	BYTE	4			personality: 99115A
 	EVEN
+KIMAG	DATA	IMAGIC
+MFID	DATA	0,0,0,0,0,0		map file: the identity
+MFRC	DATA	0,>F7A0,0,0,0,0		map file: >FC00 at physical >1FF000
+MSRC	DATA	MSD,MFLI,MROMI		boot messages by device
+MDEVN	DATA	MSD2,MFL2,MROM2		device names
 HEXD	TEXT	'0123456789ABCDEF'
 PNAMES	TEXT	'990/10A '
 	TEXT	'990/12  '
@@ -868,7 +1036,7 @@ MDEF	TEXT	'Defaults (not saved)'
 	BYTE	>0D,>0A,0
 MEPERS	TEXT	'Personality (0 10A, 1 /12, 2 /10, 4 99115A; CR keeps): '
 	BYTE	0
-MEDEV	TEXT	'Device (0 none, 1 SD card; CR keeps): '
+MEDEV	TEXT	'Device (0 none, 1 SD card, 2 flash image, 3 boot ROM; CR keeps): '
 	BYTE	0
 MEMAP	TEXT	'Device map, hex (CR: the default): '
 	BYTE	0
@@ -890,6 +1058,14 @@ MNODEV	TEXT	' - unknown device'
 	BYTE	>0D,>0A,0
 MSD	TEXT	' from the SD card'
 	BYTE	>0D,>0A,0
+MFLI	TEXT	' from the flash image'
+	BYTE	>0D,>0A,0
+MROMI	TEXT	' from the boot ROM'
+	BYTE	>0D,>0A,0
+MBADI	TEXT	'   no boot image'
+	BYTE	>0D,>0A,0
+MDERR	TEXT	'   disk error'
+	BYTE	>0D,>0A,0
 MNONE	TEXT	'Nothing to boot'
 	BYTE	>0D,>0A,0
 MDLY2	TEXT	' delay '
@@ -901,6 +1077,10 @@ MNONE2	TEXT	'-'
 MFROM	TEXT	' from '
 	BYTE	0
 MSD2	TEXT	'SD card'
+	BYTE	0
+MFL2	TEXT	'flash image'
+	BYTE	0
+MROM2	TEXT	'boot ROM'
 	BYTE	0
 MDEVQ	TEXT	'device ?'
 	BYTE	0

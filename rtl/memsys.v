@@ -78,6 +78,7 @@ module memsys #(
     input  wire        clk,
     input  wire        rst,
     input  wire        ovl,             // BIOS overlay on (crusys, §10.8)
+    input  wire        nodev,           // 99115A (decision 74): no device page at >1FF800
     // core, through the mapper
     input  wire        m_req,
     input  wire        m_we,
@@ -97,7 +98,7 @@ module memsys #(
     input  wire        x_req,
     input  wire        x_we,
     /* verilator lint_off UNUSEDSIGNAL */
-    input  wire [20:0] x_pa,
+    input  wire [23:0] x_pa,         // bits 23-21 not 0: no memory (decision 75)
     /* verilator lint_on UNUSEDSIGNAL */
     input  wire [15:0] x_wdata,
     output wire [15:0] x_rdata,
@@ -141,6 +142,7 @@ module memsys #(
     reg         locked;                 // core interlocked pair in progress
     reg         rws;                    // this access is the core's WS access
     reg         rovl;                   // core access to the BIOS overlay's low part
+    reg         rhi;                    // DMA above the 21-bit space: no memory
 
     wire        take_x  = x_req && !locked;
     wire [20:1] sel_a   = take_x ? x_pa[20:1] : pa[20:1];
@@ -148,10 +150,11 @@ module memsys #(
 
     // decode of the registered request (M_ACC)
     wire        acc     = (state == M_ACC);
-    wire        is_main = ((MEM_KB == 0) ? (ra[20:19] == 2'b00) : ({12'd0, ra} < MEM_W)) && !rovl;
-    wire        is_top  = (ra[20:10] == 11'h7FF);
-    wire        is_rom  = is_top || rovl;
-    wire        is_dev  = (ra[20:10] == 11'h7FE);
+    wire        is_main = ((MEM_KB == 0) ? (ra[20:19] == 2'b00) : ({12'd0, ra} < MEM_W)) && !rovl && !rhi;
+    wire        is_top  = (ra[20:10] == 11'h7FF) && !rhi;
+    wire        is_rcpy = (ra[20:10] == 11'h7FC) && !rhi;   // the boot ROM again, never overlaid
+    wire        is_rom  = is_top || is_rcpy || rovl;
+    wire        is_dev  = (ra[20:10] == 11'h7FE) && !nodev && !rhi;
     wire        a_ok    = acc && !rerr;
     wire        a_main  = a_ok && is_main;
     wire        a_nomem = a_ok && !is_main && !is_rom && !is_dev;
@@ -168,7 +171,7 @@ module memsys #(
     reg [15:0]  bios_q;
     wire [11:0] bix = rovl ? ra[12:1] : {3'b110, ra[9:1]};
     always @(posedge clk) bios_q <= bios[bix];
-    wire [15:0] romd = (rovl || (ovl && !own)) ? bios_q : rom_q;
+    wire [15:0] romd = (rovl || (ovl && !own && !is_rcpy)) ? bios_q : rom_q;
 
     integer i;
     initial begin
@@ -288,6 +291,7 @@ module memsys #(
             locked <= 1'b0;
             rws    <= 1'b0;
             rovl   <= 1'b0;
+            rhi    <= 1'b0;
             wv     <= {WSC_N{1'b0}};
         end else begin
             if (wc_we) wv[wi] <= 1'b1;
@@ -301,6 +305,7 @@ module memsys #(
                     dnomem <= 1'b0;
                     rws    <= !take_x && m_ws;
                     rovl   <= !take_x && ovl && (sel_a[20:13] == 8'h07) && (sel_a[12:11] != 2'b11);
+                    rhi    <= take_x && (x_pa[23:21] != 3'd0);
                     if (!take_x) locked <= m_lock;
                     state  <= M_ACC;
                 end

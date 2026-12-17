@@ -30,6 +30,10 @@
 //   >3FF0->3FFF  metaregister, CRU >7FE0 (§10.4): bits 0-12 read/write;
 //                bits 13-15 the personality field: reads the active code,
 //                a write sets the pending code (below)
+//   >4FA0->4FA7  the disk controller's W0-W7 under code 4 (decision 74;
+//                R12 >9F40->9F4E, parallel I/O): a word transfer reads or
+//                writes the register through dq_*; a byte read gives its
+//                left byte; a byte write is ignored
 //   other        x_rdata (devices outside crusys) or 0
 //
 // Privilege is decided in the core (§4.2); c_priv is not used here.
@@ -118,7 +122,14 @@ module crusys #(
     output reg  [14:0] wb_addr,
     output reg         wb_d,
     input  wire [15:0] x_rdata,     // field read by c_addr/c_cnt, OR-ed in
-    output wire        rd_stb       // the cycle a read samples the field
+    output wire        rd_stb,      // the cycle a read samples the field
+    // the disk controller's registers under code 4 (decision 74)
+    output reg         dq_req,
+    output reg         dq_we,
+    output reg  [2:0]  dq_wa,
+    output reg  [15:0] dq_wdata,
+    input  wire [15:0] dq_rdata,
+    input  wire        dq_ack
 );
 
     localparam [14:0] A_XI   = 15'h0F60,   // external instructions >0F62->0F67
@@ -210,8 +221,9 @@ module crusys #(
     endgenerate
 
     // ---------------- transaction ----------------
-    localparam [1:0] C_IDLE = 2'd0, C_WR = 2'd1, C_ACK = 2'd2, C_WT = 2'd3;
-    reg [1:0]  state;
+    localparam [2:0] C_IDLE = 3'd0, C_WR = 3'd1, C_ACK = 3'd2, C_WT = 3'd3, C_DSK = 3'd4;
+    reg [2:0]  state;
+    reg        dq_byte;                     // a byte transfer: left byte only
     reg [14:0] wa;
     reg [15:0] wd;
     reg [4:0]  wn;                          // bits still to write
@@ -249,10 +261,25 @@ module crusys #(
             wn           <= 5'd0;
             wb_addr      <= 15'd0;
             wb_d         <= 1'b0;
+            dq_req       <= 1'b0;
+            dq_we        <= 1'b0;
+            dq_wa        <= 3'd0;
+            dq_wdata     <= 16'h0000;
+            dq_byte      <= 1'b0;
         end else begin
             case (state)
                 C_IDLE: if (c_req) begin
-                    if (c_we) begin
+                    if (a_code == 3'd4 && c_addr[14:3] == 12'h9F4) begin
+                        // the disk's registers: one word access, or a byte read
+                        dq_req   <= !c_we || c_cnt == 5'd16;
+                        dq_we    <= c_we;
+                        dq_wa    <= c_addr[2:0];
+                        dq_wdata <= c_wdata;
+                        dq_byte  <= c_cnt != 5'd16;
+                        c_rdata  <= 16'h0000;
+                        w_touch  <= 1'b0;
+                        state    <= (!c_we || c_cnt == 5'd16) ? C_DSK : C_ACK;
+                    end else if (c_we) begin
                         wa    <= c_addr;
                         wd    <= c_wdata;
                         wn    <= (c_cnt == 5'd0) ? 5'd16 : c_cnt;
@@ -321,6 +348,15 @@ module crusys #(
                 // registered interrupt request (irqroute) has followed the
                 // write before the core can reach its next boundary
                 C_WT: state <= C_ACK;
+
+                C_DSK: if (dq_ack) begin
+                    dq_req <= 1'b0;
+                    if (!dq_we)
+                        c_rdata <= dq_byte ? {8'h00, dq_rdata[15:8]} : dq_rdata;
+                    state  <= C_ACK;
+                end
+
+                default: state <= C_IDLE;
 
                 C_ACK: begin
                     state <= C_IDLE;

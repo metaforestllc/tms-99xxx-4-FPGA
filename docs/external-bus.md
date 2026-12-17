@@ -211,7 +211,7 @@ An optional SRAM on the module board, on the FPGA side of the external bus pins.
 - Low memory from physical >000000 is platform RAM (990 software keeps its vectors and kernel there). V6 needs at least 512 KB.
 - **990 personalities:** logical >F800–>FFFF under map 0 (physical >1FF800–>1FFFFF) is internal: the TPCS device window, the resident 990-style loader/panel block at >FC00–>FFFF (decision 42); no bus cycles there, unless a platform ROM at the top is the boot entry and the overlay is off.
 - **99000 personalities:** a clean 64K plus mapper options; the TPCS window isn't decoded (decision 30's clean 64K stands); a platform ROM at >000000 if the boot order names it.
-- **Internal disk controller:** memory or CRU placement, privileged or not, by setting (decision 31). Reset default: TPCS >F800 in 990 personalities. As an internal device it takes whole CRU fields in one transaction; it never appears on the bus.
+- **Internal disk controller:** memory or CRU placement, privileged or not, by setting (decision 31). TPCS >F800 in the 990 personalities; the parallel CRU words at >9F40–>9F4E, privileged, under the 99115A (decision 74; `disk-programming.md`). As an internal device it takes whole CRU fields in one transaction; it never appears on the bus.
 - Everything else is platform-defined.
 
 ## 6. Background findings kept for reference
