@@ -10,10 +10,9 @@
 * past the first 288-byte sector, so it only appears if the whole image
 * was loaded.
 *
-* Make the image (the bytes from >2000 for the header's length):
-*   asm990 -m 12 -o hello99.obj hello99.asm
-*   python3 boot10a/obj2rom.py hello99.obj hello99.img 0x2000 LENGTH
-* with LENGTH = 2 x the header's word count (the listing shows it at >2004).
+* Make the image and a block volume holding it (tools/bootimg.py):
+*   tools/bootimg.py make sw/board/hello99.asm hello99.img
+*   tools/bootimg.py disk hello99.img hello99.dsk
 *
 	AORG	>2000
 HDR	DATA	>9915			magic

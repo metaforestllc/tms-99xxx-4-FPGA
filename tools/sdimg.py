@@ -7,7 +7,9 @@ Card layout (rtl1-core-spec.md section 11.2; decisions 52 and 53):
                          image header (cylinders, heads, overhead << 8 |
                          sectors per track, sector length; 4 bytes each,
                          MSB first), then zeros to byte 511
-  card block BASE+1+n    990 sector n in bytes 0-287, zeros in 288-511
+  card block BASE+1+n    990 sector n in bytes 0-287, zeros in 288-511;
+                         on a block volume (sector length 512, decision
+                         80), block n in all 512 bytes
 
 Sector n is the n-th sector of the sim990 image file, which stores them in
 (cylinder, head, sector) order: n = (cylinder x heads + head) x sectors per
@@ -31,7 +33,7 @@ mounted file system. Exit status 0 on success.
 import argparse, os, stat, struct, sys
 
 BLK = 512
-SECLEN = 288
+SECLENS = (288, 512)          # a legacy volume, a block volume (decision 80)
 MARKER = b"TI990DSK"
 CHUNK = 2048                  # blocks per write (1 MiB)
 
@@ -43,22 +45,24 @@ class Bad(Exception):
 # ---------------------------------------------------------------- geometry
 
 def check_geom(cyls, heads, ospt, seclen, what):
-    """Return (cyls, heads, spt, ovh); raise Bad unless sdspi would accept it."""
+    """Return (cyls, heads, spt, ovh, seclen); raise Bad unless sdspi would accept it."""
     spt, ovh = ospt & 0xFF, ospt >> 8
-    if seclen != SECLEN:
-        raise Bad(f"{what}: sector length {seclen}, not {SECLEN}")
+    if seclen not in SECLENS:
+        raise Bad(f"{what}: sector length {seclen}, not 288 or 512")
     if not (0 < cyls < 2048 and 0 < heads < 32 and 0 < spt < 256):
         raise Bad(f"{what}: geometry {cyls} cylinders, {heads} heads, {spt} sectors "
                   "per track is out of range (cylinders < 2048, heads < 32, "
                   "sectors < 256, none 0)")
     if ovh >= 1024:
         raise Bad(f"{what}: overhead {ovh} does not fit sdspi's 10-bit g_ovh")
-    return cyls, heads, spt, ovh
+    return cyls, heads, spt, ovh, seclen
 
 
 def describe(g):
-    cyls, heads, spt, ovh = g
+    cyls, heads, spt, ovh, slen = g
     n = cyls * heads * spt
+    if slen == BLK:
+        return f"block volume, {n} blocks, {n + 1} card blocks ({(n + 1) * BLK / 1e6:.1f} MB)"
     return (f"{cyls} cylinders, {heads} heads, {spt} sectors per track, "
             f"overhead {ovh}: {n} sectors, {n + 1} card blocks "
             f"({(n + 1) * BLK / 1e6:.1f} MB)")
@@ -73,8 +77,8 @@ def open_image(path):
     if len(raw) != 16:
         raise Bad(f"{path}: shorter than a sim990 header")
     g = check_geom(*struct.unpack(">IIII", raw), what=path)
-    cyls, heads, spt, ovh = g
-    need = 16 + cyls * heads * spt * (SECLEN + ovh)
+    cyls, heads, spt, ovh, slen = g
+    need = 16 + cyls * heads * spt * (slen + ovh)
     have = os.fstat(f.fileno()).st_size
     if have < need:
         raise Bad(f"{path}: {have} bytes, the header's geometry needs {need}")
@@ -84,12 +88,12 @@ def open_image(path):
 
 
 def image_sectors(f, g):
-    """Yield the image's sectors (288 bytes each) in order; note non-zero overhead."""
-    cyls, heads, spt, ovh = g
+    """Yield the image's sectors (288 or 512 bytes each) in order; note non-zero overhead."""
+    cyls, heads, spt, ovh, slen = g
     f.seek(16)
     nonzero = 0
     for _ in range(cyls * heads * spt):
-        s = f.read(SECLEN)
+        s = f.read(slen)
         if ovh:
             if any(f.read(ovh)):
                 nonzero += 1
@@ -184,7 +188,7 @@ def card_blocks(t, first, count):
 
 def cmd_write(a):
     f, raw, g = open_image(a.image)
-    cyls, heads, spt, ovh = g
+    cyls, heads, spt, ovh, slen = g
     nsec = cyls * heads * spt
     need = (a.base + 1 + nsec) * BLK
     print(f"image {a.image}: {describe(g)}")
@@ -212,7 +216,7 @@ def cmd_write(a):
     else:
         t = os.open(a.target, os.O_RDWR | os.O_CREAT, 0o644)
         print(f"target {a.target}: file")
-    pad = bytes(BLK - SECLEN)
+    pad = bytes(BLK - slen)
     os.lseek(t, a.base * BLK, os.SEEK_SET)
     os.write(t, header_block(raw))
     buf, done = [], 0
@@ -238,22 +242,22 @@ def cmd_write(a):
 def cmd_read(a):
     t = os.open(a.target, os.O_RDONLY)
     raw, g, _ = read_header(t, a.base, a.target)
-    cyls, heads, spt, ovh = g
+    cyls, heads, spt, ovh, slen = g
     nsec = cyls * heads * spt
     print(f"card {a.target} block {a.base}: {describe(g)}")
     zo = bytes(ovh)
     with open(a.image, "wb") as out:
         out.write(raw)
         for b in card_blocks(t, a.base + 1, nsec):
-            out.write(b[:SECLEN] + zo)
+            out.write(b[:slen] + zo)
     os.close(t)
-    print(f"wrote {a.image}: {16 + nsec * (SECLEN + ovh)} bytes")
+    print(f"wrote {a.image}: {16 + nsec * (slen + ovh)} bytes")
     return 0
 
 
 def cmd_verify(a):
     f, raw, g = open_image(a.image)
-    cyls, heads, spt, ovh = g
+    cyls, heads, spt, ovh, slen = g
     nsec = cyls * heads * spt
     t = os.open(a.target, os.O_RDONLY)
     craw, cg, hblk = read_header(t, a.base, a.target)
@@ -265,10 +269,10 @@ def cmd_verify(a):
     else:
         diff, junk, first = 0, 0, None
         for n, (s, b) in enumerate(zip(image_sectors(f, g), card_blocks(t, a.base + 1, nsec))):
-            if b[:SECLEN] != s:
+            if b[:slen] != s:
                 diff += 1
                 first = n if first is None else first
-            if any(b[SECLEN:]):
+            if any(b[slen:]):
                 junk += 1
         if diff:
             print(f"{diff} sectors differ (first: sector {first}, card block {a.base + 1 + first})")

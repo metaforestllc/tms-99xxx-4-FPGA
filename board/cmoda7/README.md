@@ -24,6 +24,7 @@ board/cmoda7/build.sh program         # load build/100mhz/cmoda7.bit into the bo
 board/cmoda7/build.sh program 100 bram   # the same for another build step's bitstream
 board/cmoda7/build.sh flash           # write build/100mhz/cmoda7.bit to the configuration flash
 board/cmoda7/build.sh flash 120       # the 120 MHz build: what the flash holds (decision 62)
+board/cmoda7/build.sh flashimg hello.bin   # a 99115A boot image (tools/bootimg.py flash) to >3C0000
 ```
 
 ### Starting from the flash

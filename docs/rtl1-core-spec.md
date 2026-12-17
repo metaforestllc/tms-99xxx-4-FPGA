@@ -1606,3 +1606,9 @@ A 99115A boot image may carry a Macrostore section: magic >9916, header words 5 
 The disk controller's block mode for 99115A disks, as §11.2 describes it: a volume header with sector length 512 makes the volume a block volume, numbered by the 32-bit W2:W3, 512 bytes a block, no geometry checks.
 - **Files:** `rtl/disk.v` (`bm`, `blk`, `lastw`), `rtl/sdbus.v` (256-word buffer; `g_blk`, `full`), `rtl/sdspi.v` (`g_blk`, `dlen`), `rtl/tms99k_top.v`, `tb/tb_core.v`, `tb/models/blkimg.v` (512-byte sectors), `tb/models/sdcard.v` and `sdcard4.v` (`blkvol`), `tb/unit/tb_sdbus.v`, `tb/unit/tb_sdspi.v`, `sim/mkdisk.py` (model `BLK`), `sw/rtl/t_99blk.asm`.
 - Legacy (288) volumes are unchanged; the regression's V6 boots and the sim990-compared disk tests check that.
+
+### 17.41 The boot-image tool
+
+`tools/bootimg.py` (Claude's design) makes 99115A boot images (§6.9; `disk-programming.md` §8) from asm990 source or absolute objects, checks them with the BIOS's rules, and places them: into a sim990 disk image file (a new block volume, a new legacy volume of a `sim/mkdisk.py` model, or an existing image) or into a file for the configuration flash at >3C0000. `board/cmoda7/build.sh flashimg` writes such a file with `flash.tcl -data`, which erases only the sectors the file covers. `tools/sdimg.py` now takes block volumes too.
+- **Tests:** `sim/bootimg_test.py` (`make bootimg`); `sim/sdimg_test.py` adds a block-volume round trip; `sim/bios_rtl.py` builds its images and disks with the tool, and its 11 scenarios pass on them.
+- **Not yet run:** `build.sh flashimg` on the board (a flash write, left until needed).

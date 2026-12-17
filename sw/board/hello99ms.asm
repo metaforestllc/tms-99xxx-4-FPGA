@@ -11,10 +11,8 @@
 * "Macrostore FAIL" (with MID mode 0 the opcode traps at level 2 instead,
 * and the level-2 vector here leads to the FAIL line too). Then it stops.
 *
-* Make the image (the bytes from >2000 for the header's length plus the
-* Macrostore section's length, in words):
-*   asm990 -m 12 -o hello99ms.obj hello99ms.asm
-*   python3 boot10a/obj2rom.py hello99ms.obj hello99ms.img 0x2000 LENGTH
+* Make the image (the header's length plus the Macrostore section's):
+*   tools/bootimg.py make sw/board/hello99ms.asm hello99ms.img
 *
 	AORG	>2000
 HDR	DATA	>9916			magic: with a Macrostore section

@@ -45,6 +45,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 OUT = os.path.join(HERE, "build", "bios")
 ASM990 = os.environ.get("ASM990", "asm990")
+sys.path.insert(0, os.path.join(REPO, "tools"))
+import bootimg                  # noqa: E402
 
 
 def build():
@@ -56,37 +58,27 @@ def build():
                    check=True, stdout=subprocess.DEVNULL)
     subprocess.run([sys.executable, os.path.join(REPO, "bios", "mkbios.py"), obj,
                     os.path.join(OUT, "bios.hex")], check=True, stdout=subprocess.DEVNULL)
-    # the 99115A boot images: assembled, then the header's length in words
-    # (plus the Macrostore section's, magic >9916)
+    # the 99115A boot images: assembled, then made by tools/bootimg.py (the
+    # header's length in words, plus the Macrostore section's, checked as the
+    # BIOS checks them)
     for name in ("hello99", "hello99ms"):
         src = os.path.join(REPO, "sw", "board", name + ".asm")
         obj = os.path.join(OUT, name + ".obj")
         subprocess.run([ASM990, "-m", "12", "-l", os.path.join(OUT, name + ".lst"), "-o", obj, src],
                        check=True, stdout=subprocess.DEVNULL)
-        img = os.path.join(OUT, name + ".img")
-        subprocess.run([sys.executable, os.path.join(REPO, "boot10a", "obj2rom.py"), obj, img,
-                        "0x2000", "0x1000"], check=True)
-        data = open(img, "rb").read()
-        n = (data[4] << 8) | data[5]
-        if data[0:2] == b"\x99\x16":
-            n += (data[12] << 8) | data[13]
-        open(img, "wb").write(data[:2 * n])
+        if bootimg.main(["make", obj, os.path.join(OUT, name + ".img")]):
+            sys.exit(f"bootimg make {name} failed")
 
 
 def disk_with(path, image, model="DS31"):
     """A disk image of MODEL (sim/mkdisk.py; BLK: a block volume, decision 80)
-    with IMAGE from sector or block 0 on."""
+    with IMAGE from sector or block 0 on, put there by tools/bootimg.py."""
     import mkdisk
     mkdisk.make(model, path)
-    d = bytearray(open(path, "rb").read())
-    ovh = int.from_bytes(d[8:12], "big") >> 8      # header bytes 8-11: overhead << 8 | spt
-    slen = int.from_bytes(d[12:16], "big")
-    image = bytes(image) if image else b""
-    for k in range(0, len(image), slen):
-        part = image[k:k + slen]
-        o = 16 + (k // slen) * (slen + ovh)
-        d[o:o + len(part)] = part
-    open(path, "wb").write(d)
+    if image:
+        open(path + ".img", "wb").write(image)
+        if bootimg.main(["disk", path + ".img", path, "--into"]):
+            sys.exit("bootimg disk failed")
 
 
 SCEN = {

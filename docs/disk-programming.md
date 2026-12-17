@@ -226,7 +226,21 @@ The BIOS puts the WP and PC at >FFFC and >FFFE, so the restart enters the image 
 
 `sw/board/hello99.asm` is a small example: it loads at >2000, prints a line on the console and stops. The BIOS tests in `sim/bios_rtl.py` boot it from a disk image (`x99d`) and from the flash model (`x99f`); `x99m` and `x99mf` do the same with `sw/board/hello99ms.asm`, whose Macrostore section supplies the routine for a MID opcode it runs.
 
-To put an image on a card, write it into a sim990 disk image file from sector 0 on (sector *n* is at byte 16 + *n* × (288 + overhead); on a block volume, block *n* at byte 16 + *n* × 512) and copy that to the card with `tools/sdimg.py`. Writing an image into the board's configuration flash has no tool yet.
+**Making and placing an image: `tools/bootimg.py`.**
+
+```
+tools/bootimg.py make  sw/board/hello99ms.asm hello.img   # assemble (asm990 -m 12) or convert a .obj
+tools/bootimg.py check hello.img                          # the BIOS's checks, and what the header says
+tools/bootimg.py disk  hello.img hello.dsk                # a new block volume, 2048 blocks (--blocks N)
+tools/bootimg.py disk  hello.img v6.dsk --into            # into an existing disk image, sector or block 0 on
+tools/bootimg.py flash hello.img hello.bin                # the bytes for the flash at >3C0000
+```
+
+- `make` takes the image's words from the object file: the lowest address must hold the header, whose load address must be that address, and no word may lie past the length the header gives. The source needs only `AORG`.
+- `check`, and every other command, refuse what the BIOS refuses: a wrong magic, a short length, an odd load or Macrostore address, an image that reaches >0100–>0FFF or >E000–>F7FF, or runs past >FFFF.
+- `disk` writes a sim990-format disk image file (a block volume by default, a legacy volume with `--model DS31` and the other `sim/mkdisk.py` models). `tools/sdimg.py write` puts it on a card.
+- `flash` writes the bytes; `board/cmoda7/build.sh flashimg hello.bin` writes them to the configuration flash at >3C0000 through Vivado, erasing only the sectors the image covers: the bitstream and the BIOS settings at >3FE000 stay as they are. It is a flash write; do it only when needed.
+- The BIOS tests in `sim/bios_rtl.py` boot images and disks the tool made; `make bootimg` (in `sim/`) tests the tool itself.
 
 ## 9. Block volumes (decision 80)
 

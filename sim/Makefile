@@ -16,6 +16,7 @@
 #   make top-bios10 the same with entry 1 set to the 990/10 and V6 990/10
 #   make bios-tests  the BIOS's scenarios on tb_core (Verilator): defaults, setup and save, saved
 #   make sdimg    the SD host tool (tools/sdimg.py), alone and through sdspi
+#   make bootimg  the boot-image tool (tools/bootimg.py)
 #   make rtl-tests  sw/rtl tests, RTL only, checked against their EXPECT lines
 #   make rtl-nofpu  sw/rtl/nofpu tests on tb_core built without the FPU (FPU = 0)
 #   make vl       Verilator builds of tb_core (build/vl/: tb_core, tb_core_w3, tb_core_v6)
@@ -57,7 +58,7 @@ TOP_RTL      := $(RTL)/tms99k_top.v $(CORE_RTL) $(RTL)/mapper.v $(MEM_RTL) $(RTL
 CORE_TESTS   := $(sort $(wildcard ../sw/core/t_*.asm))
 RTL_TESTS    := $(sort $(wildcard ../sw/rtl/t_*.asm))
 
-.PHONY: all check unit lint core core-waits m2 m3 m4 top top-date top-bios top-bios12 top-bios10 bios-tests sdimg rtl-tests rtl-nofpu vl vl-tests clean $(UNITS)
+.PHONY: all check unit lint core core-waits m2 m3 m4 top top-date top-bios top-bios12 top-bios10 bios-tests sdimg bootimg rtl-tests rtl-nofpu vl vl-tests clean $(UNITS)
 
 all: check
 
@@ -141,6 +142,9 @@ $(BUILD)/tb_sdimg.vvp: $(TBU)/tb_sdimg.v $(RTL)/sdspi.v ../tb/models/sdcard.v | 
 
 sdimg: $(BUILD)/tb_sdimg.vvp
 	python3 sdimg_test.py
+
+bootimg:
+	python3 bootimg_test.py
 
 rtl-tests: $(BUILD)/tb_core.vvp $(BUILD)/tb_core_w3.vvp
 	python3 rtl_expect.py $(RTL_TESTS)

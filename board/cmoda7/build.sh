@@ -22,6 +22,9 @@
 #   board/cmoda7/build.sh flash [CORE_MHZ] [STEP] [CFGMEM_PART]
 #                                       write that bitstream to the configuration flash: the board
 #                                       then starts it at power-on (flash.tcl; STEP "" = all)
+#   board/cmoda7/build.sh flashimg FILE.bin [CFGMEM_PART]
+#                                       write a 99115A boot image (tools/bootimg.py flash) to the
+#                                       flash at >3C0000, leaving the bitstream and settings alone
 # Vivado's environment comes from $VIVADO_SETTINGS, else ~/settings64.sh.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
@@ -43,6 +46,12 @@ if [ "$1" = flash ]; then
     dir=$(stepdir "${2:-100}" "$3")
     exec vivado -mode batch -nojournal -log $dir/flash.log \
         -source flash.tcl -tclargs $dir/cmoda7.bit $4
+fi
+if [ "$1" = flashimg ]; then
+    [ -f "$2" ] || { echo "build.sh flashimg: no file $2" >&2; exit 1; }
+    f=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
+    exec vivado -mode batch -nojournal -log "${f%.*}.flash.log" \
+        -source flash.tcl -tclargs -data "$f" 0x3C0000 $3
 fi
 mhz=${1:-100}
 dir=$(stepdir "$mhz" "$2")

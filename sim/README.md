@@ -33,6 +33,7 @@ Run everything below from `sim/`. Outputs go to `sim/build/`, which `make clean`
 | `make top-bios10` | the same with the entry set to the 990/10 and V6 990/10 (`~/ti990/v6/v6unix10.dsk`) | Verilator 5, the /10 image, asm990 |
 | `make bios-tests` | the BIOS on `tb_core` with the flash model: defaults, setup and save, boot from saved settings | Verilator 5, asm990 |
 | `make sdimg` | the SD host tool `tools/sdimg.py`, on card files and through `sdspi` (`tb_sdimg`); must print `PASS` | Icarus |
+| `make bootimg` | the boot-image tool `tools/bootimg.py`; must print `PASS` | none |
 | `make m2` | milestone M2: `sim990-tests/privtest.asm` against the privilege rules of decisions 11 and 15 | asm990 |
 | `make m3` | milestone M3: boot10a loads uboot from the V6 image, and uboot enters the Unix loader | V6 image |
 | `make vl` | Verilator builds of the core testbench in `build/vl/` | Verilator 5 |
@@ -43,7 +44,7 @@ Run everything below from `sim/`. Outputs go to `sim/build/`, which `make clean`
 A full check before a commit:
 
 ```
-make check core core-waits m2 m3 rtl-tests sdimg
+make check core core-waits m2 m3 rtl-tests sdimg bootimg
 ```
 
 This takes a few minutes. A failing make target stops the run, so read the output from the top.
@@ -179,7 +180,7 @@ Builds: `build/tb_core.vvp` (SRAM_WAIT 1, clock tick every 2,000 clocks), `build
 
 ## Writing a disk image to an SD card (`tools/sdimg.py`)
 
-The board reads its disk from a raw SD card: a header block, then one 990 sector per 512-byte block (decisions 52 and 53; layout in `docs/rtl1-core-spec.md` §11.2).
+The board reads its disk from a raw SD card: a header block, then one 990 sector per 512-byte block (decisions 52 and 53; layout in `docs/rtl1-core-spec.md` §11.2). A block volume (sector length 512, decision 80) fills each card block with one of its blocks. A 99115A boot image goes into a disk image with `tools/bootimg.py disk` (`docs/disk-programming.md` §8).
 
 ```
 tools/sdimg.py write ~/ti990/v6/v6unix.dsk /dev/sdX     # asks you to type sdX; verifies after

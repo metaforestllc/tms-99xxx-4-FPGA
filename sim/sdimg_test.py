@@ -6,6 +6,8 @@ Part 1, the tool on card files:
     read back: the same bytes; blocks before the base are left alone
   - non-zero overhead bytes come back as zeros, everything else the same
   - verify fails on a changed sector byte and on a non-zero byte in 288-511
+  - a block volume (sector length 512, decision 80): round trip, all 512
+    bytes of each block used
   - refused: sector length 256, a short image, 0 heads, overhead 1024,
     reading at the wrong base
 Part 2, through the RTL (build/tb_sdimg.vvp, sdspi + the SD card model):
@@ -44,7 +46,7 @@ def mkimage(path, cyls, heads, spt, ovh, seclen=288, rnd=None, ovh_fill=0, cut=0
     n = cyls * heads * spt
     body = bytearray()
     for _ in range(n):
-        body += rnd.randbytes(288)
+        body += rnd.randbytes(seclen if seclen in (288, 512) else 288)
         body += bytes([ovh_fill]) * ovh
     data = struct.pack(">IIII", cyls, heads, (ovh << 8) | spt, seclen) + bytes(body)
     with open(path, "wb") as f:
@@ -110,6 +112,20 @@ def part1():
     poke(o, 0)
     rc, out = tool("verify", img, card, "--base", "5")
     check(rc == 0, "verify OK again after undoing both")
+
+    # a block volume
+    img3 = p("blk.dsk"); card3 = p("blk.card"); back3 = p("blk.back")
+    data3 = mkimage(img3, 2, 1, 8, 0, seclen=512, rnd=random.Random(3))
+    rc, out = tool("write", img3, card3, "--base", "2")
+    check(rc == 0 and "verify: OK" in out, "block volume: written at base 2, verified")
+    with open(card3, "rb") as f:
+        c3 = f.read()
+    check(c3[3 * 512:19 * 512] == data3[16:], "block volume: block n in all of card block base + 1 + n")
+    rc, out = tool("info", card3, "--base", "2")
+    check(rc == 0 and "block volume, 16 blocks" in out, "block volume: info")
+    rc, out = tool("read", card3, back3, "--base", "2")
+    with open(back3, "rb") as f:
+        check(rc == 0 and f.read() == data3, "block volume: read back, the same image")
 
     # refusals
     bad = p("bad.dsk"); bcard = p("bad.card")
