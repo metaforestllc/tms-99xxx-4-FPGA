@@ -2,7 +2,7 @@
 
 The module's contract with platforms. Status 2026-12-10. Decisions are cited by number from `design-decision-log.md`; anything not cited as a decision is Claude's proposal.
 
-Decisions this rests on: 16 (non-multiplexed), 17 (no TILINE), 24 (bit-field CRU inside), 25 (ALATCH), 26 (CLKOUT), 32 (99000 bus semantics outside), 33 (bus-status lines), 34 (no external Macrostore), 36–37 (address width, 990 mapping default), 38 (no timeout), 39 (decoupled bus interface, HOLD), 40 (interrupt pass-through), 42 (BIOS boot, no probing), 43 (64-pin module, USB, power; R/W, RD and WE/IOCLK all kept; no /APP; no clock input).
+Decisions this rests on: 16 (non-multiplexed), 17 (no TILINE), 24 (bit-field CRU inside), 25 (ALATCH), 26 (CLKOUT), 32 (99000 bus semantics outside), 33 (bus-status lines), 34 (no external Macrostore), 36–37 (address width, 990 mapping default), 38 (no timeout), 39 (decoupled bus interface, HOLD), 40 (interrupt pass-through), 42 (BIOS boot, no probing), 43 (64-pin module, USB, power; R/W, RD and WE/IOCLK all kept; no /APP; no clock input), 72 (pinout: the 99105A's layout, demultiplexed).
 
 Main source: TMS99105A data manual §3 (local bus), §4 (interrupts), §5 (I/O), Table 2 (bus status codes), Table 13 (pins). Its timing figures don't survive OCR; edge placements marked "to check" need the figures read from the scan.
 
@@ -11,56 +11,53 @@ Main source: TMS99105A data manual §3 (local bus), §4 (interrupts), §5 (I/O),
 | Group | Signals | Pins | 99105A equivalent |
 |---|---|---|---|
 | Data | D0–D15, bidirectional. **D0 = serial CRU in, D15 = serial CRU out** during serial I/O cycles | 16 | AD0–AD15 in the data phase (A0/D0/IN, PSEL/D15/OUT) |
-| Address | word address lines, TI numbering (MSB first); see §2 | 23 | A0–A14 in the address phase |
+| Address | word address lines, TI numbering (MSB first): A0–A14 and the extension EA1–EA8; see §2 | 23 | A0–A14 in the address phase |
 | Cycle control | ALATCH, RD, WE/IOCLK, R/W, MEM, BST1, BST2, BST3 | 8 | same |
 | Handshake | READY (in), HOLD (in) | 2 | same |
 | Paging, clock | PSEL, CLKOUT | 2 | PSEL (on AD15 in the address phase), CLKOUT |
 | Interrupts | INTREQ, IC0–IC3 (in) | 5 | same |
 | Reset, load | RESET, NMI/LOAD (in) | 2 | RESET, NMI |
 | Power | +5 V (jumper to USB VBUS), +3.3 V aux out | 2 | Vcc |
-| Ground | pins 27 (by CLKOUT) and 40 | 2 | Vss |
+| Ground | pins 6 and 57 | 2 | Vss (pins 6 and 33) |
 | HOLDA | HOLDA (out) | 1 | HOLDA status code only |
-| Spare | pin 1 | 1 | — |
+| Spare | pin 60 | 1 | — |
 | **Total** | | **64** | |
 
 Not present (decisions 43, 34): XTAL1/CLKIN, XTAL2, /APP.
 
-**Two corrections to the earlier count** (found while writing this):
-- **HOLDA: status code and a dedicated pin** (user, 2026-12-10, final). On the 99000, hold acknowledge is only the HOLDA *bus status code* (§3.4.3): BST1–3 and R/W driven high, then floated, for external logic to latch; the module does the same. It also has a **HOLDA output pin** (pin 5, as on the 9900), driven for the whole hold, because the platform needs a steady signal to switch its address and control buffers inbound so the module can watch the bus (decision 45); a latched status code from lines that then float is a poor buffer-direction control.
-- **The 99000 bus is word-addressed.** A0–A14 carry a 15-bit word address; bytes are selected inside the processor (byte writes are read-modify-write). So a 24-bit (16 MB) physical byte space needs **23 word-address lines**, and the 990's 21-bit space 20. This frees one more pin for ground.
+- **HOLDA: status code and a dedicated pin** (user, 2026-12-10). On the 99000, hold acknowledge is only the HOLDA *bus status code* (§3.4.3): BST1–3 and R/W driven high, then floated, for external logic to latch; the module does the same. It also has a **HOLDA output pin**, driven for the whole hold, because the platform needs a steady signal to switch its address and control buffers inbound so the module can watch the bus (decision 45); a latched status code from lines that then float is a poor buffer-direction control.
+- **The 99000 bus is word-addressed.** A0–A14 carry a 15-bit word address; bytes are selected inside the processor (byte writes are read-modify-write). So a 24-bit (16 MB) physical byte space needs **23 word-address lines**, and the 990's 21-bit space 20.
 
-### Pin numbering: follows the TMS9900 64-pin layout (decision 44; assignment is a proposal)
+### Pin numbering: the 99105A's layout, demultiplexed (decision 72)
 
-The user decided the module should broadly keep the TMS9900's 64-pin DIP layout, which was arranged to minimise crosstalk. Rule used: every signal with a 9900 equivalent keeps the 9900's pin; the 9900's central ground pin (40) stays ground and a second ground sits next to CLKOUT; new signals go on the 9900's clock, no-connect and dedicated-CRU pins. 9900 pinout from the TMS9900 data manual, as tabulated on Thierry Nouspikel's TI-99/4A pages.
+The module's pinout follows the TMS99105A's 40-pin layout (DM Figure 31), with the multiplexed address/data bus split in two (decision 72, replacing decision 44's TMS9900 layout). The rule: the 99105A's control, interrupt, status, clock and power pins keep their order at the two top corners of the package (pins 1–15 and 55–64 here, 1–15 and 31–40 there). The 99105A's AD bus runs from pin 16 down the left side and up the right side to pin 31; here the data bus takes the left side from pin 16 and the address bus the right side, ending with A14 next to PSEL as on the 99105A (A14/D14 at 30, PSEL/D15 at 31). Pin 1 is at the top left; pins 32 and 33 are at the bottom.
 
-| Pin | TMS9900 | Module | | Pin | TMS9900 | Module |
+| Pin | Module | 99105A pin | | Pin | Module | 99105A pin |
 |---|---|---|---|---|---|---|
-| 1 | Vbb (−5 V) | spare (reserved, no connect) | | 33 | IC3 | IC3 |
-| 2 | Vcc | **+5 V** (jumper to USB VBUS) | | 34 | IC2 | IC2 |
-| 3 | WAIT | PSEL | | 35 | IC1 | IC1 |
-| 4 | LOAD* | NMI/LOAD | | 36 | IC0 | IC0 |
-| 5 | HOLDA | **HOLDA** (output, driven for the whole hold) | | 37 | nc | EA3 |
-| 6 | RESET* | RESET | | 38 | nc | EA4 |
-| 7 | IAQ | BST1 | | 39 | nc | EA5 |
-| 8 | PHI1 | BST2 | | 40 | Vss | GND |
-| 9 | PHI2 | BST3 | | 41–56 | D0–D15 | D0–D15 (D0 serial CRU in, D15 serial CRU out) |
-| 10–24 | A14 … A0 | A14 … A0 (low 15 word-address bits, same pins) | | 57 | nc | EA6 |
-| 25 | PHI4 | EA1 | | 58 | nc | EA7 |
-| 26 | Vss | EA8 | | 59 | Vcc | **+3.3 V aux out** |
-| 27 | Vdd (+12 V) | **GND** (next to CLKOUT) | | 60 | CRUCLK | ALATCH |
-| 28 | PHI3 | CLKOUT | | 61 | WE* | WE/IOCLK |
-| 29 | DBIN | RD (active low; DBIN was active high) | | 62 | READY | READY |
-| 30 | CRUOUT | R/W | | 63 | MEMEN* | MEM (low = memory, as MEMEN*) |
-| 31 | CRUIN | EA2 | | 64 | HOLD* | HOLD |
-| 32 | INTREQ* | INTREQ | | | | |
+| 1 | WE/IOCLK | 1 | | 64 | MEM | 40 |
+| 2 | RD | 2 | | 63 | BST1 | 39 |
+| 3 | RESET | 3 | | 62 | BST2 | 38 |
+| 4 | **HOLDA** (output, driven for the whole hold) | 4 (/APP, not present: decision 34) | | 61 | BST3 | 37 |
+| 5 | HOLD | 5 | | 60 | spare (reserved, no connect) | 36 (XTAL1/CLKIN) |
+| 6 | GND | 6 (Vss) | | 59 | **+3.3 V aux out** | 35 (XTAL2) |
+| 7 | READY | 7 | | 58 | CLKOUT | 34 |
+| 8 | INTREQ | 8 | | 57 | GND | 33 (Vss) |
+| 9 | NMI/LOAD | 9 | | 56 | ALATCH | 32 |
+| 10 | IC0 | 10 | | 55 | PSEL | 31 (PSEL/D15/OUT) |
+| 11 | IC1 | 11 | | 54 | A14 (word-address LSB) | 30 (A14/D14) |
+| 12 | IC2 | 12 | | 53–41 | A13 … A1 | 29–17 |
+| 13 | IC3 | 13 | | 40 | A0 | 16 (A0/D0/IN) |
+| 14 | R/W | 14 | | 39 | EA1 | — |
+| 15 | **+5 V** (jumper to USB VBUS) | 15 (Vcc) | | 38–34 | EA2 … EA6 | — |
+| 16–31 | D0 … D15 (D0 serial CRU in, D15 serial CRU out) | 16–31 (AD0 … PSEL/D15) | | 33 | EA7 | — |
+| 32 | EA8 (address MSB) | — | | | | |
 
-- **EA1–EA8** (pins 25, 31, 37, 38, 39, 57, 58, 26) are the address extension above A0 (EA1 is the next bit up, EA8 the most significant), making 23 word-address lines (16 MB). A build using only the 990's 2 MB space drives EA6–EA8 low.
-- A 64K platform wires D0–D15, A0–A14, MEMEN-style MEM, WE, READY, HOLD, the interrupt pins, LOAD and RESET exactly where a 9900 board did; only the strobe sense changes (RD active low instead of DBIN active high), and CRU data moves from 9900 pins 30–31 to D0/D15 (99000 style).
-- **Options:**
-  - HOLDA pin at 5, its 9900 position (decided, see below).
-  - **Two ground pins** (user, 2026-12-10): pin 27, next to CLKOUT at 28, and pin 40, the 9900's central Vss. EA8 moves to pin 26; pin 1 is a spare, kept for later use.
-  - Dedicated CRUIN/CRUOUT at 31/30 as on the 9900 would cost two pins (R/W and EA2 would need new homes); not proposed, since the 99000 carries CRU data on D0/D15.
-- **Not socket-compatible with a TMS9900:** the supplies differ (pin 1 was −5 V, 27 was +12 V, 59 was +5 V in), so a 9900 board must never be powered with the module in its socket.
+- **Address lines** run in one sequence around the bottom of the package: EA8 (pin 32, the most significant), EA7 (33) up to EA1 (39), then A0 (40) up to A14 (54). EA1 is the next bit above A0. A build using only the 990's 2 MB space drives EA6–EA8 low.
+- **Data lines** D0–D15 are on pins 16–31, the pins of the 99105A's AD0–AD4 and the left half of its bus; D0 keeps the 99105A's AD0 pin (16).
+- **Serial CRU data** stays where the 99105A carries it: input on D0, output on D15 (A0/D0/IN and PSEL/D15/OUT there). PSEL has its own pin, as the address phase no longer shares D15.
+- **Power and ground** keep the 99105A's pins: +5 V at 15 (Vcc), ground at 6 and 57 (the 99105A's Vss at 6 and 33, the second next to CLKOUT). The pins freed by the missing clock inputs carry the +3.3 V aux output (59, XTAL2's place) and a spare (60, XTAL1/CLKIN's place, where a clock input could go if a later build wants one). /APP's pin carries HOLDA, next to HOLD.
+- **A 99105A platform** maps pin for pin on the control side: a board's control, interrupt and status wiring keeps its order. The bus side differs, since the platform no longer needs address latches: it takes A0–A14 and D0–D15 from separate pins, and ALATCH remains for latching the status lines or for 99000 hardware that expects it.
+- **Not socket-compatible:** a 99105A socket has 40 pins, and in a TMS9900 socket the 9900's supplies would land on signal pins (−5 V on pin 1, WE/IOCLK here; +12 V on pin 27, D11 here), so a 9900 board must never be powered with the module in its socket.
 
 ## 2. Address lines
 
@@ -152,7 +149,7 @@ Because the module's outputs are registered on core-clock edges, its own skew is
 - HOLD is sampled once per CLKOUT period (Fig. 15 note 1). Proposal: treat it as asynchronous and synchronise it in the module; the extra latency only delays the start of a hold.
 - Granted only between external transactions, never inside a cycle held by READY, and never inside an MPILCK interlock (decision 46).
 - **What the 99000 does (Fig. 15):** the current cycle finishes; in the first hold state BST1–3 and R/W are driven high (the HOLDA code, with MEM high) and then floated; MEM, RD and WE are driven high and then floated; the data bus is floated as is; **ALATCH is driven high late in that first hold state and then floated**. From then on, pull-ups hold every control and status line high, so the bus keeps showing the HOLDA code, and ALATCH is left high, keeping any shared address latches open for the new master. When HOLD is sampled inactive, all outputs become active again at the start of the next state (Fig. 15 note 4).
-- **What the module adds:** the **HOLDA pin** (pin 5) as a steady direction control for the platform's buffers (decision 45).
+- **What the module adds:** the **HOLDA pin** (pin 4) as a steady direction control for the platform's buffers (decision 45).
 - **Order (rule: the FPGA's lines always switch first,** user, 2026-12-10, so the external buffers never drive a line the FPGA still drives):
   - **Entering hold:** first hold state as on the 99000 (above). All the FPGA's address, data, status and control outputs, ALATCH included, are floated by the end of that state. **The HOLDA pin then asserts on the CLKOUT rising edge in the following state** (proposal), at least one quarter-state after the last FPGA output has floated. The user's earlier description had HOLDA asserting as ALATCH falls on the CLKOUT rising edge; Fig. 15 shows ALATCH rising and then floating in the hold state rather than falling, so the edge above is the proposal that keeps the FPGA-first rule. To confirm.
   - **Leaving hold:** the HOLDA pin deasserts first, on a CLKOUT rising edge, turning the platform's buffers back outward; the FPGA re-enables its outputs at least one CLKOUT period later (proposal; could be a setting for slow buffers), at the start of a state.
@@ -191,7 +188,7 @@ Not implemented (decision 34, no /APP). On the 99000: on a MID opcode the proces
 
 Possible reuse (ideas only, not proposals yet):
 - **Debug unit as an internal attached processor:** halting the core by this protocol leaves the context in memory where the debugger (or the laptop front panel over USB) can read and change it, then resume. The same handshake, entirely inside the FPGA.
-- **Spare pin 1 as an external breakpoint/halt request,** in the spirit of /APP's breakpoint use, for platform debug hardware.
+- **Spare pin 60 as an external breakpoint/halt request,** in the spirit of /APP's breakpoint use, for platform debug hardware.
 
 ## 4a. Sidecar SRAM (decision 49)
 
