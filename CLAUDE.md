@@ -8,7 +8,7 @@ This repo was exported on 2026-12-11 from the claude.ai Project "TMS99105A in a 
 
 | Path | What |
 |---|---|
-| `docs/design-decision-log.md` | **Read first.** Numbered user decisions (1–75), Claude's unconfirmed proposals, superseded items, open questions. Decisions win over every other doc. |
+| `docs/design-decision-log.md` | **Read first.** Numbered user decisions (1–76), Claude's unconfirmed proposals, superseded items, open questions. Decisions win over every other doc. |
 | `docs/rtl1-core-spec.md` | **Current work item:** specification for the first RTL (990/10A personality, 990 segment mapper, V6 Unix target, Icarus Verilog). Milestones M1–M4 and order of work in §1 and §14. |
 | `docs/tomorrow.md` | Deferred items. Park things here rather than raising them now. |
 | `docs/external-bus.md` | 64-pin module pinout, bus semantics and timing (99000 rules, non-multiplexed), HOLD/snoop, sidecar SRAM |

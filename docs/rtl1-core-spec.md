@@ -1543,3 +1543,11 @@ Claude's design, to cut the multiple-precision engine for the T20. AM, SM, ANDM,
 - Regression: check, core, core-waits, rtl-tests, rtl-nofpu, vl, vl-tests and top-bios12 pass.
 - **Efinity (T20):** x12 19,351 LUT4 + 1,641 ADD = 20,992 LEs (106 %); x12nf 15,868 + 1,276 = 17,144 (87 %).
 - **Vivado (x12, 80 MHz):** 11,683 LUTs (13,100 before), 4,648 FFs, slack +0.538 ns; core 8,666 LUTs.
+- **Vivado (80 MHz, after §17.36):** x12nf 9,915 LUTs, 4,106 FFs, 3 RAM tiles, slack +0.877 ns; core 6,900 LUTs. V6 on the 990/12 boots on the board from this build, and it is the build in the configuration flash (decision 76).
+
+### 17.37 BDC one digit per clock
+
+Claude's design, for the T20. BDC's double dabble used to add 3 to each of the 39 digits of `mbcd` in parallel for every source bit. Now each source bit takes 39 digit steps (counter `mk`, cleared in `S_MOP`): the low digit gets its add-3, its bits 2–0 with the carry from the digit below (the source bit for the first step) rotate in at the top, and its bit 3 (`mcy`) carries to the next step. After 39 steps the digits are back in place, shifted left by one bit. A 16-byte field takes about 5,000 clocks (decision 68; decision 47).
+
+- Tests: `t_12bdc`, `t_12mw`, `t_12mp` match sim990; `t_x12dif`, `t_99dec` pass. With the digit carry dropped, `t_12bdc` differs.
+- **Efinity (T20):** x12 19,066 LUT4 + 1,639 ADD = 20,705 LEs; x12nf 15,780 + 1,278 = 17,058.

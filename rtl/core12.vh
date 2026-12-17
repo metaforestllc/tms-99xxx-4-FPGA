@@ -387,6 +387,7 @@
                 mval   <= 8'd0;
                 mfound <= 1'b0;
                 mcy    <= m_inv;                            // word step: SM, BDC carry in
+                mk     <= 6'd0;                             // BDC: digit step
                 mnz    <= 1'b0;
                 mgt    <= 1'b0;
                 case (x12op)
@@ -513,9 +514,15 @@
                             mk    <= 6'd0;
                             state <= S_BD2;
                         end else begin
-                            mbcd <= {mbcd_a3[154:0], mba[127]};
-                            mba  <= {mba[126:0], 1'b0};
-                            mcnt <= mcnt + 8'd1;
+                            // a source bit: 39 digit steps, low digit first
+                            mbcd <= {mbd_a3[2:0], mbd_cin, mbcd[155:4]};
+                            mcy  <= mbd_a3[3];
+                            if (mk == 6'd38) begin
+                                mk   <= 6'd0;
+                                mba  <= {mba[126:0], 1'b0};
+                                mcnt <= mcnt + 8'd1;
+                            end else
+                                mk <= mk + 6'd1;
                         end
                     end
                     X_DBC: begin

@@ -710,21 +710,18 @@ module core #(
     wire         mfld  = (x12op == X_IOF) || (x12op == X_INSF) || (x12op == X_XV) || (x12op == X_XF);
 
     // BDC double dabble: add 3 to each digit of 5 or more before a shift.
-    function [155:0] dd_add3;
-        input [155:0] b;
-        integer k;
-        begin
-            for (k = 0; k < 39; k = k + 1)
-                dd_add3[4*k +: 4] = (b[4*k +: 4] >= 4'd5) ? b[4*k +: 4] + 4'd3 : b[4*k +: 4];
-        end
-    endfunction
 
     // DBC: the accumulator times ten plus a digit.
     wire [7:0]   mdr_ch = madr[0] ? mdr[7:0] : mdr[15:8];
     wire [127:0] m_dec  = {mbb[124:0], 3'b000} + {mbb[126:0], 1'b0} + {124'd0, mdr_ch[3:0]};
     // bit 155 is never set: 2^128 - 1 has 39 digits, the first a 3
     /* verilator lint_off UNUSEDSIGNAL */
-    wire [155:0] mbcd_a3 = dd_add3(mbcd);
+    // BDC, one digit per clock (spec §17.37): the low digit plus 3 if it is
+    // 5 or more; its bits 2-0 and the carry from the digit below make the
+    // digit that rotates in at the top, and its bit 3 carries to the next.
+    wire [3:0]   mbd_lo  = mbcd[3:0];
+    wire [3:0]   mbd_a3  = (mbd_lo >= 4'd5) ? mbd_lo + 4'd3 : mbd_lo;
+    wire         mbd_cin = (mk == 6'd0) ? mba[127] : mcy;
     /* verilator lint_on UNUSEDSIGNAL */
     wire [15:0]  mbd_adr = mda + {11'b0, mi};               // BDC: the next character
 
