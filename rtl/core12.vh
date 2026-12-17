@@ -266,6 +266,50 @@
             end
             S_MFIN: m_store(1'b1, S_END);                   // SWPM: the second field
 
+            // Word step (spec §17.36): the low words of mba and mbb, then rotate
+            // both right by a word (BDC: the result goes to mba, else to mbb).
+            // The eighth step has the top words: the status.
+            S_MW: begin
+                mcy  <= mw_s[16];
+                mnz  <= mw_nz;
+                mgt  <= mw_gt;
+                mcnt <= mcnt + 8'd1;
+                if (x12op == X_BDC)
+                    mba <= {mw_r, mba[127:16]};
+                else begin
+                    mba <= {mw_a, mba[127:16]};
+                    mbb <= {mw_r, mbb[127:16]};
+                end
+                if (mcnt[2:0] == 3'd7) begin
+                    case (x12op)
+                        X_AM: st[15:11] <= {mw_nz, mw_nz && !mw_r[15], !mw_nz, mw_s[16],
+                                            (mw_a[15] == mw_b[15]) && (mw_r[15] != mw_b[15])};
+                        X_SM: st[15:11] <= {mw_nz, mw_nz && !mw_r[15], !mw_nz, mw_s[16],
+                                            (mw_a[15] != mw_b[15]) && (mw_r[15] != mw_b[15])};
+                        X_ANDM, X_ORM, X_XORM:
+                              st[15:13] <= {mw_nz, mw_nz && !mw_r[15], !mw_nz};
+                        // the new source (old destination) against the new destination
+                        X_SWPM: st[15:13] <= {mw_gt, mw_gts, !mw_nz};
+                        default: ;
+                    endcase
+                    state <= S_MW2;
+                end
+            end
+            S_MW2: begin
+                mcnt <= 8'd0;
+                case (x12op)
+                    X_SWPM: begin
+                        mba <= mbb;
+                        mbb <= mba;
+                        m_store(1'b0, S_MFIN);
+                    end
+                    X_BDC, X_DBC:
+                        state <= S_MSER;
+                    default:
+                        m_store(1'b1, S_END);
+                endcase
+            end
+
             // Floating point (spec §6.8). Format 6: the operand's address
             // is in ea (aligned to a word, as sim990 reads it); load the
             // operand into mba, then the FPA into mbb.
@@ -342,6 +386,9 @@
                 mcnt   <= 8'd0;
                 mval   <= 8'd0;
                 mfound <= 1'b0;
+                mcy    <= m_inv;                            // word step: SM, BDC carry in
+                mnz    <= 1'b0;
+                mgt    <= 1'b0;
                 case (x12op)
                     X_CR: begin                             // the FPU: DA - SA
                         fp_start <= 1'b1;
@@ -351,33 +398,8 @@
                         mbb[127:64] <= {32'd0, mbb[127:96]};
                         state       <= S_MM1;
                     end
-                    X_AM: begin
-                        mbb        <= m_sum[127:0];
-                        st[15:11]  <= {cmpz(m_sum[127:0]), m_sum[128],
-                                       (mba[127] == mbb[127]) && (m_sum[127] != mbb[127])};
-                        m_store(1'b1, S_END);
-                    end
-                    X_SM: begin                             // C: no borrow
-                        mbb        <= m_sum[127:0];
-                        st[15:11]  <= {cmpz(m_sum[127:0]), m_sum[128],
-                                       (mba[127] != mbb[127]) && (m_sum[127] != mbb[127])};
-                        m_store(1'b1, S_END);
-                    end
-                    X_ANDM, X_ORM, X_XORM: begin
-                        mbb       <= (x12op == X_ANDM) ? (mbb & mba) :
-                                     (x12op == X_ORM)  ? (mbb | mba) : (mbb ^ mba);
-                        st[15:13] <= cmpz((x12op == X_ANDM) ? (mbb & mba) :
-                                          (x12op == X_ORM)  ? (mbb | mba) : (mbb ^ mba));
-                        m_store(1'b1, S_END);
-                    end
-                    X_SWPM: begin
-                        // the new source (old destination) against the new destination
-                        st[15:13] <= {mbb > mba, {~mbb[127], mbb[126:0]} > {~mba[127], mba[126:0]},
-                                      mbb == mba};
-                        mba <= mbb;
-                        mbb <= mba;
-                        m_store(1'b0, S_MFIN);
-                    end
+                    X_AM, X_SM, X_ANDM, X_ORM, X_XORM, X_SWPM:
+                        state <= S_MW;                      // word steps, then S_MW2
                     X_EP: begin
                         mcnt  <= {3'b0, mdn - msn};         // bytes of sign extension
                         state <= S_MSER;
@@ -388,10 +410,9 @@
                     end
                     X_BDC: begin
                         st[15:13] <= cmpz(mba);
-                        mfound    <= mba[127];              // negative
-                        if (mba[127]) mba <= m_sum[127:0];         // left-aligned, so the
-                        mbcd      <= 156'd0;                // magnitude is too
-                        state     <= S_MSER;
+                        mfound    <= mba[127];              // negative: the magnitude
+                        mbcd      <= 156'd0;                // (left-aligned, so it is
+                        state     <= mba[127] ? S_MW : S_MSER;  // too) by word steps
                     end
                     default: begin                          // serial: SLAM SRAM CNTO LTO RTO NRM
                         if (x12op == X_SLAM || x12op == X_SRAM)
@@ -591,10 +612,11 @@
                 mk    <= mk + 6'd1;
                 state <= S_DB1;
             end
-            S_DB3: begin
-                if (mfound) mbb <= m_sum[127:0];
+            S_DB3: begin                                    // negative: 0 - mbb by word steps
                 mcnt  <= 8'd0;
-                state <= S_MSER;
+                mcy   <= 1'b1;
+                mnz   <= 1'b0;
+                state <= mfound ? S_MW : S_MSER;
             end
 
             // ---------------- strings (format 12) ----------------

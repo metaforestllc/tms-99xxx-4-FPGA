@@ -162,7 +162,8 @@ module core #(
         S_SGP   = 8'd127,                   // registers the stack check before S_SGO
         // 990/12 floating point
         S_FP1   = 8'd128, S_FP2  = 8'd129, S_FP3  = 8'd130, S_FP4  = 8'd131,
-        S_CR1   = 8'd132, S_MM1  = 8'd133, S_PIO1  = 8'd134, S_PIO2 = 8'd135;
+        S_CR1   = 8'd132, S_MM1  = 8'd133, S_PIO1  = 8'd134, S_PIO2 = 8'd135,
+        S_MW    = 8'd136, S_MW2  = 8'd137;
 
     // Instruction classes
     localparam [4:0]
@@ -245,6 +246,7 @@ module core #(
     reg [155:0] mbcd;                   // BDC: 39 decimal digits, units in 3:0
     reg [5:0]   mk;                     // BDC, DBC: character count
     reg         mfound;
+    reg         mcy, mnz, mgt;          // word step: carry, a word not 0 (SWPM: differs), unsigned >
 
     // string engine (format 12)
     reg [15:0]  sn;                     // data bytes (a tagged string's tag not counted)
@@ -679,13 +681,25 @@ module core #(
                            : !(slim <= stos && !s_up[16] && s_up[15:0] <= sbot);
     wire         mpair = !madr[0] && (mi + 5'd1 < mn);      // a whole word of the field
     wire [15:0]  mtop  = msel ? mbb[127:112] : mba[127:112];
-    // One add/subtract unit for AM (mbb + mba), SM (mbb - mba; the carry out
-    // is C, no borrow), and the negations of BDC (0 - mba) and DBC (0 - mbb).
-    wire         m_ng  = (x12op == X_BDC) || (x12op == X_DBC);
-    wire         m_inv = m_ng || (x12op == X_SM);
-    wire [127:0] m_x   = m_ng ? 128'd0 : mbb;
-    wire [127:0] m_y   = ((x12op == X_DBC) ? mbb : mba) ^ {128{m_inv}};
-    wire [128:0] m_sum = {1'b0, m_x} + {1'b0, m_y} + {128'd0, m_inv};
+    // The word step (S_MW, spec §17.36): one 16-bit word of AM (mbb + mba),
+    // SM (mbb - mba; the carry out is C, no borrow), ANDM ORM XORM, SWPM's
+    // comparison, or a negation (BDC: 0 - mba, DBC: 0 - mbb), from the
+    // least significant word. Eight steps; mba and mbb rotate right by a
+    // word each step, so the top word comes last and gives the signs.
+    wire         m_ng   = (x12op == X_BDC) || (x12op == X_DBC);
+    wire         m_inv  = m_ng || (x12op == X_SM);
+    wire [15:0]  mw_a   = mba[15:0];
+    wire [15:0]  mw_b   = mbb[15:0];
+    wire [15:0]  mw_x   = m_ng ? 16'h0000 : mw_b;
+    wire [15:0]  mw_y   = ((x12op == X_DBC) ? mw_b : mw_a) ^ {16{m_inv}};
+    wire [16:0]  mw_s   = {1'b0, mw_x} + {1'b0, mw_y} + {16'd0, mcy};
+    wire [15:0]  mw_r   = (x12op == X_ANDM) ? (mw_b & mw_a) :
+                          (x12op == X_ORM)  ? (mw_b | mw_a) :
+                          (x12op == X_XORM) ? (mw_b ^ mw_a) :
+                          (x12op == X_SWPM) ? mw_b : mw_s[15:0];
+    wire         mw_nz  = mnz || ((x12op == X_SWPM) ? (mw_a != mw_b) : (mw_r != 16'h0000));
+    wire         mw_gt  = (mw_b > mw_a) || ((mw_b == mw_a) && mgt);
+    wire         mw_gts = ({~mw_b[15], mw_b[14:0]} > {~mw_a[15], mw_a[14:0]}) || ((mw_b == mw_a) && mgt);
     // MM step: the high half plus the multiplicand if the multiplier's bit is 1
     wire [32:0]  mm_sum = {1'b0, mbb[127:96]} + (mbb[64] ? {1'b0, mba[127:96]} : 33'd0);
     wire [127:0] mlsb  = mmask & ~(mmask << 1);             // the source field's last bit
@@ -1042,6 +1056,7 @@ module core #(
             ms_reg <= 1'b0; ms_m2 <= 1'b0; md_reg <= 1'b0; md_m2 <= 1'b0;
             msn <= 5'd1; mdn <= 5'd1; msc <= 4'd0; mi <= 5'd0; msel <= 1'b0;
             mnext <= S_END; mcnt <= 8'd0; mval <= 8'd0; mfound <= 1'b0;
+            mcy <= 1'b0; mnz <= 1'b0; mgt <= 1'b0;
             mw <= 5'd1; mfs <= 16'h0000; mbcd <= 156'd0; mk <= 6'd0;
             sn <= 16'h0000; stg <= 1'b0; sck0 <= 16'hFFFF; sj <= 16'h0000; sj0 <= 16'h0000;
             ssa <= 16'h0000; sda <= 16'h0000; stos <= 16'h0000; slim <= 16'h0000;

@@ -1532,3 +1532,14 @@ Asked for by the user, for a T20 image; the design is Claude's. Parameter `FPU` 
 - Everything else is as with the FPU. The V6 990/12 kernel and its C compiler use no floating point.
 - Builds: `board/cmoda7/build.sh <MHZ> x12nf`; `tools/efx_synth.sh <dir> x12nf`. Tests: `make rtl-nofpu` runs `sw/rtl/nofpu/t_nofp12.asm` (990/12) and `t_nofp99.asm` (99115A) on `tb_core` with `FPU = 0`; on the FPU build both fail, as they should. `make lint` covers `FPU = 0`.
 - **Efinity (T20):** x12nf needs at least 18,211 LEs (92 %), against 21,552 for x12 with the FPU.
+- **Vivado (Cmod A7, 80 MHz, before §17.36):** x12nf 10,652 LUTs, 4,109 FFs, 3 RAM tiles, slack +0.063 ns; core 7,611 LUTs. On the board, V6 on the 990/12 (personality 1, set in BIOS setup without saving) boots and passes login, ls, date, cc, make, romans, ps and sync.
+
+### 17.36 Multiple-precision word step
+
+Claude's design, to cut the multiple-precision engine for the T20. AM, SM, ANDM, ORM, XORM, SWPM's comparison, and the BDC (0 - source) and DBC (0 - destination) negations run as eight 16-bit steps (state `S_MW`, then `S_MW2`) from the least significant word, with `mba` and `mbb` rotating right by a word each step. The step keeps a carry (`mcy`, set to 1 at the start for SM and the negations), whether any result word is non-zero (`mnz`; for SWPM, whether any word differs) and an unsigned greater-than (`mgt`). The eighth step has the top words and sets the status: L> from `mnz`, A> from `mnz` and the result's sign, EQ from `!mnz`; C and OV for AM and SM from the top word; SWPM's L> from `mgt` and A> from a signed comparison of the top words. Fields are left-aligned in the 128-bit registers, so the words below a short field are zero and do not change the result.
+
+- The 128-bit adder, logic operations, comparisons and zero tests are gone. Each instruction takes 8 more clocks (decision 68: function first; decision 47: timing is not cycle-exact).
+- Test: `sw/core/t_12mw.asm` (sim990-compared): carries and borrows through 16-byte fields, odd-address fields that cross words, overflow, zero results and results non-zero only in the low word, SWPM unsigned against signed, equal 16-byte fields. Mutations (no carry between words; SWPM's running comparison ignored) make it differ.
+- Regression: check, core, core-waits, rtl-tests, rtl-nofpu, vl, vl-tests and top-bios12 pass.
+- **Efinity (T20):** x12 19,351 LUT4 + 1,641 ADD = 20,992 LEs (106 %); x12nf 15,868 + 1,276 = 17,144 (87 %).
+- **Vivado (x12, 80 MHz):** 11,683 LUTs (13,100 before), 4,648 FFs, slack +0.538 ns; core 8,666 LUTs.
