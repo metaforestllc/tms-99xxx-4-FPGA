@@ -27,6 +27,7 @@ WP >0080) and is checked there:
             sw/board/hello99ms.asm, with a Macrostore section the BIOS sends
             through the load port (decision 78); its MID opcode runs there
   x99mf     the same image from the configuration flash
+  x99b      x99m from a block volume (decision 80): the image from block 0 on
   x99n      a 99115A entry from an SD card with no boot image: refused,
             nothing else to boot
 Scenarios that don't reach boot10a give their own end (stop kind, PC, WP;
@@ -72,16 +73,18 @@ def build():
         open(img, "wb").write(data[:2 * n])
 
 
-def disk_with(path, image):
-    """A DS31 disk image (sim/mkdisk.py) with IMAGE from sector 0 on."""
+def disk_with(path, image, model="DS31"):
+    """A disk image of MODEL (sim/mkdisk.py; BLK: a block volume, decision 80)
+    with IMAGE from sector or block 0 on."""
     import mkdisk
-    mkdisk.make("DS31", path)
+    mkdisk.make(model, path)
     d = bytearray(open(path, "rb").read())
     ovh = int.from_bytes(d[8:12], "big") >> 8      # header bytes 8-11: overhead << 8 | spt
+    slen = int.from_bytes(d[12:16], "big")
     image = bytes(image) if image else b""
-    for k in range(0, len(image), 288):
-        part = image[k:k + 288]
-        o = 16 + (k // 288) * (288 + ovh)
+    for k in range(0, len(image), slen):
+        part = image[k:k + slen]
+        o = 16 + (k // slen) * (slen + ovh)
         d[o:o + len(part)] = part
     open(path, "wb").write(d)
 
@@ -143,6 +146,11 @@ SCEN = {
         want=[" 1: 99115A   from flash image, MID 1", "Boot 1: 99115A   from the flash image",
               "Macrostore OK"],
         err="0000", s99=(4, 1), end=("IDLE", None, "3000")),
+    "x99b": dict(
+        conin=b" 141\r10B", flash=None, disk="hello99ms", image="hello99ms", model="BLK",
+        want=[" 1: 99115A   from SD card, MID 1", "Boot 1: 99115A   from the SD card",
+              "Macrostore OK"],
+        err="0000", s99=(4, 1), end=("IDLE", None, "3000")),
     "x99n": dict(
         conin=b" 141\r00B", flash=None, disk="plain", stopstr="Nothing to boot",
         want=["Boot 1: 99115A   from the SD card", "   no boot image", "Nothing to boot"],
@@ -177,7 +185,7 @@ def run(name, sim):
         args.append("+flash=" + f)
     if sc.get("disk"):
         f = os.path.join(d, "disk.dsk")
-        disk_with(f, img if sc["disk"] != "plain" else None)
+        disk_with(f, img if sc["disk"] != "plain" else None, sc.get("model", "DS31"))
         args.append("+disk=" + f)
     if sc.get("stopstr"):
         args.append("+stopstr=" + sc["stopstr"])
@@ -220,7 +228,7 @@ def main():
     sim = os.path.join(HERE, "build", "vl", "tb_core") if vl else os.path.join(HERE, "build", "tb_core.vvp")
     build()
     with ThreadPoolExecutor(7) as ex:
-        res = list(ex.map(lambda n: run(n, sim), ["defaults", "setup", "page", "x99", "x99d", "x99f", "x99m", "x99mf", "x99n"]))
+        res = list(ex.map(lambda n: run(n, sim), ["defaults", "setup", "page", "x99", "x99d", "x99f", "x99m", "x99mf", "x99b", "x99n"]))
     res.append(run("saved", sim))                  # needs setup's flash
     fails = 0
     for name, bad in res:

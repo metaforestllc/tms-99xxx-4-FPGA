@@ -28,7 +28,8 @@
 //
 // Checks, counted in `violations`: clock above 400 kHz before the card has
 // its RCA or above 25 MHz after; command CRC7 or end bit wrong; a written
-// block whose bytes 288-511 are not zero (decision 52); a command started
+// block whose bytes 288-511 are not zero (decision 52; not on a block
+// volume, blkvol set by the test, decision 80); a command started
 // while the card sends a response or data, or is busy; DAT0 driven by the
 // host during busy; X on a line the card samples. Counters: reads, writes,
 // cmd0s (starts of the card).
@@ -52,6 +53,7 @@ module sdcard4 #(
 
     reg [7:0] mem [0:NBLK*512-1];
     integer ncr, nac, busy_clks, sel_busy, init_loops, bad_rd, bad_wr, bad_cmd;
+    reg     blkvol;                     // a block volume (decision 80): bytes 288-511 are data, set by the test
     integer violations, reads, writes, cmd0s;
 
     // card state
@@ -88,7 +90,7 @@ module sdcard4 #(
                 mem[n * 512 + i] = (i >= 288) ? 8'hEE : (i % 2 == 0) ? n[7:0] : (i / 2);
         ncr = 2; nac = 4; busy_clks = 6; sel_busy = 3; init_loops = 3;
         bad_rd = -1; bad_wr = -1; bad_cmd = -1;
-        violations = 0; reads = 0; writes = 0; cmd0s = 0;
+        violations = 0; reads = 0; writes = 0; blkvol = 0; cmd0s = 0;
         cst = C_IDLE; acmd_left = 0; app = 0; ill = 0; w4 = 0; rca = 16'h0000;
         last_rise = 0; csh = 0; cbits = 0;
         cqn = 0; cqi = 0; cdly = 0; dqn = 0; dqi = 0; ddly = 0;
@@ -410,7 +412,7 @@ module sdcard4 #(
                 if (!wok) bad("write data CRC16 or end bit wrong");
                 nz = 0;
                 for (wk = 288; wk < 512; wk = wk + 1) if (wbuf[wk] != 8'h00) nz = 1;
-                if (nz) bad("written bytes 288-511 not zero");
+                if (nz && !blkvol) bad("written bytes 288-511 not zero");
                 dqn = 0; dqi = 0; ddly = 2;
                 if (!wok || wlba == bad_wr) begin
                     dpush(4'h1, 4'h0); dpush(4'h1, 4'h1); dpush(4'h1, 4'h0); dpush(4'h1, 4'h1);

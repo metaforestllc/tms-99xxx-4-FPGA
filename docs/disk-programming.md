@@ -9,6 +9,8 @@ Who decided what: the controller's placement on the CRU under the 99115A is the 
 - A register-compatible model of the TI TILINE disk controller (the DS-series moving-head disks) as used by the 990's boot ROMs, V6 Unix and DX10, following sim990 3.6.0's `simdsk.c` where the specification doesn't say otherwise.
 - One unit, unit 0. Its storage is an SD card (on the Cmod A7 board) or, in simulation, a sim990 disk image. The geometry (cylinders, heads, sectors per track) comes with the volume.
 - Sectors are 288 bytes (144 words). Sectors are addressed by cylinder, head and sector; the flat sector number is (cylinder × heads + head) × sectors per track + sector.
+- **That is a legacy requirement (decision 80).** The 990 software (V6 Unix, the 990 boot ROMs and `boot10a`, DX10 and the other TI systems) was written for the TI disks: 288-byte sectors, cylinder-head-sector addresses, the geometry read with store registers, and the end-of-cylinder and sector-out-of-range status. Their disk images (sim990's format) are laid out the same way. A volume made from such an image is a **legacy volume**, and the controller treats it exactly as TI's did.
+- **The 99115A has a simpler mode, the block volume** (decision 80): a volume whose header gives 512-byte sectors. The controller then takes a 32-bit block number in W2:W3 and moves whole 512-byte blocks, with no geometry. Section 9 describes it. 99115A software should use block volumes.
 - Data moves by DMA to and from **physical** memory, one word at a time, while the CPU keeps running.
 - When a command ends it can raise an interrupt, on level 13 unless the device map says otherwise.
 
@@ -197,7 +199,7 @@ Under code 4 the BIOS loads the boot entry's device into RAM before the restart 
 
 | Device | What the BIOS does |
 |---|---|
-| 1, SD card | reads the boot image from sector 0 on (cylinder 0, head 0, sector 0, then the flat order) by DMA |
+| 1, SD card | reads the boot image from sector 0 on (cylinder 0, head 0, sector 0, then the flat order) by DMA; from block 0 on, 512 bytes a block, on a block volume (section 9) |
 | 2, flash image | reads the boot image from the configuration flash at >3C0000 |
 | 3, boot ROM | copies the resident boot ROM's 512 words to RAM >FC00 (with their own LOAD vector) |
 
@@ -224,4 +226,44 @@ The BIOS puts the WP and PC at >FFFC and >FFFE, so the restart enters the image 
 
 `sw/board/hello99.asm` is a small example: it loads at >2000, prints a line on the console and stops. The BIOS tests in `sim/bios_rtl.py` boot it from a disk image (`x99d`) and from the flash model (`x99f`); `x99m` and `x99mf` do the same with `sw/board/hello99ms.asm`, whose Macrostore section supplies the routine for a MID opcode it runs.
 
-To put an image on a card, write it into a sim990 disk image file from sector 0 on (sector *n* is at byte 16 + *n* × (288 + overhead)) and copy that to the card with `tools/sdimg.py`. Writing an image into the board's configuration flash has no tool yet.
+To put an image on a card, write it into a sim990 disk image file from sector 0 on (sector *n* is at byte 16 + *n* × (288 + overhead); on a block volume, block *n* at byte 16 + *n* × 512) and copy that to the card with `tools/sdimg.py`. Writing an image into the board's configuration flash has no tool yet.
+
+## 9. Block volumes (decision 80)
+
+A block volume is a volume whose header (the first block of the volume on the card, decision 53) gives 512 as the sector length. The controller works the same as for a legacy volume except:
+
+| Register | On a block volume |
+|---|---|
+| W1 | the command and transfer inhibit as before; the head field is ignored |
+| W2 | block number, bits 31–16 |
+| W3 | block number, bits 15–0 |
+| W4 | byte count, as before; a transfer longer than 512 bytes continues with the next block |
+
+- Each block moves whole, 256 words. A write whose count ends inside a block fills the rest of that block with zeros, as on a legacy volume.
+- There are no cylinder, head or sector checks, and W0 gets none of their bits. Reading or writing past the end of the card ends with W7 error and data error.
+- Seek and restore complete and set the attention bit. Store registers and read unformatted report 512-byte sectors.
+- Nothing selects the mode but the volume header: the same registers, in the same places (§2), on either kind of volume. The BIOS reads a 99115A boot image from block 0 on with the same commands as before (section 8).
+
+Reading 1024 bytes from block 40 into physical >012000 on the 99115A:
+
+```
+	LI	R12,>9F42	W1
+	LI	R0,>0200	read data
+	LDCR	R0,11		W1, R12 to W2
+	CLR	R0
+	LDCR	R0,11		W2: block number bits 31-16
+	LI	R0,40
+	LDCR	R0,11		W3: block number bits 15-0
+	LI	R0,1024
+	LDCR	R0,11		W4
+	LI	R0,>2000
+	LDCR	R0,11		W5: address bits 15-0
+	LI	R0,>0801
+	LDCR	R0,11		W6: unit 0, address bits 23-16 = >01
+	CLR	R0
+	LDCR	R0,0		W7: start, no interrupt
+WAIT	STCR	R0,0		W7
+	MOV	R0,R0
+	JGT	WAIT		idle (>8000) not yet set
+	JEQ	WAIT
+```

@@ -40,6 +40,7 @@ module tb_sdbus;
     wire [4:0]    gh [0:NC-1];
     wire [7:0]    gs [0:NC-1];
     wire [9:0]    go [0:NC-1];
+    wire [NC-1:0] gbk;
     integer       clash;
 
     genvar g;
@@ -66,7 +67,7 @@ module tb_sdbus;
         sdbus #(.SLOW_HALF(125), .FAST_HALF(FHP), .PWRUP_CLKS(100), .WIDE(WDP), .INIT_TRIES(50),
                 .NAC_SLOTS(2000), .BUSY_SLOTS(5000)) u_s (
             .clk(clk), .rst(rst), .base(BASE), .ready(rdy[g]), .failed(fail[g]), .card_hc(hc[g]),
-            .wide(wide[g]), .g_ok(gok[g]), .g_cyls(gc[g]), .g_heads(gh[g]), .g_spt(gs[g]), .g_ovh(go[g]),
+            .wide(wide[g]), .g_ok(gok[g]), .g_cyls(gc[g]), .g_heads(gh[g]), .g_spt(gs[g]), .g_ovh(go[g]), .g_blk(gbk[g]),
             .b_req(req[g]), .b_we(we), .b_lba(lba), .b_rvalid(rvalid[g]), .b_rdata(rd[g]),
             .b_rready(rready), .b_wvalid(wvalid), .b_wdata(wdata), .b_wready(wready[g]),
             .b_done(done[g]), .b_err(berr[g]),
@@ -77,8 +78,8 @@ module tb_sdbus;
             .dat_c(c_dat), .dat_coe(c_datoe));
     end endgenerate
 
-    reg [15:0] ref [0:4*NBLK*144-1];
-    reg [15:0] wbuf [0:143];
+    reg [15:0] ref [0:4*NBLK*256-1];
+    reg [15:0] wbuf [0:255];
     integer checks, errors, k, n, i, op, t, seed, wn, c0;
 
     task fail_msg;
@@ -141,6 +142,13 @@ module tb_sdbus;
         endcase
     endtask
 
+    // card BLKC holds a block volume: every request moves the whole block
+    localparam integer BLKC = 1;
+    function integer nwf;
+        input integer kk;
+        nwf = (kk == BLKC) ? 256 : 144;
+    endfunction
+
     reg [7:0] hb [0:23];
     task hdr;
         input integer kk, cyls, heads, spt, ovh, good;
@@ -150,7 +158,7 @@ module tb_sdbus;
             {hb[8], hb[9], hb[10], hb[11]}   = cyls;
             {hb[12], hb[13], hb[14], hb[15]} = heads;
             {hb[16], hb[17], hb[18], hb[19]} = (ovh << 8) | spt;
-            {hb[20], hb[21], hb[22], hb[23]} = 288;
+            {hb[20], hb[21], hb[22], hb[23]} = (kk == BLKC) ? 512 : 288;   // card BLKC: a block volume (decision 80)
             for (j = 0; j < 512; j = j + 1) setmem(kk, BASE * 512 + j, j < 24 ? hb[j] : 8'h00);
         end
     endtask
@@ -176,17 +184,17 @@ module tb_sdbus;
                 cyc = cyc + 1;
                 if (!write && rvalid[kk] && rready) begin
                     checks = checks + 1;
-                    if (!want_err && rd[kk] !== ref[(kk * NBLK + BASE + 1 + blk) * 144 + wn]) begin
+                    if (!want_err && rd[kk] !== ref[(kk * NBLK + BASE + 1 + blk) * 256 + wn]) begin
                         fail_msg("read data wrong");
                         $display("  word %0d: got %04X, expected %04X", wn, rd[kk],
-                                 ref[(kk * NBLK + BASE + 1 + blk) * 144 + wn]);
+                                 ref[(kk * NBLK + BASE + 1 + blk) * 256 + wn]);
                     end
                     wn = wn + 1;
                 end
                 if (write && wvalid && wready[kk]) begin
                     wn = wn + 1;
                     wvalid <= 1'b0;
-                end else if (write && !wvalid && wn < 144 && ($random(seed) & 3) != 0) begin
+                end else if (write && !wvalid && wn < nwf(kk) && ($random(seed) & 3) != 0) begin
                     wvalid <= 1'b1;
                     wdata  <= wbuf[wn];
                 end
@@ -196,9 +204,9 @@ module tb_sdbus;
             checks = checks + 1;
             if (!done[kk]) fail_msg("no b_done");
             else if (e != want_err) fail_msg(want_err ? "expected b_err" : "unexpected b_err");
-            else if (!want_err && wn != 144) fail_msg("not 144 words moved");
+            else if (!want_err && wn != nwf(kk)) fail_msg("not all the words moved");
             if (write && !e)
-                for (i = 0; i < 144; i = i + 1) ref[(kk * NBLK + BASE + 1 + blk) * 144 + i] = wbuf[i];
+                for (i = 0; i < nwf(kk); i = i + 1) ref[(kk * NBLK + BASE + 1 + blk) * 256 + i] = wbuf[i];
             req[kk] <= 1'b0;
             rready  <= 1'b0;
             wvalid  <= 1'b0;
@@ -231,10 +239,11 @@ module tb_sdbus;
         req = 0; we = 0; lba = 0; rready = 0; wvalid = 0; wdata = 0;
         for (k = 0; k < 4; k = k + 1)
             for (n = 0; n < NBLK; n = n + 1)
-                for (i = 0; i < 144; i = i + 1)
-                    ref[(k * NBLK + n) * 144 + i] = {n[7:0], i[7:0]};
+                for (i = 0; i < 256; i = i + 1)       // the card model's bytes 288-511 are >EE
+                    ref[(k * NBLK + n) * 256 + i] = (i < 144) ? {n[7:0], i[7:0]} : 16'hEEEE;
         hdr(0, 815, 5, 38, 0, 1);
         hdr(1, 408, 2, 20, 96, 1);
+        p[BLKC].u_c.blkvol = 1;
         hdr(2, 815, 5, 38, 0, 0);
         hdr(3, 815, 5, 38, 0, 1);
         repeat (5) @(posedge clk);
@@ -254,6 +263,8 @@ module tb_sdbus;
         if (hc[3:0] != 4'b1001) fail_msg("wrong addressing mode");
         if (wide[3:0] != 4'b0011) fail_msg("wrong bus width");
         if (gok[3:0] != 4'b1011) fail_msg("g_ok wrong");
+        checks = checks + 1;
+        if (gbk[1:0] != 2'b10) fail_msg("g_blk wrong");
         if (gc[0] != 815 || gh[0] != 5 || gs[0] != 38 || go[0] != 0 ||
             gc[1] != 408 || gh[1] != 2 || gs[1] != 20 || go[1] != 96) fail_msg("geometry wrong");
 
@@ -262,7 +273,7 @@ module tb_sdbus;
                 knobs(k);
                 n = $unsigned($random(seed)) % (NBLK - BASE - 1);
                 if ($random(seed) & 1) begin
-                    for (i = 0; i < 144; i = i + 1) wbuf[i] = $random(seed);
+                    for (i = 0; i < 256; i = i + 1) wbuf[i] = $random(seed);
                     block(k, 1'b1, n, 1'b0);
                 end else
                     block(k, 1'b0, n, 1'b0);
@@ -273,7 +284,7 @@ module tb_sdbus;
             block(k, 1'b0, 5, 1'b0);
             set_bad(k, BASE + 1 + 7, BASE + 1 + 8, BASE + 1 + 9);
             errblock(k, 1'b0, 7);                       // CRC16 wrong
-            for (i = 0; i < 144; i = i + 1) wbuf[i] = 16'hDEAD;
+            for (i = 0; i < 256; i = i + 1) wbuf[i] = 16'hDEAD;
             errblock(k, 1'b1, 8);                       // write rejected
             errblock(k, 1'b0, 9);                       // ADDRESS_ERROR
             set_bad(k, -1, -1, -1);

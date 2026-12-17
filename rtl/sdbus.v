@@ -17,7 +17,8 @@
 //
 // Block port: as sdspi.v (b_req ... b_done/b_err; card block base + 1 +
 // b_lba; 144 words of the 512-byte block, left byte first; bytes 288-511
-// written as zero, decision 52). A block goes through a 144-word buffer: a
+// written as zero, decision 52; all 256 words on a block volume, g_blk,
+// decision 80). A block goes through a 256-word buffer: a
 // read is delivered only after its CRC16 checked, a write is collected
 // before CMD24. Errors (no response, response CRC or index wrong, card
 // status error bits, no data, data CRC wrong, write not accepted, busy
@@ -55,6 +56,7 @@ module sdbus #(
     output reg  [4:0]  g_heads,
     output reg  [7:0]  g_spt,
     output reg  [9:0]  g_ovh,
+    output reg         g_blk,                  // the header gives 512: whole blocks (decision 80)
     input  wire        b_req,
     input  wire        b_we,
     input  wire [31:0] b_lba,
@@ -170,7 +172,7 @@ module sdbus #(
     reg [7:0]   bi;                             // buffer word for the block port
 
     // data engine
-    reg [15:0]  dbuf [0:143];
+    reg [15:0]  dbuf [0:255];
     reg [11:0]  dn;                             // nibble (4-bit) or bit (1-bit) of the block
     /* verilator lint_off UNUSEDSIGNAL */
     reg [15:0]  rsh;                            // bit 15 shifts out unused
@@ -180,6 +182,8 @@ module sdbus #(
     reg [2:0]   sts;
 
     wire [31:0] blk  = hdr ? base : base + 32'd1 + b_lba;
+    wire        full = g_blk && !hdr;           // the whole block goes through the port
+    wire [7:0]  bil  = full ? 8'd255 : 8'd143;  // the port's last word
     wire [31:0] addr = card_hc ? blk : {blk[22:0], 9'd0};
     wire [5:0]  rdone = hdr ? S_HCHK : S_DONE;
     wire [31:0] r1st = resp[39:8];              // card status of an R1
@@ -200,7 +204,7 @@ module sdbus #(
     reg         rqok;
     always @(posedge clk) begin
         rq   <= dbuf[ra];
-        rqok <= rbi || (widx < 8'd144);
+        rqok <= rbi || full || (widx < 8'd144);
     end
     wire [15:0] wword = rqok ? rq : 16'h0000;
     wire [3:0]  wnib  = wide ? (dn[1:0] == 2'd0 ? wword[15:12] : dn[1:0] == 2'd1 ? wword[11:8] :
@@ -211,7 +215,7 @@ module sdbus #(
 
     // the buffer's one write port: the block port's words, or a word read from the card
     wire        bw_fill = (st == S_WFILL) && b_wvalid && b_wready;
-    wire        bw_card = fall && (ds == D_RDATA) && wlast && (widx < 8'd144);
+    wire        bw_card = fall && (ds == D_RDATA) && wlast && (full || widx < 8'd144);
     always @(posedge clk)
         if (bw_fill || bw_card)
             dbuf[bw_fill ? bi : widx] <= bw_fill ? b_wdata : rword;
@@ -236,7 +240,7 @@ module sdbus #(
             st <= S_PWR; cret <= S_PWR; ds <= D_IDLE;
             half <= SLOW_M1;
             ready <= 1'b0; failed <= 1'b0; card_hc <= 1'b0; wide <= 1'b0;
-            g_ok <= 1'b0; g_cyls <= 11'd0; g_heads <= 5'd0; g_spt <= 8'd0; g_ovh <= 10'd0;
+            g_blk <= 1'b0; g_ok <= 1'b0; g_cyls <= 11'd0; g_heads <= 5'd0; g_spt <= 8'd0; g_ovh <= 10'd0;
             b_rvalid <= 1'b0; b_rdata <= 16'h0000; b_wready <= 1'b0; b_done <= 1'b0; b_err <= 1'b0;
             sd_cmd_o <= 1'b1; sd_cmd_oe <= 1'b0; sd_dat_o <= 4'b1111; sd_dat_oe <= 4'b0000;
             cmdf <= 48'd0; cidx <= 6'd0; rtype <= R_NONE; cnt <= 8'd0; resp <= 48'd0;
@@ -349,11 +353,12 @@ module sdbus #(
                         g_heads <= hsh[68:64];
                         g_spt   <= hsh[39:32];
                         g_ovh   <= hsh[49:40];
+                        g_blk   <= hsh[31:0] == 32'd512;
                         g_ok    <= !err && hsh[191:128] == 64'h544939393044534B
                                    && hsh[127:107] == 21'd0 && hsh[106:96] != 11'd0
                                    && hsh[95:69] == 27'd0 && hsh[68:64] != 5'd0
                                    && hsh[63:50] == 14'd0 && hsh[39:32] != 8'd0
-                                   && hsh[31:0] == 32'd288;
+                                   && (hsh[31:0] == 32'd288 || hsh[31:0] == 32'd512);
                         st      <= S_IDLE;
                     end
 
@@ -411,14 +416,14 @@ module sdbus #(
                     if (b_rready) begin
                         b_rvalid <= 1'b0;
                         bi       <= bi + 8'd1;
-                        st       <= (bi == 8'd143) ? S_DONE : S_RDEL;
+                        st       <= (bi == bil) ? S_DONE : S_RDEL;
                     end
 
                 // ---------------- write ----------------
                 S_WFILL:
                     if (bw_fill) begin
                         bi <= bi + 8'd1;
-                        if (bi == 8'd143) begin
+                        if (bi == bil) begin
                             b_wready <= 1'b0;
                             st       <= S_WR;
                         end

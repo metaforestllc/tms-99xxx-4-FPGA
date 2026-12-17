@@ -34,13 +34,14 @@ module tb_sdspi;
     wire [4:0]  gh0, gh1, gh2, gh3;
     wire [7:0]  gs0, gs1, gs2, gs3;
     wire [9:0]  go0, go1, go2, go3;
+    wire [3:0]  gbk;
     wire [15:0] rd0, rd1, rd2, rd3;
     wire [3:0]  sclk, mosi, miso, cs_n;
 
     sdspi #(.SLOW_HALF(125), .FAST_HALF(2), .PWRUP_CLKS(100), .INIT_TRIES(50),
             .TOKEN_TRIES(2000), .BUSY_TRIES(5000)) u_s0 (
         .clk(clk), .rst(rst), .base(BASE), .ready(rdy[0]), .failed(fail[0]), .card_hc(hc[0]),
-        .g_ok(gok[0]), .g_cyls(gc0), .g_heads(gh0), .g_spt(gs0), .g_ovh(go0),
+        .g_ok(gok[0]), .g_cyls(gc0), .g_heads(gh0), .g_spt(gs0), .g_ovh(go0), .g_blk(gbk[0]),
         .b_req(req[0]), .b_we(we), .b_lba(lba), .b_rvalid(rvalid[0]), .b_rdata(rd0),
         .b_rready(rready), .b_wvalid(wvalid), .b_wdata(wdata), .b_wready(wready[0]),
         .b_done(done[0]), .b_err(berr[0]),
@@ -50,7 +51,7 @@ module tb_sdspi;
     sdspi #(.SLOW_HALF(125), .FAST_HALF(3), .PWRUP_CLKS(100), .INIT_TRIES(50),
             .TOKEN_TRIES(2000), .BUSY_TRIES(5000)) u_s1 (
         .clk(clk), .rst(rst), .base(BASE), .ready(rdy[1]), .failed(fail[1]), .card_hc(hc[1]),
-        .g_ok(gok[1]), .g_cyls(gc1), .g_heads(gh1), .g_spt(gs1), .g_ovh(go1),
+        .g_ok(gok[1]), .g_cyls(gc1), .g_heads(gh1), .g_spt(gs1), .g_ovh(go1), .g_blk(gbk[1]),
         .b_req(req[1]), .b_we(we), .b_lba(lba), .b_rvalid(rvalid[1]), .b_rdata(rd1),
         .b_rready(rready), .b_wvalid(wvalid), .b_wdata(wdata), .b_wready(wready[1]),
         .b_done(done[1]), .b_err(berr[1]),
@@ -60,7 +61,7 @@ module tb_sdspi;
     sdspi #(.SLOW_HALF(125), .FAST_HALF(2), .PWRUP_CLKS(100), .INIT_TRIES(50),
             .TOKEN_TRIES(2000), .BUSY_TRIES(5000)) u_s2 (
         .clk(clk), .rst(rst), .base(BASE), .ready(rdy[2]), .failed(fail[2]), .card_hc(hc[2]),
-        .g_ok(gok[2]), .g_cyls(gc2), .g_heads(gh2), .g_spt(gs2), .g_ovh(go2),
+        .g_ok(gok[2]), .g_cyls(gc2), .g_heads(gh2), .g_spt(gs2), .g_ovh(go2), .g_blk(gbk[2]),
         .b_req(req[2]), .b_we(we), .b_lba(lba), .b_rvalid(rvalid[2]), .b_rdata(rd2),
         .b_rready(rready), .b_wvalid(wvalid), .b_wdata(wdata), .b_wready(wready[2]),
         .b_done(done[2]), .b_err(berr[2]),
@@ -70,7 +71,7 @@ module tb_sdspi;
     sdspi #(.SLOW_HALF(125), .FAST_HALF(1), .PWRUP_CLKS(100), .INIT_TRIES(50),
             .TOKEN_TRIES(2000), .BUSY_TRIES(5000)) u_s3 (
         .clk(clk), .rst(rst), .base(BASE), .ready(rdy[3]), .failed(fail[3]), .card_hc(hc[3]),
-        .g_ok(gok[3]), .g_cyls(gc3), .g_heads(gh3), .g_spt(gs3), .g_ovh(go3),
+        .g_ok(gok[3]), .g_cyls(gc3), .g_heads(gh3), .g_spt(gs3), .g_ovh(go3), .g_blk(gbk[3]),
         .b_req(req[3]), .b_we(we), .b_lba(lba), .b_rvalid(rvalid[3]), .b_rdata(rd3),
         .b_rready(rready), .b_wvalid(wvalid), .b_wdata(wdata), .b_wready(wready[3]),
         .b_done(done[3]), .b_err(berr[3]),
@@ -78,8 +79,8 @@ module tb_sdspi;
     sdcard #(.NBLK(NBLK), .PRESENT(0)) u_c3 (.sclk(sclk[3]), .mosi(mosi[3]), .cs_n(cs_n[3]), .miso(miso[3]));
 
     // reference contents: card k, card block n, word i
-    reg [15:0] ref [0:3*NBLK*144-1];
-    reg [15:0] wbuf [0:143];
+    reg [15:0] ref [0:3*NBLK*256-1];
+    reg [15:0] wbuf [0:255];
     integer checks, errors, k, n, i, op, t, seed, wn;
 
     function [15:0] rdk;
@@ -127,6 +128,13 @@ module tb_sdspi;
     endtask
 
     // volume header in card kk's block BASE (decision 53); good = 0 spoils the marker
+    // card BLKC holds a block volume: every request moves the whole block
+    localparam integer BLKC = 1;
+    function integer nwf;
+        input integer kk;
+        nwf = (kk == BLKC) ? 256 : 144;
+    endfunction
+
     reg [7:0] hb [0:23];
     task hdr;
         input integer kk, cyls, heads, spt, ovh, good;
@@ -136,7 +144,7 @@ module tb_sdspi;
             {hb[8], hb[9], hb[10], hb[11]}   = cyls;
             {hb[12], hb[13], hb[14], hb[15]} = heads;
             {hb[16], hb[17], hb[18], hb[19]} = (ovh << 8) | spt;
-            {hb[20], hb[21], hb[22], hb[23]} = 288;
+            {hb[20], hb[21], hb[22], hb[23]} = (kk == BLKC) ? 512 : 288;   // card BLKC: a block volume (decision 80)
             for (j = 0; j < 512; j = j + 1)
                 case (kk)
                     0: u_c0.mem[BASE * 512 + j] = j < 24 ? hb[j] : 8'h00;
@@ -169,17 +177,17 @@ module tb_sdspi;
                 cyc = cyc + 1;
                 if (!write && rvalid[kk] && rready) begin
                     checks = checks + 1;
-                    if (!want_err && rdk(kk) !== ref[(kk * NBLK + BASE + 1 + blk) * 144 + wn]) begin
+                    if (!want_err && rdk(kk) !== ref[(kk * NBLK + BASE + 1 + blk) * 256 + wn]) begin
                         fail_msg("read data wrong");
                         $display("  word %0d: got %04X, expected %04X", wn, rdk(kk),
-                                 ref[(kk * NBLK + BASE + 1 + blk) * 144 + wn]);
+                                 ref[(kk * NBLK + BASE + 1 + blk) * 256 + wn]);
                     end
                     wn = wn + 1;
                 end
                 if (write && wvalid && wready[kk]) begin
                     wn = wn + 1;
                     wvalid <= 1'b0;
-                end else if (write && !wvalid && wn < 144 && ($random(seed) & 3) != 0) begin
+                end else if (write && !wvalid && wn < nwf(kk) && ($random(seed) & 3) != 0) begin
                     wvalid <= 1'b1;
                     wdata  <= wbuf[wn];
                 end
@@ -189,9 +197,9 @@ module tb_sdspi;
             checks = checks + 1;
             if (!done[kk]) fail_msg("no b_done");
             else if (e != want_err) fail_msg(want_err ? "expected b_err" : "unexpected b_err");
-            else if (!want_err && wn != 144) fail_msg("not 144 words moved");
+            else if (!want_err && wn != nwf(kk)) fail_msg("not all the words moved");
             if (write && !e)
-                for (i = 0; i < 144; i = i + 1) ref[(kk * NBLK + BASE + 1 + blk) * 144 + i] = wbuf[i];
+                for (i = 0; i < nwf(kk); i = i + 1) ref[(kk * NBLK + BASE + 1 + blk) * 256 + i] = wbuf[i];
             req[kk] <= 1'b0;
             rready  <= 1'b0;
             wvalid  <= 1'b0;
@@ -211,10 +219,11 @@ module tb_sdspi;
         req = 0; we = 0; lba = 0; rready = 0; wvalid = 0; wdata = 0;
         for (k = 0; k < 3; k = k + 1)
             for (n = 0; n < NBLK; n = n + 1)
-                for (i = 0; i < 144; i = i + 1)
-                    ref[(k * NBLK + n) * 144 + i] = {n[7:0], i[7:0]};
+                for (i = 0; i < 256; i = i + 1)       // the card model's bytes 288-511 are >EE
+                    ref[(k * NBLK + n) * 256 + i] = (i < 144) ? {n[7:0], i[7:0]} : 16'hEEEE;
         hdr(0, 815, 5, 38, 0, 1);
         hdr(1, 408, 2, 20, 96, 1);
+        u_c1.blkvol = 1;
         hdr(2, 815, 5, 38, 0, 0);
         repeat (5) @(posedge clk);
         rst = 0;
@@ -235,6 +244,8 @@ module tb_sdspi;
         // volume headers: card 0 DS50, card 1 DS10 (overhead 96), card 2 bad marker
         checks = checks + 3;
         if (gok[2:0] != 3'b011) fail_msg("g_ok wrong");
+        checks = checks + 1;
+        if (gbk[1:0] != 2'b10) fail_msg("g_blk wrong");
         if (gc0 != 815 || gh0 != 5 || gs0 != 38 || go0 != 0) fail_msg("card 0 geometry wrong");
         if (gc1 != 408 || gh1 != 2 || gs1 != 20 || go1 != 96) fail_msg("card 1 geometry wrong");
 
@@ -243,7 +254,7 @@ module tb_sdspi;
                 knobs(k);
                 n = $unsigned($random(seed)) % (NBLK - BASE - 1);
                 if ($random(seed) & 1) begin
-                    for (i = 0; i < 144; i = i + 1) wbuf[i] = $random(seed);
+                    for (i = 0; i < 256; i = i + 1) wbuf[i] = $random(seed);
                     block(k, 1'b1, n, 1'b0);
                 end else
                     block(k, 1'b0, n, 1'b0);
@@ -257,7 +268,7 @@ module tb_sdspi;
             // read error token, rejected write
             set_bad(k, BASE + 1 + 7, BASE + 1 + 8);
             block(k, 1'b0, 7, 1'b1);
-            for (i = 0; i < 144; i = i + 1) wbuf[i] = 16'hDEAD;
+            for (i = 0; i < 256; i = i + 1) wbuf[i] = 16'hDEAD;
             block(k, 1'b1, 8, 1'b1);
             set_bad(k, -1, -1);
             block(k, 1'b0, 8, 1'b0);            // unchanged by the rejected write

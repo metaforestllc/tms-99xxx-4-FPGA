@@ -35,13 +35,14 @@ module tb_sdimg;
     wire [4:0]  ghd;
     wire [7:0]  gspt;
     wire [9:0]  govh;
+    wire        gblk;
     wire [15:0] rdata;
     wire        sclk, mosi, miso, cs_n;
 
     sdspi #(.SLOW_HALF(125), .FAST_HALF(2), .PWRUP_CLKS(100), .INIT_TRIES(50),
             .TOKEN_TRIES(2000), .BUSY_TRIES(5000)) u_s (
         .clk(clk), .rst(rst), .base(BASE[31:0]), .ready(rdy), .failed(fail), .card_hc(hc),
-        .g_ok(gok), .g_cyls(gcyl), .g_heads(ghd), .g_spt(gspt), .g_ovh(govh),
+        .g_ok(gok), .g_cyls(gcyl), .g_heads(ghd), .g_spt(gspt), .g_ovh(govh), .g_blk(gblk),
         .b_req(req), .b_we(we), .b_lba(lba), .b_rvalid(rvalid), .b_rdata(rdata),
         .b_rready(rready), .b_wvalid(wvalid), .b_wdata(wdata), .b_wready(wready),
         .b_done(done), .b_err(berr),

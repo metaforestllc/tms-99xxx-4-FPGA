@@ -48,7 +48,13 @@
 // Sectors live one per 512-byte block (decision 52): block = (cylinder x
 // heads + head) x sectors per track + sector. The block port moves the
 // first 144 words (288 bytes) of a block, left byte first; the card layer
-// pads and discards the rest. Geometry comes in on g_* (spec §16: from a
+// pads and discards the rest. A block volume (g_blk, decision 80: the
+// volume header gives 512 as the sector length) has no geometry: W2:W3 is
+// a 32-bit block number, each block moves whole (256 words), successive
+// blocks follow it, and there are no cylinder, head or sector checks (a
+// block past the card's end fails with a data error). Seek and restore
+// set the attention bit; store registers and read unformatted report
+// 512-byte sectors. Geometry comes in on g_* (spec §16: from a
 // header block or set by the board).
 //
 // Block port: b_req is held with b_we and b_lba until the device answers
@@ -69,6 +75,7 @@ module disk (
     input  wire [4:0]  g_heads,
     input  wire [7:0]  g_spt,
     input  wire [9:0]  g_ovh,               // overhead bytes per sector (reported only)
+    input  wire        g_blk,               // a block volume (decision 80): 512-byte blocks, W2:W3 the block number
     // CPU access to the TPCS window (memsys d_*)
     input  wire        d_req,
     input  wire        d_we,
@@ -126,6 +133,8 @@ module disk (
     reg [10:0] cyl;
     reg [5:0]  head;
     reg [7:0]  sect;
+    reg        bm;                          // block mode: the volume's, at the command's start
+    reg [31:0] blk;                         // block mode: the block number
     reg [23:0] addr;
     reg [16:0] left;                        // bytes still to move
     reg [7:0]  wi;                          // word within the sector
@@ -147,7 +156,7 @@ module disk (
     end
 
     // the store-registers words
-    wire [10:0] slen  = 11'd288 + {1'b0, g_ovh};
+    wire [10:0] slen  = (bm ? 11'd512 : 11'd288) + {1'b0, g_ovh};
     wire [18:0] wtrk  = g_spt * slen;
     /* verilator lint_off UNUSEDSIGNAL */
     wire [18:0] wtrkh = wtrk >> 1;
@@ -165,11 +174,12 @@ module disk (
             case (ri)
                 2'd0:    regword = {head[4:0], cyl};
                 2'd1:    regword = {8'h01, sect};
-                default: regword = SWORDS;
+                default: regword = bm ? 16'd256 : SWORDS;
             endcase
     end
 
     wire unit0 = (w[6][11:8] == 4'h8) && g_ok;
+    wire [7:0] lastw = bm ? 8'd255 : LWORD;  // last word of a sector or block
 
     integer k;
     always @(posedge clk) begin
@@ -193,6 +203,7 @@ module disk (
             b_wdata  <= 16'h0000;
             d_rdata  <= 16'h0000;
             cmd <= 3'd0; tih <= 1'b0; cyl <= 11'd0; head <= 6'd0; sect <= 8'd0;
+            bm <= 1'b0; blk <= 32'd0;
             addr <= 24'd0; left <= 17'd0; wi <= 8'd0;
             w0n <= 16'h0000; w7n <= 16'h0000; normal <= 1'b1; ri <= 2'd0;
             wbuf <= 16'h0000; wbuf_ok <= 1'b0; lwait <= 2'd0;
@@ -223,6 +234,8 @@ module disk (
                     head    <= w[1][5:0];
                     sect    <= w[2][7:0];
                     cyl     <= w[3][10:0];
+                    bm      <= g_blk;
+                    blk     <= {w[2], w[3]};
                     left    <= ({1'b0, w[4]} + 17'd1) & 17'h1FFFE;
                     addr    <= ({a24 ? w[6][7:5] : 3'b000, w[6][4:0], w[5]} + 24'd1) & 24'hFFFFFE;
                     w0n     <= {8'h00, w[0][7:0]};
@@ -242,7 +255,16 @@ module disk (
                         st <= S_REGS;
                     else if (cmd == C_RESTORE)
                         w0n <= w0n | 16'h0080;                  // attention, unit 0
-                    else if (cyl >= g_cyls) begin
+                    else if (bm) begin                          // block volume: no geometry checks
+                        if (cmd == C_SEEK)
+                            w0n <= w0n | 16'h0080;
+                        else if (cmd == C_RUFMT)
+                            st <= S_REGS;
+                        else if ((cmd == C_READ || cmd == C_WRITE) && left != 17'd0) begin
+                            st    <= S_SEC;
+                            lwait <= 2'd2;
+                        end
+                    end else if (cyl >= g_cyls) begin
                         w0n    <= w0n | SIBIT;
                         w7n    <= w7n | IDLEB | COMPB | ERRB | UEB;
                         normal <= 1'b0;
@@ -281,7 +303,7 @@ module disk (
                 else begin
                     b_req    <= 1'b1;
                     b_we     <= (cmd == C_WRITE);
-                    b_lba    <= {8'd0, lba};
+                    b_lba    <= bm ? blk : {8'd0, lba};
                     b_rready <= (cmd != C_WRITE);
                     wi       <= 8'd0;
                     wbuf_ok  <= 1'b0;
@@ -309,7 +331,7 @@ module disk (
                         end else begin
                             wi <= wi + 8'd1;
                             if (left != 17'd0) left <= left - 17'd2;
-                            if (wi == LWORD) st <= S_BWAIT;
+                            if (wi == lastw) st <= S_BWAIT;
                             else b_rready <= 1'b1;
                         end
                     end
@@ -339,7 +361,7 @@ module disk (
                         b_wvalid <= 1'b0;
                         wbuf_ok  <= 1'b0;
                         wi       <= wi + 8'd1;
-                        if (wi == LWORD) st <= S_BWAIT;
+                        if (wi == lastw) st <= S_BWAIT;
                     end
 
                 // x_ack ends the request and latches read data only; the rest
@@ -362,7 +384,7 @@ module disk (
                         end
                         C_READ: begin
                             wi <= wi + 8'd1;
-                            if (wi == LWORD) st <= S_BWAIT;
+                            if (wi == lastw) st <= S_BWAIT;
                             else begin
                                 b_rready <= 1'b1;
                                 st       <= S_RW;
@@ -387,7 +409,9 @@ module disk (
                     if (left == 17'd0 || w7n[13])
                         st <= S_DONE;
                     else if (!b_done) begin                     // device saw b_req drop
-                        if (sect == g_spt - 8'd1) begin
+                        if (bm)
+                            blk <= blk + 32'd1;
+                        else if (sect == g_spt - 8'd1) begin
                             sect <= 8'd0;
                             if (head == {1'b0, g_heads} - 6'd1) begin
                                 head <= 6'd0;

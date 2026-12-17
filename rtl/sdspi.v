@@ -19,7 +19,8 @@
 // the 512-byte block go out on b_rvalid/b_rready, left byte first; the rest
 // and the CRC are dropped. Write (CMD24): 144 words come in on
 // b_wvalid/b_wready and fill bytes 0-287; bytes 288-511 are written as zero
-// (decision 52). Errors (no R1, R1 not 0, data error token, token timeout,
+// (decision 52). On a block volume (g_blk, decision 80) all 256 words move
+// both ways. Errors (no R1, R1 not 0, data error token, token timeout,
 // write not accepted, busy timeout) end the request with b_err, after the
 // card has been reset and started again from CMD0 (at the slow clock, the
 // volume header not read again): a card that answered late or not at all
@@ -48,6 +49,7 @@ module sdspi #(
     output reg         card_hc,                // block-addressed (SDHC/SDXC)
     // geometry from the volume header (decision 53)
     output reg         g_ok,                   // header read and valid
+    output reg         g_blk,                  // the header gives 512: whole blocks (decision 80)
     output reg  [10:0] g_cyls,
     output reg  [4:0]  g_heads,
     output reg  [7:0]  g_spt,
@@ -183,6 +185,7 @@ module sdspi #(
     reg [19:0] tries;
     reg [15:0] itries;
     reg [9:0]  bc;                              // data byte count
+    wire [9:0] dlen = (g_blk && !hdr) ? 10'd512 : 10'd288;   // bytes through the port
     reg [7:0]  wlo;                             // low byte of the word being written
     reg        err;
     reg        rinit;                           // restarting the card after an error
@@ -241,7 +244,7 @@ module sdspi #(
             half <= SLOW_M1;
             txb <= 8'hFF; cmdf <= 48'd0; ci <= 3'd0; pi <= 4'd0; rlen <= 3'd0; ri <= 3'd0;
             hdr <= 1'b0; hsh <= 192'd0;
-            g_ok <= 1'b0; g_cyls <= 11'd0; g_heads <= 5'd0; g_spt <= 8'd0; g_ovh <= 10'd0;
+            g_ok <= 1'b0; g_blk <= 1'b0; g_cyls <= 11'd0; g_heads <= 5'd0; g_spt <= 8'd0; g_ovh <= 10'd0;
             r1 <= 8'hFF; resp <= 32'd0; tries <= 20'd0; itries <= 16'd0; bc <= 10'd0;
             wlo <= 8'h00; err <= 1'b0; rinit <= 1'b0;
             b_rvalid <= 1'b0; b_rdata <= 16'h0000; b_wready <= 1'b0;
@@ -321,7 +324,7 @@ module sdspi #(
             // Block `base`: "TI990DSK", then sim990's image header: cylinders,
             // heads, overhead << 8 | sectors per track, sector length (4 bytes
             // each, MSB first). Valid if the marker matches, the sector length
-            // is 288 and the fields fit.
+            // is 288 (or 512, a block volume: decision 80) and the fields fit.
             S_HDR:
                 if (rinit) begin                        // restarted after an error: report it
                     half <= FAST_M1;
@@ -338,11 +341,12 @@ module sdspi #(
                 g_heads <= hsh[68:64];
                 g_spt   <= hsh[39:32];
                 g_ovh   <= hsh[49:40];
+                g_blk   <= hsh[31:0] == 32'd512;
                 g_ok    <= !err && hsh[191:128] == 64'h544939393044534B
                            && hsh[127:107] == 21'd0 && hsh[106:96] != 11'd0
                            && hsh[95:69] == 27'd0 && hsh[68:64] != 5'd0
                            && hsh[63:50] == 14'd0 && hsh[39:32] != 8'd0
-                           && hsh[31:0] == 32'd288;
+                           && (hsh[31:0] == 32'd288 || hsh[31:0] == 32'd512);
                 st      <= S_IDLE;
             end
 
@@ -392,7 +396,7 @@ module sdspi #(
                     if (bc < 10'd24) hsh <= {hsh[183:0], rxb};
                     bc <= bc + 10'd1;
                     sendb(8'hFF, S_RDAT);
-                end else if (bc < 10'd288) begin
+                end else if (bc < dlen) begin
                     if (!bc[0]) begin
                         b_rdata[15:8] <= rxb;
                         bc <= bc + 10'd1;
@@ -432,7 +436,7 @@ module sdspi #(
                 if (bc == 10'd512) begin
                     bc <= 10'd0;
                     sendb(8'hFF, S_WCRC);
-                end else if (bc < 10'd288) begin
+                end else if (bc < dlen) begin
                     b_wready <= 1'b1;
                     st       <= S_WGET;
                 end else begin

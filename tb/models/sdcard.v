@@ -25,7 +25,8 @@
 //   - SCLK faster than 400 kHz before the card is initialised, or than
 //     25 MHz after (default speed)
 //   - a command CRC7 that is wrong
-//   - a written block whose bytes 288-511 are not zero (decision 52)
+//   - a written block whose bytes 288-511 are not zero (decision 52; not on a block
+// volume, blkvol set by the test, decision 80)
 //   - a command started while the card is busy writing
 //   - a data block that does not start with >FE after a CMD24
 // Counters: reads, writes.
@@ -45,6 +46,7 @@ module sdcard #(
 
     reg [7:0] mem [0:NBLK*512-1];
     integer ncr, tok_wait, busy_bytes, init_loops, bad_rd, bad_wr, bad_cmd;
+    reg     blkvol;                     // a block volume (decision 80): bytes 288-511 are data, set by the test
     integer violations, reads, writes;
 
     // response queue
@@ -73,7 +75,7 @@ module sdcard #(
             for (i = 0; i < 512; i = i + 1)
                 mem[n * 512 + i] = (i >= 288) ? 8'hEE : (i % 2 == 0) ? n[7:0] : (i / 2);
         ncr = 1; tok_wait = 2; busy_bytes = 4; init_loops = 3; bad_rd = -1; bad_wr = -1; bad_cmd = -1;
-        violations = 0; reads = 0; writes = 0;
+        violations = 0; reads = 0; writes = 0; blkvol = 0;
         qh = 0; qt = 0; osh = 8'hFF; loadnext = 0;
         ci = 0; mode = M_CMD; di = 0; app = 0; inited = 0; nbit = 0; rx = 8'hFF;
         acmd_left = 0; last_rise = 0; busy_left = 0; mvalid = 1;
@@ -289,7 +291,7 @@ module sdcard #(
                         nz = 0;
                         for (k = 288; k < 512; k = k + 1)
                             if (wbuf[k] != 8'h00) nz = 1;
-                        if (nz) bad("written bytes 288-511 not zero");
+                        if (nz && !blkvol) bad("written bytes 288-511 not zero");
                         if (wlba == bad_wr)
                             push(8'h0B);                // rejected: CRC error
                         else begin

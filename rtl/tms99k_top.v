@@ -220,6 +220,7 @@ module tms99k_top #(
     wire [4:0]  g_heads;
     wire [7:0]  g_spt;
     wire [9:0]  g_ovh;
+    wire        g_blk;               // a block volume: 512-byte blocks (decision 80)
     wire        b_req, b_we, b_rvalid, b_rready, b_wvalid, b_wready, b_done, b_err;
     wire [31:0] b_lba;
     wire [15:0] b_rdata, b_wdata;
@@ -235,7 +236,7 @@ module tms99k_top #(
 
     disk u_dsk (
         .clk(clk), .rst(srst), .rst_io(xi_rset), .a24(c4),
-        .g_ok(g_ok), .g_cyls(g_cyls), .g_heads(g_heads), .g_spt(g_spt), .g_ovh(g_ovh),
+        .g_ok(g_ok), .g_cyls(g_cyls), .g_heads(g_heads), .g_spt(g_spt), .g_ovh(g_ovh), .g_blk(g_blk),
         .d_req(d_req), .d_we(d_we), .d_wa(d_wa), .d_wdata(d_wdata),
         .d_rdata(d_rdata), .d_ack(d_ack), .d_nodev(d_nodev),
         .x_req(dma_req), .x_we(dma_we), .x_pa(dma_pa), .x_wdata(dma_wdata),
@@ -248,7 +249,7 @@ module tms99k_top #(
         sdbus #(.SLOW_HALF(SD_SLOW_HALF), .FAST_HALF(SD_BUS_HALF), .PWRUP_CLKS(SD_PWRUP)) u_sd (
             .clk(clk), .rst(rst), .base(SD_BASE), .ready(sd_ready), .failed(sd_failed),
             .card_hc(card_hc), .wide(sd_wide),
-            .g_ok(g_ok), .g_cyls(g_cyls), .g_heads(g_heads), .g_spt(g_spt), .g_ovh(g_ovh),
+            .g_ok(g_ok), .g_cyls(g_cyls), .g_heads(g_heads), .g_spt(g_spt), .g_ovh(g_ovh), .g_blk(g_blk),
             .b_req(b_req), .b_we(b_we), .b_lba(b_lba), .b_rvalid(b_rvalid), .b_rdata(b_rdata),
             .b_rready(b_rready), .b_wvalid(b_wvalid), .b_wdata(b_wdata), .b_wready(b_wready),
             .b_done(b_done), .b_err(b_err),
@@ -259,7 +260,7 @@ module tms99k_top #(
         sdspi #(.SLOW_HALF(SD_SLOW_HALF), .FAST_HALF(SD_FAST_HALF), .PWRUP_CLKS(SD_PWRUP)) u_sd (
             .clk(clk), .rst(rst), .base(SD_BASE), .ready(sd_ready), .failed(sd_failed),
             .card_hc(card_hc),
-            .g_ok(g_ok), .g_cyls(g_cyls), .g_heads(g_heads), .g_spt(g_spt), .g_ovh(g_ovh),
+            .g_ok(g_ok), .g_cyls(g_cyls), .g_heads(g_heads), .g_spt(g_spt), .g_ovh(g_ovh), .g_blk(g_blk),
             .b_req(b_req), .b_we(b_we), .b_lba(b_lba), .b_rvalid(b_rvalid), .b_rdata(b_rdata),
             .b_rready(b_rready), .b_wvalid(b_wvalid), .b_wdata(b_wdata), .b_wready(b_wready),
             .b_done(b_done), .b_err(b_err),

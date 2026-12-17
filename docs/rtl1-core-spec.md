@@ -716,7 +716,15 @@ A register-compatible model of the TI TILINE disk controller as used by `boot10a
   | 8–23 | sim990's image header, four 4-byte fields, MSB first: cylinders; heads; overhead << 8 \| sectors per track; sector length |
   | 24–511 | zero |
 
-  Sector *n* of the volume is at card block `base` + 1 + *n*. The header is valid if the marker matches, the sector length is 288, and cylinders < 2048, heads < 32 and sectors per track < 256, none of them 0. `base` defaults to 0 (the board sets it).
+  Sector *n* of the volume is at card block `base` + 1 + *n*. The header is valid if the marker matches, the sector length is 288 (or 512, a block volume, below), and cylinders < 2048, heads < 32 and sectors per track < 256, none of them 0. `base` defaults to 0 (the board sets it).
+
+- **Legacy volumes and block volumes (decision 80).** A volume whose header gives sector length 288 is a **legacy volume**: the TI model above, unchanged, as the 990 software requires (V6, `boot10a`, DX10: 288-byte sectors by cylinder, head and sector, geometry from store registers, the range-check status bits; sim990's image format). Sector length 512 makes a **block volume**, meant for the 99115A (code 4), whose software has no TI disk heritage:
+  - W2:W3 is a 32-bit block number (W2 the high word); W1's head field is ignored.
+  - Every block moves whole: 256 words, all 512 bytes of the card block. A transfer longer than a block goes on to the next block number; a short last block is zero filled on write.
+  - No cylinder, head or sector checks: W0 gets no end-of-cylinder, seek-incomplete or sector-out-of-range bits. A block past the card's end fails in the card layer: W7 error and data error. The header's geometry only gives the volume's size (to the image model and the tools).
+  - Seek and restore set the attention bit. Store registers and read unformatted report 512-byte sectors (words per sector 256).
+  - The mode is the volume's, read from the header at start-up (`g_blk` from `sdbus`, `sdspi` or the image model); it does not depend on the personality (Claude's choice, decision 80: the BIOS, running as a 10A, reads a 99115A boot image the same way the booted system reads its disk).
+  - Tests: `sw/rtl/t_99blk.asm` (image model, `mkdisk.py BLK`); `tb_sdbus` and `tb_sdspi` run card 1 as a block volume.
 
 ### 11.3 SD bus mode controller (`rtl/sdbus.v`; decision 59, the design is Claude's)
 
@@ -1592,3 +1600,9 @@ The 99000 Macrostore model of DM §7.3, as §6.10 describes it.
 A 99115A boot image may carry a Macrostore section: magic >9916, header words 5 and 6 its Macrostore address and length in words, the words after the image's own (format in `disk-programming.md` §8, Claude's design). The BIOS loads image and section together from the SD card or the flash, then sends the section through the load port with mapping on and LDS through map file 2 (the identity), so a section at >F800 and up reads correctly.
 - **Files:** `bios/bios.asm` (HCHK: the magic and the lengths; MSLD: the copy), `sw/board/hello99ms.asm` (example and test image), `sim/bios_rtl.py` (scenarios `x99m` from the SD card, `x99mf` from the flash).
 - **Tests:** the 10 BIOS scenarios pass. With MSLD skipped, `x99m` prints "Macrostore FAIL".
+
+### 17.40 Block volumes (decision 80)
+
+The disk controller's block mode for 99115A disks, as §11.2 describes it: a volume header with sector length 512 makes the volume a block volume, numbered by the 32-bit W2:W3, 512 bytes a block, no geometry checks.
+- **Files:** `rtl/disk.v` (`bm`, `blk`, `lastw`), `rtl/sdbus.v` (256-word buffer; `g_blk`, `full`), `rtl/sdspi.v` (`g_blk`, `dlen`), `rtl/tms99k_top.v`, `tb/tb_core.v`, `tb/models/blkimg.v` (512-byte sectors), `tb/models/sdcard.v` and `sdcard4.v` (`blkvol`), `tb/unit/tb_sdbus.v`, `tb/unit/tb_sdspi.v`, `sim/mkdisk.py` (model `BLK`), `sw/rtl/t_99blk.asm`.
+- Legacy (288) volumes are unchanged; the regression's V6 boots and the sim990-compared disk tests check that.

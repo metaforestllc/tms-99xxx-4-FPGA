@@ -56,11 +56,12 @@ module tb_disk;
     wire [4:0]  ghd;
     wire [7:0]  gspt;
     wire [9:0]  govh;
+    wire        gblk;
     wire        sclk, mosi, miso, cs_n;
 
     disk u_d (
         .clk(clk), .rst(rst || !rdy), .rst_io(1'b0), .a24(1'b0),
-        .g_ok(gok), .g_cyls(gcyl), .g_heads(ghd), .g_spt(gspt), .g_ovh(govh),
+        .g_ok(gok), .g_cyls(gcyl), .g_heads(ghd), .g_spt(gspt), .g_ovh(govh), .g_blk(gblk),
         .d_req(d_req), .d_we(d_we), .d_wa(d_wa), .d_wdata(d_wdata), .d_rdata(d_rdata),
         .d_ack(d_ack), .d_nodev(d_nodev),
         .x_req(x_req), .x_we(x_we), .x_pa(x_pa), .x_wdata(x_wdata), .x_rdata(x_rdata),
@@ -71,7 +72,7 @@ module tb_disk;
     sdspi #(.SLOW_HALF(125), .FAST_HALF(2), .PWRUP_CLKS(100), .INIT_TRIES(50),
             .TOKEN_TRIES(1000), .BUSY_TRIES(5000)) u_s (
         .clk(clk), .rst(rst), .base(BASE[31:0]), .ready(rdy), .failed(fail), .card_hc(hc),
-        .g_ok(gok), .g_cyls(gcyl), .g_heads(ghd), .g_spt(gspt), .g_ovh(govh),
+        .g_ok(gok), .g_cyls(gcyl), .g_heads(ghd), .g_spt(gspt), .g_ovh(govh), .g_blk(gblk),
         .b_req(b_req), .b_we(b_we), .b_lba(b_lba), .b_rvalid(b_rvalid), .b_rdata(b_rdata),
         .b_rready(b_rready), .b_wvalid(b_wvalid), .b_wdata(b_wdata), .b_wready(b_wready),
         .b_done(b_done), .b_err(b_err),
