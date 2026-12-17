@@ -78,7 +78,8 @@ module tb_core #(
     wire        irq_ack, nmi_ack, restart;
     wire [3:0]  irq_ack_lvl;
     wire        err_privop, err_illop, err_map, err_af, err_so;
-    wire        ml_we, ml_commit;
+    wire        ml_we, ml_commit, ml_dw;
+    wire [15:0] map_rd;                 // mapper readback (99115A parallel STCR)
     wire [2:0]  ml_idx;
     wire [15:0] ml_data;
     wire [1:0]  ml_file;
@@ -103,6 +104,7 @@ module tb_core #(
         .err_privop(err_privop), .err_illop(err_illop), .err_map(err_map), .err_af(err_af), .err_so(err_so),
         .meta_cruin990(metareg[0]), .isa12(pers == 3'd1), .isa10(pers == 3'd2), .isa99(pers == 3'd4),
         .ml_we(ml_we), .ml_idx(ml_idx), .ml_data(ml_data), .ml_commit(ml_commit),
+        .ml_dw(ml_dw), .ml_rdata(map_rd),
         .ml_file(ml_file), .idle(idle),
         .dbg_start(dbg_start), .dbg_retire(dbg_retire), .dbg_pc(dbg_pc), .dbg_ir(dbg_ir),
         .dbg_wp(dbg_wp), .dbg_st(dbg_st));
@@ -112,14 +114,13 @@ module tb_core #(
     wire        perr, tpcs;
     wire        men_we, men_d;
     wire        map_en;
-    wire [15:0] map_rd;
 
     mapper #(.PHYS(ISA12)) u_map (
         .clk(clk), .rst(rst), .la(m_la), .mf(m_map), .ph(m_ph), .pa(pa), .err(perr), .tpcs(tpcs),
         .men_we(men_we), .men_d(men_d), .map_en(map_en),
         .ld_we(ml_we), .ld_idx(ml_idx), .ld_data(ml_data),
-        .ld_commit(ml_commit), .ld_file(ml_file),
-        .rd_file(2'd0), .rd_idx(3'd0), .rd_data(map_rd));
+        .ld_commit(ml_commit), .ld_file(ml_file), .dw_we(ml_dw),
+        .rd_file(ml_file), .rd_idx(ml_idx), .rd_data(map_rd));
 
     // Shadow mapper for the trace: same loads, translates workspace addresses.
     reg  [15:0] sh_la;
@@ -130,7 +131,7 @@ module tb_core #(
         .clk(clk), .rst(rst), .la(sh_la), .mf({1'b0, dbg_st[7]}), .ph(5'd0), .pa(sh_pa), .err(sh_err),
         .tpcs(sh_tpcs), .men_we(men_we), .men_d(men_d), .map_en(),
         .ld_we(ml_we), .ld_idx(ml_idx), .ld_data(ml_data),
-        .ld_commit(ml_commit), .ld_file(ml_file),
+        .ld_commit(ml_commit), .ld_file(ml_file), .dw_we(ml_dw),
         .rd_file(2'd0), .rd_idx(3'd0), .rd_data(sh_rd));
 
     wire xi_idle, xi_rset, xi_ckon, xi_ckof, xi_lrex;   // crusys external instructions

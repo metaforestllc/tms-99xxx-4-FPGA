@@ -84,6 +84,8 @@ module core #(
     output reg  [15:0] ml_data,
     output reg         ml_commit,
     output reg  [1:0]  ml_file,
+    output reg         ml_dw,           // 99115A: write word ml_idx of file ml_file at once
+    input  wire [15:0] ml_rdata,        // the mapper's word ml_idx of file ml_file
     // status
     output wire        idle,
     // debug: dbg_start is high for one cycle per instruction, before it does
@@ -156,7 +158,7 @@ module core #(
         S_SGP   = 8'd127,                   // registers the stack check before S_SGO
         // 990/12 floating point
         S_FP1   = 8'd128, S_FP2  = 8'd129, S_FP3  = 8'd130, S_FP4  = 8'd131,
-        S_CR1   = 8'd132, S_MM1  = 8'd133;
+        S_CR1   = 8'd132, S_MM1  = 8'd133, S_PIO1  = 8'd134, S_PIO2 = 8'd135;
 
     // Instruction classes
     localparam [4:0]
@@ -735,6 +737,21 @@ module core #(
     // Last bit address of a CRU field.
     wire [13:0] cra_last = cra[13:0] + {9'b0, ccnt} - 14'd1;   // within the half
 
+    // 99115A bit-parallel I/O (DM §5.4, §10.5.7): R12 bit 0 set makes LDCR
+    // and STCR one transfer of a byte (CNT 1-8) or a word (CNT 0, 9-15);
+    // CNT 3 and 11 then step R12 by 1 or 2. Decision 71: the map files are
+    // the words at R12 = >9F80 + >10 * file + 2 * word (file 0-2, word 0-5
+    // in L1 B1 L2 B2 L3 B3 order; spec §8.6), read and written by word
+    // transfers in the core. Other parallel addresses go out on the CRU
+    // port as one field of 8 or 16 bits.
+    wire        pio     = x99_on && cra[14];
+    wire        pio_map = pio && !crm_byte && cra[14:6] == 9'h13F && !cra[5] &&
+                          cra[4:3] != 2'd3 && cra[2:1] != 2'd3;
+    wire        pio_inc = (ir[8:6] == 3'b011);                  // CNT 3 or 11
+    // a privileged field: its first bit, or (serial) its last
+    wire        crm_pv  = user && (cru_privaddr(cra[13:0]) || (!pio && cru_privaddr(cra_last)));
+    reg  [15:0] r12v;                                           // R12 as read
+
     // 990/12 SRJ/ARJ results and the TMB bit mask (core12.vh).
     wire [15:0] rj_sub   = mdr - t1;
     wire [16:0] rj_add   = {1'b0, mdr} + {1'b0, t1};
@@ -978,6 +995,7 @@ module core #(
         err_so     <= 1'b0;
         ml_we      <= 1'b0;
         ml_commit  <= 1'b0;
+        ml_dw      <= 1'b0;
         md_start   <= 1'b0;
         fp_start   <= 1'b0;
 
@@ -988,7 +1006,7 @@ module core #(
             c_req   <= 1'b0; c_we <= 1'b0; c_addr <= 15'h0000; c_cnt <= 5'd0;
             c_wdata <= 16'h0000;
             irq_ack_lvl <= 4'd0;
-            ml_idx  <= 3'd0; ml_data <= 16'h0000; ml_file <= 2'd0;
+            ml_idx  <= 3'd0; ml_data <= 16'h0000; ml_file <= 2'd0; r12v <= 16'h0000;
             pc <= 16'h0000; wp <= 16'h0000; st <= 16'h0000; ir <= 16'h0000;
             ipc <= 16'h0000; ppc <= 16'h0000; mdr <= 16'h0000; cdr <= 16'h0000; cls <= CL_ILL;
             mret <= S_RESET; ea_ret <= S_RESET;
@@ -1413,25 +1431,51 @@ module core #(
             end
             S_CRM2: begin
                 cra   <= mdr[15:1];
+                r12v  <= mdr;
                 state <= S_CRM3;
             end
             S_CRM3: begin
+                ml_file <= cra[4:3];                        // map-chip word (pio_map)
+                ml_idx  <= cra[2:0];
                 if (cls == CL_LDCR) begin
-                    if (user && (cru_privaddr(cra[13:0]) || cru_privaddr(cra_last))) begin
+                    if (crm_pv) begin
                         f_priv <= 1'b1;                     // write suppressed (§7.2)
                         state  <= S_CRM4;
-                    end else
+                    end else if (pio_map) begin
+                        ml_dw   <= 1'b1;
+                        ml_data <= sv;
+                        state   <= S_PIO2;
+                    end else if (pio)
+                        cru_call(1'b1, cra, crm_byte ? 5'd8 : 5'd16,
+                                 ea_byte ? {8'h00, sv[15:8]} : sv, S_PIO2);
+                    else
                         cru_call(1'b1, cra, ccnt, ea_byte ? {8'h00, sv[15:8]} : sv, S_CRM4);
                 end else begin
-                    if (user && (cru_privaddr(cra[13:0]) || cru_privaddr(cra_last)) && !meta_cruin990) begin
+                    if (crm_pv && !meta_cruin990) begin
                         f_priv <= 1'b1;                     // 10A: input suppressed, nothing stored
                         state  <= S_END;
                     end else begin
-                        if (user && (cru_privaddr(cra[13:0]) || cru_privaddr(cra_last)))
+                        if (crm_pv)
                             f_priv <= 1'b1;                 // 99105A: stored, then the violation
-                        cru_call(1'b0, cra, ccnt, 16'h0000, S_CRM5);
+                        if (pio_map)
+                            state <= S_PIO1;                // ml_file, ml_idx set above
+                        else if (pio)
+                            cru_call(1'b0, cra, crm_byte ? 5'd8 : 5'd16, 16'h0000, S_PIO2);
+                        else
+                            cru_call(1'b0, cra, ccnt, 16'h0000, S_CRM5);
                     end
                 end
+            end
+            S_PIO1: begin                                   // map-chip word read
+                cdr   <= ml_rdata;
+                state <= S_PIO2;
+            end
+            S_PIO2: begin                                   // CNT 3, 11: step R12
+                if (pio_inc)
+                    reg_write(5'd12, r12v + (crm_byte ? 16'd1 : 16'd2),
+                              (cls == CL_LDCR) ? S_CRM4 : S_CRM5);
+                else
+                    state <= (cls == CL_LDCR) ? S_CRM4 : S_CRM5;
             end
             S_CRM4:                                         // LDCR status from the operand
                 alu_go(ALU_MOV, ea_byte, sv, 16'h0000, 4'd0, WB_NONE, K_SOP);

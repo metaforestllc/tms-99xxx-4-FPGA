@@ -67,7 +67,7 @@ sim990 3.6.0 (`proc4op` in `simops.c`) uses a byte memory operand only for count
 
 Notes:
 - Chassis numbering and bases differ from sim990's expansion-chassis CRU registers at >1F00/>1F20; the 10A table is the authority for the 10A personality.
-- **The 10A map chip is reachable directly through parallel CRU at >9F80–>9FFE.** The 10A's Macrostore implemented LMF/LDS/LDD by writing it. We implement those instructions in hardware (decision 9), so ordinary 10A software never needs the map chip registers. 10A diagnostics (and possibly 10A-specific system code) might. Open question: emulate the >9F80 map chip registers in the 10A personality, or leave them undefined until software turns up that uses them.
+- **The 10A map chip is reachable directly through parallel CRU at >9F80–>9FFE.** The 10A's Macrostore implemented LMF/LDS/LDD by writing it. We implement those instructions in hardware (decision 9), so ordinary 10A software never needs the map chip registers. 10A diagnostics (and possibly 10A-specific system code) might. Open question: emulate the >9F80 map chip registers in the 10A personality, or leave them undefined until software turns up that uses them. The 99115A personality has them, with the 99000's bit-parallel I/O, as its way to load map files (decision 71; spec §8.6); the layout there is Claude's, so 10A software that writes the real chip may expect another.
 
 ## Real conflicts (candidates for mode bits)
 

@@ -350,7 +350,7 @@ Personality code 4 (decision 69): the TMS99105A instruction set and the TMS99110
 
 **MID** (Claude's choice until a Macrostore exists): a MID opcode sets ILLOP in the error register (>1FC0 bit 13) and takes the level-2 trap, which is what a 99000 does with Macrostore off (DM §4.4.2). The saved PC is the word after the opcode. A bad second word is also MID (DM §10.5.16–17): AM and SM need byte count 4 (bits 0–3 = >4); SLAM and SRAM need >4 and bits 4–5 = 0; TMB, TCMB and TSMB need bits 0–5 = 0 and Ts ≠ 3. Then the saved PC points to the second word, as the DM says, and that word runs as an instruction after the return.
 
-**LDS and LDD** (DM B.3): one word, no operand, privileged (in user mode: PRIVOP). The next instruction's source (LDS) or destination (LDD) goes through the other of map files 0 and 1 (the 99110A inverts PSEL), unless it is register direct, and no interrupt is taken before that instruction ends. LDD followed by LDS (or the reverse) makes both operands long distance; LDS after LDS or LDD after LDD is the same as one (DM B.3). The 990 form's map file 2 is not used. (DM Table B.1 swaps the two names; B.3's opcode table and the rest of the manual give LDS >0780 and LDD >07C0.)
+**LDS and LDD** (DM B.3): one word, no operand, privileged (in user mode: PRIVOP). The next instruction's source (LDS) or destination (LDD) goes through the other of map files 0 and 1 (the 99110A inverts PSEL), unless it is register direct, and no interrupt is taken before that instruction ends. LDD followed by LDS (or the reverse) makes both operands long distance; LDS after LDS or LDD after LDD is the same as one (DM B.3). The 990 form's map file 2 is not used. Software loads map files 0 and 1 through the map-chip registers (decision 71, §8.6). (DM Table B.1 swaps the two names; B.3's opcode table and the rest of the manual give LDS >0780 and LDD >07C0.)
 
 **Other rules:**
 - **LREX:** the CRU external instruction only, with no NMI (conflict 10 in `compatibility-modes.md`; the 99000 treats it as a user-defined external instruction).
@@ -427,6 +427,18 @@ With map enable on, for logical byte address LA (16 bits) and the selected map f
 - Interrupts are inhibited until the next instruction completes. Both flags clear when the next instruction completes or on any context switch.
 - Chaining (LDS then LDD, etc.): the second instruction's own six-word read is mapped through map 2 if the first flag applies to its source (990/12 behaviour; 990 Asm Ref footnotes). RTL 1 implements two independent flags and this rule.
 - Saved PC on a fault inside the prefixed instruction: **[Open]** RTL 1 saves PC = next instruction (no restart support needed for V6).
+
+### 8.6 Map-chip registers (99115A, decision 71)
+
+Under personality code 4 the map files are loaded and read through the 10A's map-chip register range, parallel CRU >9F80–>9FFE, with the 99000's bit-parallel I/O (DM §5.4, §10.5.7): when bit 0 of R12 is 1, LDCR and STCR make one transfer, of a byte (CNT 1–8) or a word (CNT 0, 9–15); CNT 3 and 11 then step R12 by 1 or 2 (the DM's table; its text is garbled there). The DM reserves CNT values other than 2, 3, 10 and 11; the RTL treats them by size and does not step R12.
+
+Layout (Claude's design; the 10A manuals we have give only the range): map file f (0–2), word w (0–5, in L1 B1 L2 B2 L3 B3 order) at R12 = >9F80 + >10·f + 2·w, so file 0 at >9F80–>9F8A, file 1 at >9F90–>9F9A, file 2 at >9FA0–>9FAA.
+- Word transfers only; a write changes that one word of the live map file at once (no staging, unlike LMF), as with a 74LS610's registers. Limits read back with bits 11–15 = 0 (§8.1).
+- The other words of the range, byte transfers to it, and all other parallel addresses go out on the CRU port as one field of 8 or 16 bits; nothing in RTL 1 answers there (writes are lost, reads give 0).
+- In user mode an LDCR to >9C00–>FFFE is a privilege violation and writes nothing (DM §10.5.7; the same rule as >1C00–>7FFE). STCR there follows the CRUIN990 metaregister bit, as in the serial half.
+- Map enable and mapping errors are the 990's (§8.4, CRU >1FA0).
+
+Implementation: the core decodes the range itself and uses the mapper's ports (a direct-write strobe `ml_dw` beside the LMF staging port, and the readback port), as it already does for LMF.
 
 ## 9. Memory: SRAM behind a 16-bit wrapper (decision 50)
 
@@ -1415,3 +1427,12 @@ Personality code 4 (decision 69) on the /12 logic: rules in §6.9; open points (
 - **Checks:** run as the 990/12, `t_99dec` fails (LREX takes the NMI and the program never ends); with CR's overflow rule taken out, `t_99crmm` fails on the overflow case.
 - **Regression:** all passes. Lint is clean. The 11 unit tests pass. The 26 sim990 tests match in Icarus and Verilator at both SRAM speeds (104), and the 17 RTL-only tests pass the same four ways (68). M2 and M3 pass, as do `top` and the 4 BIOS tests; `top-bios`, `top-bios12` and `top-bios10` boot V6 to `Year:` over the pins.
 - **Board, 80 MHz x12:** timing met, worst setup slack +0.269 ns, 12,730 LUTs (61 %). Not loaded: nothing runs on code 4 yet.
+
+### 17.28 Map-chip registers for the 99115A (2026-12-16)
+
+Decision 71: 99115A software loads map files through the 10A map-chip registers at parallel CRU >9F80–>9FFE, with the 99000's bit-parallel LDCR and STCR. Rules in §8.6.
+
+- **Files:** `rtl/core.v` (bit-parallel I/O when R12 bit 0 is 1: one byte or word transfer, CNT 3 and 11 step R12; states `S_PIO1`, `S_PIO2`; the map-chip window decoded as `pio_map`; outputs `ml_dw`, input `ml_rdata`; user-mode LDCR in >9C00–>FFFE is PRIVOP); `rtl/mapper.v` (input `dw_we`: one limit or bias word written straight into a map file); `rtl/tms99k_top.v`, `tb/tb_core.v` (wiring; the mapper's read port serves STCR); `sw/rtl/t_99map.asm` (loads files 0 and 1 with `LDCR *R1+,11`, reads them back with STCR CNT 10 and 11, maps through them with LDD, LDS, LDD and LDS together and a register source, and checks user-mode LDCR at >9F80 traps with PRIVOP).
+- **Check:** with `ldmap` forced to map file 2 (the 990 rule), `t_99map` fails on the first mapped read.
+- **Regression:** all passes. Lint is clean. The 11 unit tests pass. The 26 sim990 tests match at both SRAM speeds in Icarus and Verilator. The 18 RTL-only tests pass in Icarus and Verilator at both speeds. M2, M3, `top` and the 4 BIOS tests pass; `top-bios`, `top-bios12` and `top-bios10` boot V6 to `Year:` over the pins.
+- **Board, 80 MHz x12:** timing met, worst setup slack +0.701 ns, 13,216 LUTs (64 %). Not loaded.

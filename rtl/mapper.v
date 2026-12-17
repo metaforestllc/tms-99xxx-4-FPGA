@@ -31,7 +31,11 @@
 // Limit words keep bits 0-10 only (>FFE0, read back with bits 11-15 = 0), as on the 10A (sim990 keeps the
 // 990/12 protection bits too; they are not in RTL 1).
 //
-// Readback (for the map control CRU device): rd_idx 0-5 in load order.
+// Direct write (decision 71: the 99115A's map-chip registers, spec §8.6):
+// dw_we writes word ld_idx (0-5, load order) of file ld_file at once, with
+// no staging. Only the core's parallel LDCR uses it.
+//
+// Readback: rd_idx 0-5 in load order (the 99115A's parallel STCR).
 // Not modelled: the 990/10 mapper's latch registers (sim990 STCR >1FA0
 // selects 6 and 7); V6 doesn't use them.
 
@@ -57,6 +61,7 @@ module mapper #(
     input  wire [15:0] ld_data,
     input  wire        ld_commit,
     input  wire [1:0]  ld_file,
+    input  wire        dw_we,           // direct write of one word (ld_file, ld_idx, ld_data)
     // readback
     input  wire [1:0]  rd_file,
     input  wire [2:0]  rd_idx,
@@ -71,6 +76,7 @@ module mapper #(
     reg [9*16-1:0] biav;    // entry k at [16*k +: 16]
     reg [3*11-1:0] stgl;    // staging limits L1 L2 L3 (bits 15:5)
     reg [3*16-1:0] stgb;    // staging biases B1 B2 B3
+    integer        f, s;    // direct-write loops (constant bounds)
 
     function [3:0] base;
         input [1:0] file;
@@ -109,6 +115,14 @@ module mapper #(
                 limv[66 +: 33] <= stgl;
                 biav[96 +: 48] <= stgb;
             end
+            for (f = 0; f < 3; f = f + 1)
+                for (s = 0; s < 3; s = s + 1)
+                    if (dw_we && ld_file == f[1:0] && ld_idx[2:1] == s[1:0]) begin
+                        if (ld_idx[0])
+                            biav[16*(3*f+s) +: 16] <= ld_data;
+                        else
+                            limv[11*(3*f+s) +: 11] <= ld_data[15:5];
+                    end
         end
     end
 
