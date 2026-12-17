@@ -103,7 +103,7 @@ module tb_core #(
         .irq_lvl(irq_lvl), .irq_pend(irq_pend), .nmi_pend(nmi_pend),
         .irq_ack(irq_ack), .irq_ack_lvl(irq_ack_lvl), .nmi_ack(nmi_ack), .restart(restart), .err_irq(err_irq),
         .err_privop(err_privop), .err_illop(err_illop), .err_map(err_map), .err_af(err_af), .err_so(err_so),
-        .meta_cruin990(metareg[0]), .isa12(pers == 3'd1), .isa10(pers == 3'd2), .isa99(pers == 3'd4),
+        .meta_cruin990(metareg[0]), .isa12(pers == 3'd1), .isa10(pers == 3'd2), .isa99(pers == 3'd4), .p610(c4 && s99_map == 2'd1),
         .ms_on(mst_on), .ms_req(mst_req), .ms_we(mst_we), .ms_a(mst_a), .ms_wd(mst_wd),
         .ms_rdata(mst_rdata), .ms_ack(mst_ack),
         .ml_we(ml_we), .ml_idx(ml_idx), .ml_data(ml_data), .ml_commit(ml_commit),
@@ -131,7 +131,7 @@ module tb_core #(
 
     mapper #(.PHYS(ISA12)) u_map (
         .clk(clk), .rst(rst), .la(m_la), .mf(m_map), .ph(m_ph), .pa(pa), .err(perr), .tpcs(tpcs),
-        .men_we(men_we), .men_d(men_d), .map_en(map_en), .nomap(s99_map == 2'd2), .nowin(c4),
+        .men_we(men_we), .men_d(men_d), .map_en(map_en), .nomap(s99_map == 2'd2), .nowin(c4), .p610(c4 && s99_map == 2'd1),
         .ld_we(ml_we), .ld_idx(ml_idx), .ld_data(ml_data),
         .ld_commit(ml_commit), .ld_file(ml_file), .dw_we(ml_dw),
         .rd_file(ml_file), .rd_idx(ml_idx), .rd_data(map_rd));
@@ -143,7 +143,7 @@ module tb_core #(
     wire [15:0] sh_rd;
     mapper #(.PHYS(ISA12)) u_shadow (
         .clk(clk), .rst(rst), .la(sh_la), .mf({1'b0, dbg_st[7]}), .ph(5'd0), .pa(sh_pa), .err(sh_err),
-        .tpcs(sh_tpcs), .men_we(men_we), .men_d(men_d), .map_en(), .nomap(s99_map == 2'd2), .nowin(c4),
+        .tpcs(sh_tpcs), .men_we(men_we), .men_d(men_d), .map_en(), .nomap(s99_map == 2'd2), .nowin(c4), .p610(c4 && s99_map == 2'd1),
         .ld_we(ml_we), .ld_idx(ml_idx), .ld_data(ml_data),
         .ld_commit(ml_commit), .ld_file(ml_file), .dw_we(ml_dw),
         .rd_file(2'd0), .rd_idx(3'd0), .rd_data(sh_rd));

@@ -82,6 +82,7 @@ module core #(
     // personality (§10.4): 99115A active (code 4; decision 69, spec §6.9):
     // the 99105A and 99110A instruction sets, other opcodes MID
     input  wire        isa99,
+    input  wire        p610,            // 99115A mapper 1: the TIM99610's registers (decision 81)
     // Macrostore (decision 77, spec §6.10): ms_on is MID mode 1 under code
     // 4; the Macrostore RAM sits in crusys, one-cycle request, ms_ack one
     // cycle later with the data
@@ -817,8 +818,10 @@ module core #(
     // transfers in the core. Other parallel addresses go out on the CRU
     // port as one field of 8 or 16 bits.
     wire        pio     = x99_on && cra[14];
+    // map-chip words: the 990 map files (>9F80-, spec §8.6), or with the
+    // TIM99610 mapper the 16 page registers >9F80->9F9E (decision 81)
     wire        pio_map = pio && !crm_byte && cra[14:6] == 9'h13F && !cra[5] &&
-                          cra[4:3] != 2'd3 && cra[2:1] != 2'd3;
+                          (p610 ? !cra[4] : (cra[4:3] != 2'd3 && cra[2:1] != 2'd3));
     wire        pio_inc = (ir[8:6] == 3'b011);                  // CNT 3 or 11
     // a privileged field: its first bit, or (serial) its last
     wire        crm_pv  = user && (cru_privaddr(cra[13:0]) || (!pio && cru_privaddr(cra_last)));

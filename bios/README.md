@@ -32,7 +32,7 @@ A key during the dots enters setup; a bare return there also prints the banner p
 
 | Key | Does |
 |---|---|
-| 1–4 | edit that boot entry: personality (0 990/10A, 1 990/12, 2 990/10, 4 99115A), device (0 none, 1 SD card; for personality 4 also 2 flash image, 3 boot ROM), device map in hex for the setup register >7FA0, or CR for the personality's default map; for personality 4 also the MID mode (0 trap, 1 Macrostore first) and the mapper (0 10A, 1 99000-style, 2 none), the 99115A setup fields at >7F40 (decision 73) |
+| 1–4 | edit that boot entry: personality (0 990/10A, 1 990/12, 2 990/10, 4 99115A), device (0 none, 1 SD card; for personality 4 also 2 flash image, 3 boot ROM), device map in hex for the setup register >7FA0, or CR for the personality's default map; for personality 4 also the MID mode (0 trap, 1 Macrostore first) and the mapper (0 10A, 1 99000-style: a TIM99610, decision 81, 2 none), the 99115A setup fields at >7F40 (decision 73) |
 | D | boot delay, 0–9 seconds (0 boots without waiting) |
 | S | save to the flash (the copy not in use) |
 | L | load the settings from the flash again |

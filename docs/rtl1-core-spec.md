@@ -357,7 +357,7 @@ Personality code 4 (decision 69): the TMS99105A instruction set and the TMS99110
 - **User-mode RTWP and LST:** load ST bits 0–5 and 10 and clear bit 6, as the 10A already does (conflict 5).
 - **XOP** (DM §10.5.4): with ST11 = 1 it is a MID (DM §4.4.2): with MID mode 1 it enters Macrostore through entry >0812 (§6.10), otherwise it takes the level-2 ILLOP trap like the others, with the saved PC after the opcode and no operand evaluated. With ST11 = 0 it runs through its vector and sets ST6 and clears ST7–ST11; the 990 rule clears only ST7 and ST8.
 - **Interrupts and traps** clear ST7–ST11 and keep ST6 (DM §4.3, Table 15); the 990 rule (sim990) clears ST6, ST7, ST8, ST10, ST11 and keeps ST9. Checked by `sw/rtl/t_99xop.asm`.
-- **Setup fields** (decision 73; register layout Claude's design): the 99115A setup register at **>7F40** (§10.4), pending and active like >7FA0, in effect only under code 4. Bit 0, the MID mode: 0 = baseline (MID opcodes take the level-2 ILLOP trap); 1 = Macrostore first (§6.10): a MID opcode enters Macrostore through the entry table; a table word of >0000 gives the baseline trap. Bits 1–2, the mapper: 0 = the 10A segment mapper; 1 = 99000-style, which behaves as 0 until it is designed; 2 = none: mapping stays off whatever map control >1FA0 bit 3 says, so addresses are logical >0000–>FFFF, LDS and LDD change nothing and no mapping error occurs (the bit itself still reads back as written, and the map files can still be loaded); 3 = reserved, behaves as 0. Defaults 0 and 0. There is no >F800–>FFFF window under code 4 (below).
+- **Setup fields** (decision 73; register layout Claude's design): the 99115A setup register at **>7F40** (§10.4), pending and active like >7FA0, in effect only under code 4. Bit 0, the MID mode: 0 = baseline (MID opcodes take the level-2 ILLOP trap); 1 = Macrostore first (§6.10): a MID opcode enters Macrostore through the entry table; a table word of >0000 gives the baseline trap. Bits 1–2, the mapper: 0 = the 10A segment mapper; 1 = 99000-style, a TIM99610 (decision 81, §8.7); 2 = none: mapping stays off whatever map control >1FA0 bit 3 says, so addresses are logical >0000–>FFFF, LDS and LDD change nothing and no mapping error occurs (the bit itself still reads back as written, and the map files can still be loaded); 3 = reserved, behaves as 0. Defaults 0 and 0. There is no >F800–>FFFF window under code 4 (below).
 - **CPU ID** at >7FC0: bits 0 (the DM gives no CPU ID; Claude's choice, in `tomorrow.md`).
 - **Default device map:** the 10A's (decision 69 names no other).
 - **Platform** (decisions 74, 75; the addresses and formats are Claude's design). Programming details for the disk are in `docs/disk-programming.md`.
@@ -460,6 +460,8 @@ With map enable on, for logical byte address LA (16 bits) and the selected map f
 
 ### 8.6 Map-chip registers (99115A, decision 71)
 
+Under mapper setting 1 the same range holds the TIM99610's 16 page registers instead (§8.7).
+
 Under personality code 4 the map files are loaded and read through the 10A's map-chip register range, parallel CRU >9F80–>9FFE, with the 99000's bit-parallel I/O (DM §5.4, §10.5.7): when bit 0 of R12 is 1, LDCR and STCR make one transfer, of a byte (CNT 1–8) or a word (CNT 0, 9–15); CNT 3 and 11 then step R12 by 1 or 2 (the DM's table; its text is garbled there). The DM reserves CNT values other than 2, 3, 10 and 11; the RTL treats them by size and does not step R12.
 
 Layout (Claude's design; the 10A manuals we have give only the range): map file f (0–2), word w (0–5, in L1 B1 L2 B2 L3 B3 order) at R12 = >9F80 + >10·f + 2·w, so file 0 at >9F80–>9F8A, file 1 at >9F90–>9F9A, file 2 at >9FA0–>9FAA.
@@ -469,6 +471,14 @@ Layout (Claude's design; the 10A manuals we have give only the range): map file 
 - Map enable and mapping errors are the 990's (§8.4, CRU >1FA0).
 
 Implementation: the core decodes the range itself and uses the mapper's ports (a direct-write strobe `ml_dw` beside the LMF staging port, and the readback port), as it already does for LMF.
+
+### 8.7 The TIM99610 mapper (99115A mapper setting 1, decision 81)
+
+A model of the TIM99610 (SN74LS610) wired as in DM Figure 14; design in `docs/mapper99.md`.
+- **Registers:** 16 page registers, R*n* at parallel CRU R12 = >9F80 + 2*n* (>9F80–>9F9E), word transfers as in §8.6 (LDCR or STCR with CNT 0 or 9–15; CNT 11 steps R12 by 2), privileged. Bits 4–15 are the frame, physical address bits 23–12; bits 0–3 read as 0 and are ignored on write. A write takes effect at once. Cleared by a hard reset, kept by a restart. The 990 map files are untouched while setting 1 is active.
+- **Mapping:** with map enable on (CRU >1FA0 bit 3) and PSEL low, i.e. the access goes through map file 1 in the code-4 rule (ST8 = 1, or ST8 = 0 with an LDS or LDD operand; never a vector fetch): physical = frame of register A0–A3, then A4–A15. Otherwise physical = logical (the 610's pass mode).
+- **No mapping errors.** A frame with no memory behind it gives a TILINE timeout (§9). A frame with bits 23–21 set (frame >200 and up) reaches nothing in this RTL's 21-bit space: the mapper sends it to >100000, where nothing answers.
+- **Implementation:** `rtl/mapper.v` (`p610`, `pgv`; register *n* through the direct-write and readback ports as {file bit 0, index}), `rtl/core.v` (`p610`: the map-chip decode takes >9F80–>9F9E). Tests: `tb_mapper` (registers, 4,000 random translations, the 990 files kept), `sw/rtl/t_99p610.asm`.
 
 ## 9. Memory: SRAM behind a 16-bit wrapper (decision 50)
 
@@ -1612,3 +1622,7 @@ The disk controller's block mode for 99115A disks, as §11.2 describes it: a vol
 `tools/bootimg.py` (Claude's design) makes 99115A boot images (§6.9; `disk-programming.md` §8) from asm990 source or absolute objects, checks them with the BIOS's rules, and places them: into a sim990 disk image file (a new block volume, a new legacy volume of a `sim/mkdisk.py` model, or an existing image) or into a file for the configuration flash at >3C0000. `board/cmoda7/build.sh flashimg` writes such a file with `flash.tcl -data`, which erases only the sectors the file covers. `tools/sdimg.py` now takes block volumes too.
 - **Tests:** `sim/bootimg_test.py` (`make bootimg`); `sim/sdimg_test.py` adds a block-volume round trip; `sim/bios_rtl.py` builds its images and disks with the tool, and its 11 scenarios pass on them.
 - **Not yet run:** `build.sh flashimg` on the board (a flash write, left until needed).
+
+### 17.42 The TIM99610 mapper (decision 81)
+
+Mapper setting 1 under code 4 is now a faithful TIM99610 (§8.7; `docs/mapper99.md`): 16 page registers on the CRU at >9F80–>9F9E, mapping only when PSEL is low, pass-through otherwise, no protection, no instruction/data split. Files: `rtl/mapper.v`, `rtl/core.v`, `rtl/tms99k_top.v`, `tb/tb_core.v`, `tb/unit/tb_mapper.v`, `sw/rtl/t_99p610.asm`. Later modes for protection and instruction/data separation are noted in `mapper99.md` section 6.

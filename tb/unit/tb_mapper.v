@@ -6,6 +6,8 @@
 // B2 = >188F -> >0322E0), limit masking, staging isolation, mapping errors.
 // Random: map file loads, map enable changes and translations against a
 // reference written from sim990 3.6.0 mapaddr().
+// TIM99610 mode (decision 81): register writes and readback, random
+// translations in both PSEL states, the 990 files left alone.
 // Prints PASS or FAIL as the last line.
 
 module tb_mapper;
@@ -27,11 +29,15 @@ module tb_mapper;
     reg  [1:0]  rd_file = 0;
     reg  [2:0]  rd_idx = 0;
     wire [15:0] rd_data;
+    reg         p610 = 0, dw_we = 0;
+    reg  [11:0] pg [0:15];              // reference TIM99610 registers
+    integer     n6, w6;
+    reg  [15:0] a6;
 
-    mapper dut (.clk(clk), .rst(rst), .la(la), .mf(mf), .ph(ph), .pa(pa), .err(err), .tpcs(tpcs),
+    mapper dut (.clk(clk), .rst(rst), .la(la), .mf(mf), .ph(ph), .pa(pa), .err(err), .tpcs(tpcs), .p610(p610),
                 .men_we(men_we), .men_d(men_d), .map_en(map_en), .nomap(1'b0), .nowin(1'b0),
                 .ld_we(ld_we), .ld_idx(ld_idx), .ld_data(ld_data),
-                .ld_commit(ld_commit), .ld_file(ld_file), .dw_we(1'b0),
+                .ld_commit(ld_commit), .ld_file(ld_file), .dw_we(dw_we),
                 .rd_file(rd_file), .rd_idx(rd_idx), .rd_data(rd_data));
 
     always #5 clk = ~clk;
@@ -271,6 +277,59 @@ module tb_mapper;
         ren = 0;
         if (map_en !== 1'b0) begin errors = errors + 1; $display("map_en not 0 after second reset"); end
         check_readback;
+
+        // ---- TIM99610 mode (decision 81) ----
+        // The 990 map files must survive: remember a translation first.
+        set_en(1);
+        load_file(1, 16'h0000, 16'h188F, 16'h0000, 16'h0000, 16'h0000, 16'h0000);
+        p610 = 1;
+        // registers: write all 16 through the direct port, n = {file[0], idx}
+        for (n6 = 0; n6 < 16; n6 = n6 + 1) begin
+            pg[n6] = $random;
+            @(negedge clk);
+            dw_we = 1; ld_file = {1'b0, n6[3]}; ld_idx = n6[2:0]; ld_data = {4'hF, pg[n6]};
+            @(negedge clk);
+            dw_we = 0;
+        end
+        for (n6 = 0; n6 < 16; n6 = n6 + 1) begin
+            rd_file = {1'b0, n6[3]}; rd_idx = n6[2:0];
+            #1;
+            checks = checks + 1;
+            if (rd_data !== {4'h0, pg[n6]}) begin
+                errors = errors + 1;
+                $display("610 READBACK FAIL n=%0d: %h, expected %h", n6, rd_data, {4'h0, pg[n6]});
+            end
+        end
+        // translation: random addresses, both PSEL states, mapping on and off
+        for (n6 = 0; n6 < 4000; n6 = n6 + 1) begin
+            a6 = $random;
+            w6 = $random;
+            if (n6 == 2000) set_en(0);
+            if (n6 == 3000) set_en(1);
+            la = a6; mf = w6[1:0];
+            #1;
+            checks = checks + 1;
+            if (!map_en || mf != 2'd1)  xpa = {5'b0, a6};
+            else if (pg[a6[15:12]][11:9] != 3'd0) xpa = 21'h100000;
+            else xpa = {pg[a6[15:12]][8:0], a6[11:0]};
+            if (pa !== xpa || err !== 1'b0) begin
+                errors = errors + 1;
+                if (errors <= 20)
+                    $display("610 FAIL la=%h mf=%0d men=%b: pa=%h err=%b, expected %h",
+                             a6, mf, map_en, pa, err, xpa);
+            end
+        end
+        // directed: a register with frame >123 maps page 5 to >123xxx
+        @(negedge clk); dw_we = 1; ld_file = 0; ld_idx = 5; ld_data = 16'h0123;
+        @(negedge clk); dw_we = 0;
+        expect_pa(16'h5ABC, 1, 21'h123ABC, 0);
+        expect_pa(16'h5ABC, 0, 21'h005ABC, 0);
+        @(negedge clk); dw_we = 1; ld_file = 0; ld_idx = 5; ld_data = 16'h0E00;
+        @(negedge clk); dw_we = 0;
+        expect_pa(16'h5ABC, 1, 21'h100000, 0);     // frame past the 21-bit space
+        // back to the 990 mode: map file 1 is as it was
+        p610 = 0;
+        expect_pa(16'h1100, 1, 21'h0322E0, 0);
 
         $display("tb_mapper: %0d checks, %0d errors", checks, errors);
         if (errors == 0) $display("PASS");

@@ -103,7 +103,7 @@ Things parked on purpose, to pick up when they start to matter. Newest at the bo
 
 - **99115A personality, open points** (2026-12-16, from §14 step 12; Claude's notes; spec §6.9).
   - Macrostore is built (decision 77, spec §6.10). Loading at boot: decision 78. Still open: a lock bit until hard reset, writes to R3 changing the long-distance flags, and the debug empty-cycle flag.
-  - The setup fields of decision 73 are built (spec §6.9, §10.4): mapper "none" works; the 99000-style mapper acts as the 10A mapper for now. The BIOS sets them per boot entry (spec §17.31). The 99000-style mapper needs a design: TI's was an external 74LS610/612 on PSEL and the top address bits, with its registers wherever the board put them.
+  - The setup fields of decision 73 are built (spec §6.9, §10.4): mapper "none" works; the 99000-style mapper is a TIM99610 (decision 81, spec §8.7). The BIOS sets them per boot entry (spec §17.31). The 99000-style mapper needs a design: TI's was an external 74LS610/612 on PSEL and the top address bits, with its registers wherever the board put them. Built as a faithful TIM99610 (decision 81); later modes for protection and instruction/data separation are noted in `docs/mapper99.md` section 6.
 
 - **First BIOS, open points** (parked 2026-12-15, from §14 step 10; Claude's notes; spec §10.8, `bios/README.md`).
   - Recovery: a hard reset always shows the setup window, but with the delay set to 0 the only way into setup is a fresh settings record. A recovery key at any delay (or a held button) is still to do.

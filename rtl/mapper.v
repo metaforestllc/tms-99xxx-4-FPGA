@@ -37,6 +37,16 @@
 // dw_we writes word ld_idx (0-5, load order) of file ld_file at once, with
 // no staging. Only the core's parallel LDCR uses it.
 //
+// TIM99610 mode (p610: the 99115A's mapper setting 1, decision 81,
+// docs/mapper99.md): 16 page registers of 12 bits, register n written by
+// dw_we and read back with n = {ld_file[0], ld_idx} ({rd_file[0], rd_idx}),
+// the frame in data bits 11:0 (TI bits 4-15). With mapping on and mf = 1
+// (PSEL low: ST8 = 1, or the other file under LDS/LDD) pa = frame of
+// register la[15:12], << 12, | la[11:0]; otherwise pa = la. No mapping
+// errors. The frame is 24 bits of address; this RTL's physical space is 21,
+// so a frame with bits 11:9 set goes to >100000, where nothing answers (a
+// TILINE timeout). The 990 map files are untouched in this mode.
+//
 // Readback: rd_idx 0-5 in load order (the 99115A's parallel STCR).
 // Not modelled: the 990/10 mapper's latch registers (sim990 STCR >1FA0
 // selects 6 and 7); V6 doesn't use them.
@@ -59,6 +69,7 @@ module mapper #(
     output reg         map_en,
     input  wire        nomap,           // 99115A mapper "none" (decision 73): mapping stays off
     input  wire        nowin,           // 99115A (decision 74): no TPCS window
+    input  wire        p610,            // 99115A mapper 1 (decision 81): the TIM99610 mode
     // map file load
     input  wire        ld_we,
     input  wire [2:0]  ld_idx,
@@ -80,6 +91,7 @@ module mapper #(
     reg [9*16-1:0] biav;    // entry k at [16*k +: 16]
     reg [3*11-1:0] stgl;    // staging limits L1 L2 L3 (bits 15:5)
     reg [3*16-1:0] stgb;    // staging biases B1 B2 B3
+    reg [16*12-1:0] pgv;    // TIM99610 page registers, n at [12*n +: 12]
     integer        f, s;    // direct-write loops (constant bounds)
 
     function [3:0] base;
@@ -96,6 +108,7 @@ module mapper #(
             biav   <= {9*16{1'b0}};
             stgl   <= {3*11{1'b0}};
             stgb   <= {3*16{1'b0}};
+            pgv    <= {16*12{1'b0}};
         end else begin
             if (men_we)
                 map_en <= men_d;
@@ -121,12 +134,14 @@ module mapper #(
             end
             for (f = 0; f < 3; f = f + 1)
                 for (s = 0; s < 3; s = s + 1)
-                    if (dw_we && ld_file == f[1:0] && ld_idx[2:1] == s[1:0]) begin
+                    if (dw_we && !p610 && ld_file == f[1:0] && ld_idx[2:1] == s[1:0]) begin
                         if (ld_idx[0])
                             biav[16*(3*f+s) +: 16] <= ld_data;
                         else
                             limv[11*(3*f+s) +: 11] <= ld_data[15:5];
                     end
+            if (dw_we && p610)
+                pgv[12*{ld_file[0], ld_idx} +: 12] <= ld_data[11:0];
         end
     end
 
@@ -140,6 +155,7 @@ module mapper #(
     reg [47:0] fb;          // B1 B2 B3
     reg [15:0] bsel;
     reg        in1, in2, in3;
+    reg [11:0] frame;       // TIM99610: the register la[15:12] selects
 
     always @(*) begin
         case (mf)
@@ -161,8 +177,12 @@ module mapper #(
             else          bsel = fb[32 +: 16];
         end
 
+        frame = pgv[12*la[15:12] +: 12];
         err = 1'b0;
-        if (mf3)
+        if (p610)
+            pa = (!men || mf != 2'd1) ? {5'b00000, la} :
+                 (frame[11:9] != 3'd0) ? 21'h100000 : {frame[8:0], la[11:0]};
+        else if (mf3)
             pa = {ph, la};
         else if (tpcs)
             pa = {5'b11111, la};
@@ -179,7 +199,9 @@ module mapper #(
 
     always @(*) begin
         rd_data = 16'h0000;
-        if (rd_file != 2'd3 && rd_idx < 3'd6) begin
+        if (p610)
+            rd_data = {4'h0, pgv[12*{rd_file[0], rd_idx} +: 12]};
+        else if (rd_file != 2'd3 && rd_idx < 3'd6) begin
             if (rd_idx[0])
                 rd_data = biav[16*(rk) +: 16];
             else
