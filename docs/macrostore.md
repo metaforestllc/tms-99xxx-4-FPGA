@@ -8,6 +8,10 @@ Started 2026-12-10. Related: decisions 32–35 in `design-decision-log.md`, `ext
 - **Decision 34: no external Macrostore; Macrostore is a platform resource.** For performance, Macrostore stays internal and never uses the bus. All optional instructions (990/12 extended set, 99110A floating point, with LDS/LDD from decision 9) are in the fixed instruction decoder. The internal MID RAM is left entirely to the platform, with a way for an external developer to populate it. (The user first said to expect platforms to put something in Macrostore space, then chose this.)
 - **Decision 35: instruction groups are Verilog parameters,** enabled per FPGA platform, for flexibility in how the final device is implemented. A group left out traps as a MID opcode, so Macrostore code can supply it on that build.
 
+## Decision 77 (2026-12-17)
+
+The 99115A personality follows the 99000 model of DM §7.3: entry table at >0800, WP >0000, R13–R15 the old WP PC ST, R5 (and R3) the opcode, the base-register split between Macrostore and main memory, EVAD, SBO/SBZ as interrupt jumps, RTWP >0380/>0382/>0384 leaving and >0381 staying. An 8 KB Macrostore RAM at >0000–>1FFE (a build parameter), loaded through a privileged CRU port: address at >7F00, data at >7F20 with auto-increment. Built and tested: `rtl1-core-spec.md` §6.10, `sw/rtl/t_99ms.asm`. This settles the open points below on the address map, size and loading; the platform ROM descriptor, the lock bit, the debug flag and the bus-status pins stay open.
+
 ## What the 99000 does (TMS99105A manual §7.1–7.3), for reference
 
 - Separate 64K Macrostore space. On-chip MRAM >0000–>001E (Macrostore workspace); on the 99110A, MROM >0800–>0BFE with the entry-point table at >0800–>0812. External Macrostore >1000–>FFFE (standard mode) or >0800–>FFFE (prototyping mode). Baseline mode: Macrostore off, MID → level-2 trap with ILLOP (EIST13).

@@ -122,6 +122,8 @@ A group's row counts only its own logic: what the groups share stays until all a
 | The same without the FPU (`x12nf`) | 17,144 | 87 % |
 | BDC one digit per clock (spec §17.37) | 20,705 | 105 % |
 | The same without the FPU (`x12nf`) | 17,058 | 86 % |
+| Macrostore, 8 KB RAM (spec §17.38) | 22,541 | 114 % |
+| The same without the FPU (`x12nf`) | 19,163 | 97 % |
 
 ## To do
 

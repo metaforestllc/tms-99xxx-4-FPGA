@@ -15,10 +15,10 @@
                     // 99115A: the 99000 forms only (DM §10.5.16, §10.5.17):
                     // 4-byte AM SM SLAM SRAM, bit 0-15 and no autoincrement
                     // for TMB TCMB TSMB. Anything else is MID, with the PC
-                    // at the second word (DM §7.3.1).
-                    f_ill <= 1'b1;
+                    // at the second word (DM §7.3.1); entry >0810 with
+                    // the second word in R5, first-word bits in R3.
                     pc    <= pc - 16'd2;
-                    state <= S_END;
+                    mid_go(4'd8, mdr, ir[12:0] & 13'h0033);
                 end else
                 case (x12op)
                     X_MOVA:                                 // Format 19: xxxx Td D Ts S
@@ -170,6 +170,7 @@
                 msa    <= (x12op == X_CR || x12op == X_MM) ? {ea[15:1], 1'b0} : ea;
                 ms_reg <= ea_reg;
                 ms_m2  <= ea_m2;
+                ms_mm  <= ea_mm;
                 case (x12op)
                     X_SLAM, X_SRAM, X_IOF:
                         m_load(1'b0, S_MOP);
@@ -189,6 +190,7 @@
                 mda    <= (x12op == X_CR || x12op == X_MM) ? {ea[15:1], 1'b0} : ea;
                 md_reg <= ea_reg;
                 md_m2  <= ea_m2;
+                md_mm  <= ea_mm;
                 if (x12op == X_EP && msn > mdn) begin
                     st[11] <= 1'b1;                         // EP: destination too short
                     state  <= S_END;
@@ -266,6 +268,121 @@
             end
             S_MFIN: m_store(1'b1, S_END);                   // SWPM: the second field
 
+            // ---------------- 99115A Macrostore entry (spec §6.10) ----------------
+            // The entry-table word; >0000 means no routine: the baseline trap.
+            // Then R13-R15 the old WP PC ST, R5 the opcode, R3 the
+            // long-distance flags (and two-word bits), R2 the first LDS/LDD's
+            // address + 2 when one is active (DM §7.3.1, §8.3).
+            S_MSE0: mem_call(1'b0, 16'h0800 + {11'b0, msi, 1'b0}, 16'h0000, K_GM, MAP_MS, 1'b0, S_MSE1);
+            S_MSE1: begin
+                if (mdr == 16'h0000) begin
+                    f_ill <= 1'b1;
+                    state <= S_END;
+                end else begin
+                    t2 <= {mdr[15:1], 1'b0};
+                    mem_call(1'b1, 16'h001A, wp, K_WS, MAP_MS, 1'b0, S_MSE2);
+                end
+            end
+            S_MSE2: mem_call(1'b1, 16'h001C, pc, K_WS, MAP_MS, 1'b0, S_MSE3);
+            S_MSE3: mem_call(1'b1, 16'h001E, st, K_WS, MAP_MS, 1'b0, S_MSE4);
+            S_MSE4: mem_call(1'b1, 16'h000A, msop, K_WS, MAP_MS, 1'b0, S_MSE5);
+            S_MSE5: mem_call(1'b1, 16'h0006,
+                             {(lds_cur || ldd_cur) ? ldf : 3'b111, msr3},
+                             K_WS, MAP_MS, 1'b0, S_MSE6);
+            S_MSE6: begin
+                if (lds_cur || ldd_cur)
+                    mem_call(1'b1, 16'h0004, ld_first + 16'd2, K_WS, MAP_MS, 1'b0, S_MSE7);
+                else
+                    state <= S_MSE7;
+            end
+            S_MSE7: begin                                   // ST unchanged; no interrupts
+                ms    <= 1'b1;
+                wp    <= 16'h0000;
+                pc    <= t2;
+                ev7ws <= 1'b0;
+                ev8ws <= 1'b0;
+                state <= S_BOUND;
+            end
+
+            // ---------------- EVAD (DM §7.3.3.5, Table 11) ----------------
+            // The target word's source field, then its destination field,
+            // against the user's WP (R13) and PC (R14), in main memory.
+            // R8 = source address, R7 = destination address; *R+: R10 = the
+            // source register's address, R9 the destination's. EQ = Ts is 3,
+            // L> = Td is not 3. R4 is not used.
+            S_EV0: op_read(K_SOP, S_EV1);
+            S_EV1: begin
+                ir2 <= mdr;
+                reg_read(5'd13, S_EV2);
+            end
+            S_EV2: begin
+                t1     <= mdr;
+                ev_sel <= 1'b0;
+                state  <= S_EVF;
+            end
+            S_EVF: begin
+                case (ev_t)
+                    2'd0: begin
+                        ev_v  <= ev_ra;
+                        state <= S_EVN;
+                    end
+                    2'd2: reg_read(5'd14, S_EVP);
+                    default: mem_call(1'b0, ev_ra, 16'h0000, K_WS, umap, 1'b0, S_EVR);
+                endcase
+            end
+            S_EVR: begin
+                ev_v  <= mdr;
+                state <= S_EVN;
+            end
+            S_EVP: begin
+                t2 <= mdr;
+                mem_call(1'b0, mdr, 16'h0000, K_IOP, umap, 1'b0, S_EVP2);
+            end
+            S_EVP2: begin
+                ev_x <= mdr;
+                reg_write(5'd14, t2 + 16'd2, S_EVP3);
+            end
+            S_EVP3: begin
+                if (ev_r == 4'd0) begin
+                    ev_v  <= ev_x;
+                    state <= S_EVN;
+                end else
+                    mem_call(1'b0, ev_ra, 16'h0000, K_WS, umap, 1'b0, S_EVP4);
+            end
+            S_EVP4: begin
+                ev_v  <= ev_x + mdr;
+                state <= S_EVN;
+            end
+            S_EVN: begin
+                if (!ev_sel) begin
+                    ev_sa  <= ev_v;
+                    ev_sra <= ev_ra;
+                    ev_sel <= 1'b1;
+                    state  <= S_EVF;
+                end else
+                    reg_write(5'd8, ev_sa, S_EVW1);
+            end
+            S_EVW1: reg_write(5'd7, ev_v, S_EVW2);
+            S_EVW2: begin
+                if (ir2[5:4] == 2'd3)
+                    reg_write(5'd10, ev_sra, S_EVW3);
+                else
+                    state <= S_EVW3;
+            end
+            S_EVW3: begin
+                if (ir2[11:10] == 2'd3)
+                    reg_write(5'd9, ev_ra, S_EVW4);
+                else
+                    state <= S_EVW4;
+            end
+            S_EVW4: begin
+                st[13] <= (ir2[5:4] == 2'd3);
+                st[15] <= (ir2[11:10] != 2'd3);
+                ev8ws  <= (ir2[5:4] == 2'd0);
+                ev7ws  <= (ir2[11:10] == 2'd0);
+                state  <= S_END;
+            end
+
             // Word step (spec §17.36): the low words of mba and mbb, then rotate
             // both right by a word (BDC: the result goes to mba, else to mbb).
             // The eighth step has the top words: the status.
@@ -317,6 +434,7 @@
                 msa    <= {ea[15:1], 1'b0};
                 ms_reg <= ea_reg;
                 ms_m2  <= ea_m2;
+                ms_mm  <= ea_mm;
                 msn    <= fp_cir ? 5'd2 : fp_dbl ? 5'd8 : 5'd4;
                 mda    <= wp;
                 md_reg <= 1'b1;
@@ -656,12 +774,14 @@
                 msa    <= ea;
                 ms_reg <= ea_reg;
                 ms_m2  <= ea_m2;
+                ms_mm  <= ea_mm;
                 ea_startn((ir2[11:10] == 2'd3) ? 2'd1 : ir2[11:10], ir2[9:6], 16'd0, ldd_cur, S_SR3);
             end
             S_SR3: begin
                 mda    <= ea;
                 md_reg <= ea_reg;
                 md_m2  <= ea_m2;
+                md_mm  <= ea_mm;
                 state  <= S_SS0;
             end
             S_SS0: begin
@@ -926,12 +1046,14 @@
                 msa    <= ea;
                 ms_reg <= ea_reg;
                 ms_m2  <= ea_m2;
+                ms_mm  <= ea_mm;
                 ea_startn((ir2[11:10] == 2'd3) ? 2'd1 : ir2[11:10], ir2[9:6], 16'd0, ldd_cur, S_LS2);
             end
             S_LS2: begin
                 mda     <= ea;
                 md_reg  <= ea_reg;
                 md_m2   <= ea_m2;
+                md_mm   <= ea_mm;
                 sno_inc <= 2'b00;
                 sbchk   <= 1'b0;                            // no node tested yet
                 sj      <= 16'd0;
@@ -972,9 +1094,9 @@
                     state   <= S_LS9;
                 end else if (x12op == X_SLSP) begin
                     m_ph <= sl_pa[20:16];
-                    mem_call(1'b0, {sl_pa[15:1], 1'b0}, 16'h0000, K_DOP, 2'd3, 1'b0, S_LS7);
+                    mem_call(1'b0, {sl_pa[15:1], 1'b0}, 16'h0000, K_DOP, 3'd3, 1'b0, S_LS7);
                 end else
-                    mem_call(1'b0, {sl_la[15:1], 1'b0}, 16'h0000, K_DOP, md_m2 ? 2'd2 : curmap, 1'b0, S_LS7);
+                    mem_call(1'b0, {sl_la[15:1], 1'b0}, 16'h0000, K_DOP, md_m2 ? 3'd2 : curmap, 1'b0, S_LS7);
             end
             S_LS7: begin
                 if (sl_hit) begin
@@ -984,9 +1106,9 @@
                     slim <= stos;
                     if (x12op == X_SLSP) begin
                         m_ph <= sl_pa[20:16];
-                        mem_call(1'b0, {sl_pa[15:1], 1'b0}, 16'h0000, K_DOP, 2'd3, 1'b0, S_LS8);
+                        mem_call(1'b0, {sl_pa[15:1], 1'b0}, 16'h0000, K_DOP, 3'd3, 1'b0, S_LS8);
                     end else
-                        mem_call(1'b0, {sl_la[15:1], 1'b0}, 16'h0000, K_DOP, md_m2 ? 2'd2 : curmap, 1'b0, S_LS8);
+                        mem_call(1'b0, {sl_la[15:1], 1'b0}, 16'h0000, K_DOP, md_m2 ? 3'd2 : curmap, 1'b0, S_LS8);
                 end
             end
             S_LS8: begin

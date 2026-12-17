@@ -82,6 +82,16 @@ module core #(
     // personality (§10.4): 99115A active (code 4; decision 69, spec §6.9):
     // the 99105A and 99110A instruction sets, other opcodes MID
     input  wire        isa99,
+    // Macrostore (decision 77, spec §6.10): ms_on is MID mode 1 under code
+    // 4; the Macrostore RAM sits in crusys, one-cycle request, ms_ack one
+    // cycle later with the data
+    input  wire        ms_on,
+    output reg         ms_req,
+    output reg         ms_we,
+    output reg  [15:0] ms_a,
+    output reg  [15:0] ms_wd,
+    input  wire [15:0] ms_rdata,
+    input  wire        ms_ack,
     // mapper load (staging words, then commit)
     output reg         ml_we,
     output reg  [2:0]  ml_idx,
@@ -163,7 +173,14 @@ module core #(
         // 990/12 floating point
         S_FP1   = 8'd128, S_FP2  = 8'd129, S_FP3  = 8'd130, S_FP4  = 8'd131,
         S_CR1   = 8'd132, S_MM1  = 8'd133, S_PIO1  = 8'd134, S_PIO2 = 8'd135,
-        S_MW    = 8'd136, S_MW2  = 8'd137;
+        S_MW    = 8'd136, S_MW2  = 8'd137,
+        // 99115A Macrostore (core12.vh): entry, EVAD
+        S_MSE0  = 8'd138, S_MSE1 = 8'd139, S_MSE2 = 8'd140, S_MSE3 = 8'd141,
+        S_MSE4  = 8'd142, S_MSE5 = 8'd143, S_MSE6 = 8'd144, S_MSE7 = 8'd145,
+        S_EV0   = 8'd146, S_EV1  = 8'd147, S_EV2  = 8'd148, S_EVF  = 8'd149,
+        S_EVR   = 8'd150, S_EVP  = 8'd151, S_EVP2 = 8'd152, S_EVP3 = 8'd153,
+        S_EVP4  = 8'd154, S_EVN  = 8'd155, S_EVW1 = 8'd156, S_EVW2 = 8'd157,
+        S_EVW3  = 8'd158, S_EVW4 = 8'd159;
 
     // Instruction classes
     localparam [4:0]
@@ -225,6 +242,19 @@ module core #(
     reg [4:0]  cls;
     reg [5:0]  x12op;                   // 990/12 operation (CL_X12)
     reg [15:0] ir2;                     // 990/12: second instruction word
+
+    // 99115A Macrostore (decision 77, spec §6.10)
+    reg        ms;                      // executing in Macrostore
+    reg [1:0]  msx;                     // RTWP form: 0 >0381, 1 >0380, 2 >0382, 3 >0384
+    reg [3:0]  msi;                     // entry-table index (word >0800 + 2*msi)
+    reg [15:0] msop;                    // the opcode for R5
+    reg [12:0] msr3;                    // R3 bits 3-15 (two-word opcodes)
+    reg [2:0]  ldf;                     // long-distance flags as R3 bits 0-2 (DM §8.3.x)
+    reg [15:0] ld_first;                // the first LDS/LDD of a sequence
+    reg        ev7ws, ev8ws;            // EVAD: R7, R8 address the user's workspace
+    reg        ev_sel;                  // EVAD: 0 source, 1 destination field
+    reg [15:0] ev_v, ev_x, ev_sa, ev_sra;
+    reg        ea_mm, ms_mm, md_mm;     // operand in main memory (in Macrostore: by base register)
 
     // 990/12 multiple-precision engine (core12.vh). Fields are held
     // left-aligned: byte 0 (the most significant, at the lowest address) in
@@ -298,7 +328,7 @@ module core #(
     reg [1:0]  cs_type;
     reg [15:0] cs_vec;
     reg [3:0]  cs_kind;
-    reg [1:0]  cs_map;
+    reg [2:0]  cs_map;
     reg [3:0]  cs_mask;
     reg [15:0] owp, opc, ost;
 
@@ -320,14 +350,33 @@ module core #(
     reg        abort;                   // mapping error: abandon the instruction
     reg        int_en;                  // 990/12 EINT/DINT: levels 1-15 enabled
 
-    wire       user   = st[8];
+    wire       user   = st[8] && !ms;   // Macrostore is super-privileged (DM §7.3.3.1)
     wire       x12_on = (ISA12 != 0) && isa12;   // the 990/12 instruction set is active
     wire       x99_on = (ISA12 != 0) && isa99;   // the 99115A (spec §6.9)
-    wire [1:0] curmap = {1'b0, st[7]};
+    // Maps: [1:0] to memsys (m_map); 3'b100 is Macrostore space (spec §6.10).
+    localparam [2:0] MAP_MS = 3'b100;
+    wire [2:0] umap   = {2'b00, st[7]};   // main memory: the map ST8 selects
+    wire [2:0] curmap = ms ? MAP_MS : umap;
     // The map a long-distance operand goes through: the 990's map file 2
     // (LDS and LDD load it), or on the 99115A the other of files 0 and 1,
     // as the 99110A inverts PSEL (DM B.3).
-    wire [1:0] ldmap  = x99_on ? {1'b0, !st[7]} : 2'd2;
+    wire [2:0] ldmap  = x99_on ? {2'b00, !st[7]} : 3'd2;
+
+    // An operand's map: a register goes with the workspace; else main
+    // memory (long distance or not) or, in Macrostore, Macrostore space.
+    function [2:0] opmap;
+        input m2;
+        input rg;
+        input mm;
+        begin
+            opmap = rg ? curmap : !mm ? MAP_MS : m2 ? ldmap : umap;
+        end
+    endfunction
+
+    // Macrostore: the registers that reach main memory as base registers,
+    // by register address bits 11-14 (DM Tables 9, 10): 2 3 6-10 12-14.
+    wire [15:0] MS_MMREG = 16'h77CC;
+    wire [3:0]  ea_bi    = wp[4:1] + ea_r;
 
     assign c_priv     = user;
     assign idle       = idling;
@@ -433,10 +482,10 @@ module core #(
         end
     endfunction
 
-    function [1:0] s_map;
+    function [2:0] s_map;
         input sel;
         begin
-            s_map = ((sel ? md_m2 : ms_m2) && !(sel ? md_reg : ms_reg)) ? ldmap : curmap;
+            s_map = opmap(sel ? md_m2 : ms_m2, sel ? md_reg : ms_reg, sel ? md_mm : ms_mm);
         end
     endfunction
 
@@ -595,7 +644,7 @@ module core #(
     wire [15:0]  madr  = mbase + {11'b0, mi};
     wire         mreg  = msel ? md_reg : ms_reg;
     wire [3:0]   mkind = mreg ? K_WS : (msel ? K_DOP : K_SOP);
-    wire [1:0]   mmap  = ((msel ? md_m2 : ms_m2) && !mreg) ? ldmap : curmap;
+    wire [2:0]   mmap  = opmap(msel ? md_m2 : ms_m2, mreg, msel ? md_mm : ms_mm);
 
     // String engine (core12.vh). Step sj walks the string: forward it is
     // the byte offset (a tagged string's tag at offset 0); MVSR and PSHS
@@ -778,6 +827,10 @@ module core #(
     // 990/12 SRJ/ARJ results and the TMB bit mask (core12.vh).
     wire [15:0] rj_sub   = mdr - t1;
     wire [16:0] rj_add   = {1'b0, mdr} + {1'b0, t1};
+    // EVAD: the field being evaluated and its user register's address
+    wire [1:0]  ev_t  = ev_sel ? ir2[11:10] : ir2[5:4];
+    wire [3:0]  ev_r  = ev_sel ? ir2[9:6] : ir2[3:0];
+    wire [15:0] ev_ra = t1 + {11'b0, ev_r, 1'b0};
     wire [7:0]  tmb_mask = 8'h80 >> t1[2:0];
 
     // Destination value read in S_F1D (byte in bits 15:8).
@@ -792,16 +845,20 @@ module core #(
         input [15:0] a;
         input [15:0] wd;
         input [3:0]  kind;
-        input [1:0]  mp;
+        input [2:0]  mp;
         input        byt;
         input [7:0]  ret;
         begin
-            m_req   <= 1'b1;
+            m_req   <= !mp[2];
+            ms_req  <= mp[2];
+            ms_we   <= we;
+            ms_a    <= a;
+            ms_wd   <= wd;
             m_we    <= we;
             m_la    <= a;
             m_wdata <= wd;
             m_kind  <= kind;
-            m_map   <= mp;
+            m_map   <= mp[1:0];
             m_byte  <= byt;
             mret    <= ret;
             state   <= S_MEM;
@@ -866,7 +923,7 @@ module core #(
         input [7:0] ret;
         begin
             mem_call(1'b0, {ea[15:1], 1'b0}, 16'h0000, ea_reg ? K_WS : kind,
-                     (ea_m2 && !ea_reg) ? ldmap : curmap, ea_byte, ret);
+                     opmap(ea_m2, ea_reg, ea_mm), ea_byte, ret);
         end
     endtask
 
@@ -877,7 +934,7 @@ module core #(
         input [7:0]  ret;
         begin
             mem_call(1'b1, {ea[15:1], 1'b0}, d, ea_reg ? K_WS : kind,
-                     (ea_m2 && !ea_reg) ? ldmap : curmap, ea_byte, ret);
+                     opmap(ea_m2, ea_reg, ea_mm), ea_byte, ret);
         end
     endtask
 
@@ -967,11 +1024,34 @@ module core #(
         end
     endtask
 
+    // A MID opcode (spec §6.10): with MID mode 1, enter Macrostore through
+    // entry-table word idx; inside Macrostore, leave as >0382 does (Claude's
+    // choice: the DM does not say); otherwise ILLOP and level 2 (§6.9).
+    task mid_go;
+        input [3:0]  idx;
+        input [15:0] op;
+        input [12:0] r3;
+        begin
+            if (ms) begin
+                msx <= 2'd2;
+                reg_read(5'd15, S_RT1);
+            end else if (ms_on) begin
+                msi   <= idx;
+                msop  <= op;
+                msr3  <= r3;
+                state <= S_MSE0;
+            end else begin
+                f_ill <= 1'b1;
+                state <= S_END;
+            end
+        end
+    endtask
+
     task cs_start;
         input [1:0]  typ;
         input [15:0] vec;
         input [3:0]  kind;
-        input [1:0]  mp;
+        input [2:0]  mp;
         input [3:0]  mask;
         begin
             cs_type <= typ;
@@ -1004,7 +1084,9 @@ module core #(
     wire       lvl_take = lvl_any && (lvl_sel <= st[3:0]) && (lvl_sel != 4'd0);
     wire       from_ic  = irq_pend && (lvl_sel == irq_lvl) && !(err_irq && irq_lvl == 4'd2);
     // S_BOUND would take an interrupt (990/12 strings stop at a byte for it)
-    wire       irq_now  = !inh && (nmi_pend || lrex_nmi || (ints_on && lvl_take));
+    wire       irq_now  = !inh && !ms && (nmi_pend || lrex_nmi || (ints_on && lvl_take));
+    // Macrostore SBO/SBZ: an interrupt is pending (DM §7.3.3.6)
+    wire       ms_ipend = nmi_pend || lrex_nmi || (ints_on && lvl_take);
 
     always @(posedge clk) begin
         // one-cycle pulses
@@ -1021,11 +1103,17 @@ module core #(
         ml_dw      <= 1'b0;
         md_start   <= 1'b0;
         fp_start   <= 1'b0;
+        ms_req     <= 1'b0;
 
         if (rst) begin
             state   <= S_RESET;
             m_req   <= 1'b0; m_we <= 1'b0; m_byte <= 1'b0; m_la <= 16'h0000;
             m_wdata <= 16'h0000; m_kind <= K_IAQ; m_map <= 2'd0; m_ph <= 5'd0;
+            ms_we   <= 1'b0; ms_a <= 16'h0000; ms_wd <= 16'h0000;
+            ms <= 1'b0; msx <= 2'd0; msi <= 4'd0; msop <= 16'h0000; msr3 <= 13'd0;
+            ldf <= 3'b111; ld_first <= 16'h0000; ev7ws <= 1'b0; ev8ws <= 1'b0;
+            ev_sel <= 1'b0; ev_v <= 16'h0000; ev_x <= 16'h0000; ev_sa <= 16'h0000;
+            ev_sra <= 16'h0000; ea_mm <= 1'b1; ms_mm <= 1'b1; md_mm <= 1'b1;
             c_req   <= 1'b0; c_we <= 1'b0; c_addr <= 15'h0000; c_cnt <= 5'd0;
             c_wdata <= 16'h0000;
             irq_ack_lvl <= 4'd0;
@@ -1041,7 +1129,7 @@ module core #(
             md_op <= MD_MPY; md_src <= 16'h0000; md_hi <= 16'h0000; md_lo <= 16'h0000;
             md_r <= 4'd0;
             cra <= 15'h0000; ccnt <= 5'd0;
-            cs_type <= CS_RESET; cs_vec <= 16'h0000; cs_kind <= K_INTA; cs_map <= 2'd0;
+            cs_type <= CS_RESET; cs_vec <= 16'h0000; cs_kind <= K_INTA; cs_map <= 3'd0;
             cs_mask <= 4'd0; owp <= 16'h0000; opc <= 16'h0000; ost <= 16'h0000;
             ld_base <= 16'h0000; ld_i <= 3'd0; ld_file <= 2'd0; ld_m2 <= 1'b0;
             ld_kind <= K_SOP;
@@ -1068,29 +1156,29 @@ module core #(
             // ---------------- reset: LOAD through >FFFC (§5.3) ----------------
             S_RESET: begin
                 st <= 16'h0000;
-                cs_start(CS_RESET, 16'hFFFC, K_INTA, 2'd0, 4'd0);
+                cs_start(CS_RESET, 16'hFFFC, K_INTA, 3'd0, 4'd0);
             end
 
             // ---------------- instruction boundary (§6.4) ----------------
             S_BOUND: begin
-                if (!inh && (nmi_pend || lrex_nmi)) begin
+                if (!inh && !ms && (nmi_pend || lrex_nmi)) begin
                     idling <= 1'b0;
                     restart <= 1'b1;
                     if (lrex_nmi) lrex_nmi <= 1'b0;
                     else          nmi_ack  <= 1'b1;
-                    cs_start(CS_TRAP, 16'hFFFC, K_INTA, 2'd0, 4'd0);
-                end else if (!inh && ints_on && illop_trap) begin
+                    cs_start(CS_TRAP, 16'hFFFC, K_INTA, 3'd0, 4'd0);
+                end else if (!inh && !ms && ints_on && illop_trap) begin
                     // Illegal opcode: level 2 regardless of the mask (§6.3).
                     idling     <= 1'b0;
                     illop_trap <= 1'b0;
-                    cs_start(CS_TRAP, 16'h0008, K_INTA, 2'd0, 4'd1);
-                end else if (!inh && ints_on && lvl_take) begin
+                    cs_start(CS_TRAP, 16'h0008, K_INTA, 3'd0, 4'd1);
+                end else if (!inh && !ms && ints_on && lvl_take) begin
                     idling <= 1'b0;
                     if (from_ic) begin
                         irq_ack     <= 1'b1;
                         irq_ack_lvl <= lvl_sel;
                     end
-                    cs_start(CS_TRAP, {10'b0, lvl_sel, 2'b00}, K_INTA, 2'd0, lvl_sel - 4'd1);
+                    cs_start(CS_TRAP, {10'b0, lvl_sel, 2'b00}, K_INTA, 3'd0, lvl_sel - 4'd1);
                 end else if (idling) begin
                     state <= S_BOUND;               // IDLE: wait for an interrupt
                 end else begin
@@ -1108,10 +1196,10 @@ module core #(
             end
 
             // ---------------- memory and CRU calls ----------------
-            S_MEM: if (m_ack) begin
+            S_MEM: if (m_ack || ms_ack) begin
                 m_req <= 1'b0;
-                mdr   <= m_rdata;
-                if (m_err || m_tlto) begin
+                mdr   <= ms_ack ? ms_rdata : m_rdata;
+                if (!ms_ack && (m_err || m_tlto)) begin
                     // Mapping error (§8.4) or no memory (§9): abandon the
                     // instruction; no later writes. memsys flags the TILINE
                     // timeout in the error register itself.
@@ -1130,6 +1218,15 @@ module core #(
 
             // ---------------- operand address evaluation ----------------
             S_EA: begin
+                // Macrostore: the base register decides main memory or
+                // Macrostore, and its bus code (SOP R6 R8, DOP R7 R12) the
+                // long-distance flag (DM §7.3.3.4, Tables 9 and 10)
+                if (ms) begin
+                    ea_mm <= (ea_t != 2'd0) && !(ea_t == 2'd2 && ea_r == 4'd0) && MS_MMREG[ea_bi];
+                    ea_m2 <= (lds_cur && (ea_bi == 4'd6 || (ea_bi == 4'd8 && !ev8ws))) ||
+                             (ldd_cur && ((ea_bi == 4'd7 && !ev7ws) || ea_bi == 4'd12));
+                end else
+                    ea_mm <= 1'b1;
                 case (ea_t)
                     2'd0: begin
                         ea     <= radr(wp, {1'b0, ea_r});
@@ -1181,10 +1278,18 @@ module core #(
                 f_ill  <= 1'b0;
                 f_af   <= 1'b0;
                 abort  <= 1'b0;
-                if (x99_on && mid99(ir)) begin
-                    cls   <= CL_ILL;                // 99115A: MID, here ILLOP (§6.9)
-                    f_ill <= 1'b1;
-                    state <= S_END;
+                if (ms && (ir == 16'h0380 || ir == 16'h0381 || ir == 16'h0382 || ir == 16'h0384)) begin
+                    // RTWP forms in Macrostore (DM §7.3.2): >0381 stays
+                    cls <= CL_CTL;
+                    msx <= (ir == 16'h0381) ? 2'd0 : (ir == 16'h0382) ? 2'd2 :
+                           (ir == 16'h0384) ? 2'd3 : 2'd1;
+                    reg_read(5'd15, S_RT1);
+                end else if (ms && ir[15:6] == 10'b0000000100) begin
+                    cls <= CL_CTL;                  // EVAD (DM §7.3.3.5), core12.vh
+                    ea_start(ir[5:4], ir[3:0], 1'b0, 1'b0, S_EV0);
+                end else if (x99_on && mid99(ir)) begin
+                    cls <= CL_ILL;                  // 99115A: MID (§6.9, §6.10)
+                    mid_go({1'b0, ir[10:8]}, ir, 13'd0);
                 end else if (ir[15:14] != 2'b00) begin
                     // Format I
                     cls <= CL_F1;
@@ -1196,10 +1301,9 @@ module core #(
                             ea_start(ir[5:4], ir[3:0], 1'b0, lds_cur, S_F1S);
                         end
                         3'd3: begin                         // XOP
-                            if (st[4]) begin                // ST11: Macrostore -> illegal (§6.3)
-                                cls   <= CL_ILL;
-                                f_ill <= 1'b1;
-                                state <= S_END;
+                            if (st[4]) begin                // ST11: a MID (§6.3, §6.10)
+                                cls <= CL_ILL;
+                                mid_go(4'd9, ir, 13'd0);
                             end else begin
                                 cls <= CL_XOP;
                                 ea_start(ir[5:4], ir[3:0], 1'b0, lds_cur, S_F6A);
@@ -1228,6 +1332,14 @@ module core #(
                         if (jtaken)
                             pc <= pc + {{7{ir[7]}}, ir[7:0], 1'b0};
                         state <= S_END;
+                    end else if (ms) begin                  // Macrostore (DM §7.3.3.6)
+                        // SBO: jump if an interrupt is pending; SBZ: jump if
+                        // EQ is 0 and none is; TB: no operation (undefined)
+                        cls <= CL_JMP;
+                        if ((ir[11:8] == 4'hD && ms_ipend) ||
+                            (ir[11:8] == 4'hE && !st[13] && !ms_ipend))
+                            pc <= pc + {{7{ir[7]}}, ir[7:0], 1'b0};
+                        state <= S_END;
                     end else begin                          // SBO SBZ TB
                         cls <= CL_CRUB;
                         reg_read(5'd12, S_CRB1);
@@ -1252,6 +1364,14 @@ module core #(
                         // LDS then LDD) make both operands long distance
                         ldd_nxt <= ir[6] || ldd_cur;
                         lds_nxt <= !ir[6] || lds_cur;
+                        // R3 bits 0-2 for Macrostore, and R2 (DM §8.3, B.3)
+                        if (!lds_cur && !ldd_cur) begin
+                            ld_first <= ipc;
+                            ldf      <= ir[6] ? 3'b011 : 3'b110;
+                        end else if (ir[6])         // LDD after LDS: 000
+                            ldf <= (ldf == 3'b110 || ldf == 3'b100) ? 3'b000 : ldf;
+                        else                        // LDS after LDS 100, after LDD 010
+                            ldf <= (ldf == 3'b110) ? 3'b100 : (ldf == 3'b011) ? 3'b010 : ldf;
                         inh <= 1'b1;
                     end
                     state <= S_END;
@@ -1407,7 +1527,7 @@ module core #(
                 st[15:10] <= (st[15:10] & ~alu_fm) | (alu_f & alu_fm);
                 // Arithmetic fault: OV from add/subtract with ST10 set (sim990).
                 if ((aop == ALU_ADD || aop == ALU_SUB) && alu_f[1] && st[5])
-                    f_af <= 1'b1;
+                    f_af <= !ms;                    // not in Macrostore (DM §7.3.3.1)
                 if (wb == WB_EA)
                     op_write(abop ? bmerge(dw, alu_r[15:8], ea[0]) : alu_r, wkind, S_END);
                 else
@@ -1555,7 +1675,7 @@ module core #(
             S_F6A: begin
                 if (cls == CL_XOP)
                     // XOP: vector at >0040 + 4n through map 0; R11 = operand address
-                    cs_start(CS_XOP, {10'b0, ir[9:6], 2'b00} + 16'h0040, K_INTA, 2'd0, 4'd0);
+                    cs_start(CS_XOP, {10'b0, ir[9:6], 2'b00} + 16'h0040, K_INTA, 3'd0, 4'd0);
                 else if (cls == CL_BIND)
                     op_read(K_SOP, S_BIND2);
                 else begin
@@ -1622,7 +1742,7 @@ module core #(
                     state <= S_END;
                 end else
                     mem_call(1'b0, ld_base + {12'b0, ld_i, 1'b0}, 16'h0000, ld_kind,
-                             ld_m2 ? 2'd2 : curmap, 1'b0, S_LD1);
+                             ld_m2 ? 3'd2 : curmap, 1'b0, S_LD1);
             end
             S_LD1: begin
                 ml_we   <= 1'b1;
@@ -1697,6 +1817,16 @@ module core #(
                 pc    <= t2;
                 st    <= user ? st_user_load(st, t1) : t1;
                 state <= S_END;
+                if (ms && msx != 2'd0) begin        // leave Macrostore (DM §7.3.2)
+                    ms <= 1'b0;
+                    if (msx == 2'd2)
+                        f_ill <= 1'b1;              // >0382: ILLOP, then level 2
+                    if (msx == 2'd3) begin          // >0384: keep LDS/LDD, no interrupt
+                        lds_nxt <= lds_cur;
+                        ldd_nxt <= ldd_cur;
+                        inh     <= 1'b1;
+                    end
+                end
             end
             S_LST1: begin
                 st    <= user ? st_user_load(st, mdr) : mdr;

@@ -348,16 +348,16 @@ Personality code 4 (decision 69): the TMS99105A instruction set and the TMS99110
 | CR >0301, MM >0302 | two words; word 2 is Td D Ts S in bits 4–15, as AM's (bits 0–3 not checked, as the 99110A's ROM); below |
 | everything else on the DM's MID list (§10.5.18): LMF, the 990/12's other instructions, double precision, the Format VIII codes with bit 11 set, LWPI with bits 12–15 not 0, the CTL group's codes with low bits set, >0C00–>0FFF apart from the ones above | MID |
 
-**MID** (Claude's choice until a Macrostore exists): a MID opcode sets ILLOP in the error register (>1FC0 bit 13) and takes the level-2 trap, which is what a 99000 does with Macrostore off (DM §4.4.2). The saved PC is the word after the opcode. A bad second word is also MID (DM §10.5.16–17): AM and SM need byte count 4 (bits 0–3 = >4); SLAM and SRAM need >4 and bits 4–5 = 0; TMB, TCMB and TSMB need bits 0–5 = 0 and Ts ≠ 3. Then the saved PC points to the second word, as the DM says, and that word runs as an instruction after the return.
+**MID** (with MID mode 0, or a Macrostore table word of >0000; with MID mode 1 see §6.10): a MID opcode sets ILLOP in the error register (>1FC0 bit 13) and takes the level-2 trap, which is what a 99000 does with Macrostore off (DM §4.4.2). The saved PC is the word after the opcode. A bad second word is also MID (DM §10.5.16–17): AM and SM need byte count 4 (bits 0–3 = >4); SLAM and SRAM need >4 and bits 4–5 = 0; TMB, TCMB and TSMB need bits 0–5 = 0 and Ts ≠ 3. Then the saved PC points to the second word, as the DM says, and that word runs as an instruction after the return.
 
 **LDS and LDD** (DM B.3): one word, no operand, privileged (in user mode: PRIVOP). The next instruction's source (LDS) or destination (LDD) goes through the other of map files 0 and 1 (the 99110A inverts PSEL), unless it is register direct, and no interrupt is taken before that instruction ends. LDD followed by LDS (or the reverse) makes both operands long distance; LDS after LDS or LDD after LDD is the same as one (DM B.3). The 990 form's map file 2 is not used. Software loads map files 0 and 1 through the map-chip registers (decision 71, §8.6). (DM Table B.1 swaps the two names; B.3's opcode table and the rest of the manual give LDS >0780 and LDD >07C0.)
 
 **Other rules:**
 - **LREX:** the CRU external instruction only, with no NMI (conflict 10 in `compatibility-modes.md`; the 99000 treats it as a user-defined external instruction).
 - **User-mode RTWP and LST:** load ST bits 0–5 and 10 and clear bit 6, as the 10A already does (conflict 5).
-- **XOP** (DM §10.5.4): with ST11 = 1 it is a MID (DM §4.4.2), so it takes the level-2 ILLOP trap like the others, with the saved PC after the opcode and no operand evaluated. With ST11 = 0 it runs through its vector and sets ST6 and clears ST7–ST11; the 990 rule clears only ST7 and ST8.
+- **XOP** (DM §10.5.4): with ST11 = 1 it is a MID (DM §4.4.2): with MID mode 1 it enters Macrostore through entry >0812 (§6.10), otherwise it takes the level-2 ILLOP trap like the others, with the saved PC after the opcode and no operand evaluated. With ST11 = 0 it runs through its vector and sets ST6 and clears ST7–ST11; the 990 rule clears only ST7 and ST8.
 - **Interrupts and traps** clear ST7–ST11 and keep ST6 (DM §4.3, Table 15); the 990 rule (sim990) clears ST6, ST7, ST8, ST10, ST11 and keeps ST9. Checked by `sw/rtl/t_99xop.asm`.
-- **Setup fields** (decision 73; register layout Claude's design): the 99115A setup register at **>7F40** (§10.4), pending and active like >7FA0, in effect only under code 4. Bit 0, the MID mode: 0 = baseline (MID opcodes take the level-2 ILLOP trap); 1 = Macrostore first, which behaves as baseline until MID RAM exists (an unhandled MID ends in the level-2 trap, as the 99110A's pass-on does with no external Macrostore). Bits 1–2, the mapper: 0 = the 10A segment mapper; 1 = 99000-style, which behaves as 0 until it is designed; 2 = none: mapping stays off whatever map control >1FA0 bit 3 says, so addresses are logical >0000–>FFFF, LDS and LDD change nothing and no mapping error occurs (the bit itself still reads back as written, and the map files can still be loaded); 3 = reserved, behaves as 0. Defaults 0 and 0. There is no >F800–>FFFF window under code 4 (below).
+- **Setup fields** (decision 73; register layout Claude's design): the 99115A setup register at **>7F40** (§10.4), pending and active like >7FA0, in effect only under code 4. Bit 0, the MID mode: 0 = baseline (MID opcodes take the level-2 ILLOP trap); 1 = Macrostore first (§6.10): a MID opcode enters Macrostore through the entry table; a table word of >0000 gives the baseline trap. Bits 1–2, the mapper: 0 = the 10A segment mapper; 1 = 99000-style, which behaves as 0 until it is designed; 2 = none: mapping stays off whatever map control >1FA0 bit 3 says, so addresses are logical >0000–>FFFF, LDS and LDD change nothing and no mapping error occurs (the bit itself still reads back as written, and the map files can still be loaded); 3 = reserved, behaves as 0. Defaults 0 and 0. There is no >F800–>FFFF window under code 4 (below).
 - **CPU ID** at >7FC0: bits 0 (the DM gives no CPU ID; Claude's choice, in `tomorrow.md`).
 - **Default device map:** the 10A's (decision 69 names no other).
 - **Platform** (decisions 74, 75; the addresses and formats are Claude's design). Programming details for the disk are in `docs/disk-programming.md`.
@@ -379,6 +379,27 @@ Personality code 4 (decision 69): the TMS99105A instruction set and the TMS99110
 | CIR CER | C set, OV reset |
 | CRI CRE | C and OV set when the value is out of range, else both reset |
 | LR STR NEGR | unchanged |
+
+### 6.10 99115A Macrostore (decision 77)
+
+The user chose the 99000 model of DM §7.3, an 8 KB Macrostore RAM and a CRU load port (decision 77). Nothing of Macrostore appears on the external bus (decision 34). Details not given by the DM are Claude's choices and are marked.
+
+**Space and loading.** Macrostore is its own 64K space. The RAM (in `crusys`, `MS_AW` = 12: 4K words, Macrostore >0000–>1FFE) is built when the build accepts code 4. Above the RAM, reads give >0000 and writes are dropped. The 99000's map: MRAM (the Macrostore workspace) at >0000–>001E, the entry table at >0800–>0812, the 99110A's MROM range up to >0BFE, its external Macrostore from >1000 (the >AAAA marker of DM §7.3.6 at >1000 is ordinary RAM here). The RAM keeps its contents over restarts and RSET (Claude's choice); it is not cleared at power-up beyond what the FPGA loads (zeros). Load port (privileged, any personality code):
+- **>7F00**, address register: 16 bits, a byte address (bit 15 ignored), read and write.
+- **>7F20**, data register: a 16-bit LDCR writes the word at the address, an STCR of any width reads it (a byte read gives the left byte); each adds 2 to the address. A write of another width is ignored and leaves the address.
+
+**Entry** (MID mode 1 under code 4, setup bit 0 at >7F40). A MID opcode (§6.9's list), XOP with ST11 = 1, or a bad second word of AM SM SLAM SRAM TMB TCMB TSMB reads the entry-table word: opcode bits 5–7 select >0800–>080E for single-word opcodes (DM Table 7), >0810 is the bad second word, >0812 the XOP. A table word of >0000 (Claude's choice) gives the baseline trap of §6.9 instead. Otherwise, in Macrostore: R13 = the old WP, R14 = the old PC (the word after the opcode; for a bad second word, the second word), R15 = the old ST, R5 = the opcode (the second word for a bad second word), R3 = the long-distance flags in bits 0–2 (>E000 when no LDS/LDD is active; DM §8.3's table: 110 LDS, 100 LDS LDS, 011 LDD, 010 LDD LDS, 000 LDS LDD), with bits 10, 11, 14, 15 of the first word for a bad second word and zeros elsewhere; R2 = the first LDS/LDD's address + 2 when one is active (otherwise unchanged). Then WP = >0000, PC = the table word, ST unchanged.
+
+**In Macrostore** (DM §7.3.3):
+- Instructions, workspace registers and immediate operands are in Macrostore space; symbolic addresses too. As base registers (*R, *R+, @X(R)), the registers at workspace addresses >04 >06 >0C–>14 >18–>1C (R2 R3 R6–R10 R12–R14 when WP is a multiple of >20) reach main memory, through the map ST8 selects; the others reach Macrostore (DM Tables 9, 10).
+- Long distance: an access through R6 or R8 (source codes) goes through the other map when LDS is active, through R7 or R12 (destination codes) when LDD is; after an EVAD whose target's Ts (Td) is 0, R8 (R7) counts as a workspace access and does not. The flags stay as at entry; writing R3 does not change them (Claude's simplification).
+- Super-privileged: no privilege check. No interrupt is taken (NMI included), and the 990/12 interruptible instructions do not stop. AF is not set by ST4 and ST10; a routine sets them in R15.
+- **SBO** (>1Dxx) jumps when an interrupt is pending (NMI, or a level the mask allows); **SBZ** (>1Exx) jumps when EQ is 0 and none is pending; **TB** does nothing (the DM leaves it undefined; Claude's choice).
+- **EVAD** (>0100–>013F; DM §7.3.3.5, Table 11): its operand is a word in format 1 form; the source field (bits 10–15) and the destination field (bits 4–9) are evaluated against the user's WP (R13) and PC (R14) in main memory, the source first: R8 = the source address, R7 = the destination address; mode 3: R10 = the address of the user's source register, R9 the destination's; no autoincrement is done; R14 += 2 for each index or symbolic word. EQ = (Ts = 3), L> = (Td ≠ 3), as the 99110A's ROM uses them. R4 is not touched. EVAD outside Macrostore stays MID.
+- **RTWP forms:** >0380 leaves Macrostore (WP PC ST from R13–R15) and clears the long-distance flags; >0382 does the same and sets ILLOP, so the level-2 trap follows; >0384 leaves keeping the flags for the next instruction, with no interrupt before it; >0381 is an RTWP inside Macrostore. A MID opcode inside Macrostore leaves as >0382 does (Claude's choice; the DM does not say).
+- BLWP inside Macrostore takes its vector by the operand rules and puts the new workspace in Macrostore.
+
+Tests: `sw/rtl/t_99ms.asm` (RTL-only, from the DM): the load port, entry and its registers, the base-register split, the baseline fallback, >0382 and a MID inside, EVAD as an emulated move (register, *R+, indexed, symbolic), SBO and SBZ, super-privilege from a user program, a bad second word, XOP with ST11, LDS and LDS LDD before a MID.
 
 ## 7. Privilege (decision 11, decision 15)
 
@@ -534,7 +555,9 @@ Decoded from the full 15-bit CRU address in every personality, never wrapped. Pr
 - **Not yet:** the active code doesn't change the instruction set (§14 step 11) or the boot ROM (step 10), and a restart doesn't change `CRUIN990`.
 - >7F80–>7F9E: the flash controller (§10.7).
 - >7F60–>7F7E: boot control (§10.8).
-- >7F00–>7F5E: reserved, read 0, writes ignored.
+- >7F40–>7F44: the 99115A setup fields (§6.9, decision 73).
+- >7F20–>7F3E: the Macrostore load port's data register, >7F00–>7F1E its address register (§6.10, decision 77); read 0 in a build without Macrostore.
+- >7F46–>7F5E: reserved, read 0, writes ignored.
 
 ### 10.5 TMS9902 console, CRU >1700 (interrupt 8)
 
@@ -1551,3 +1574,15 @@ Claude's design, for the T20. BDC's double dabble used to add 3 to each of the 3
 
 - Tests: `t_12bdc`, `t_12mw`, `t_12mp` match sim990; `t_x12dif`, `t_99dec` pass. With the digit carry dropped, `t_12bdc` differs.
 - **Efinity (T20):** x12 19,066 LUT4 + 1,639 ADD = 20,705 LEs; x12nf 15,780 + 1,278 = 17,058.
+
+### 17.38 Macrostore (decision 77)
+
+The 99000 Macrostore model of DM §7.3, as §6.10 describes it.
+- **Files:**
+  - `rtl/crusys.v`: the RAM (`MS_AW`, built when `PERS_OK` accepts code 4), one port shared by the core and the load port at >7F00/>7F20; `ms_on` = code 4 with MID mode 1.
+  - `rtl/core.v`, `rtl/core12.vh`: the `ms` state, the Macrostore map code (`MAP_MS`) on the memory call, the base-register split (mask >77CC), entry states `S_MSE0`–`S_MSE7`, EVAD states `S_EV*`, the RTWP forms, SBO/SBZ, the LDS/LDD flags and the first LDS/LDD address.
+  - `rtl/tms99k_top.v`, `tb/tb_core.v`: the `mst_*` wires.
+- **Claude's choices:** a table word of >0000 gives the baseline trap; a MID inside Macrostore leaves as >0382; TB does nothing; writing R3 does not change the long-distance flags; R4 is not touched by EVAD; the load port ignores writes other than 16 bits, and a byte read gives the left byte; the RAM keeps its contents over restarts.
+- **Tests:** `sw/rtl/t_99ms.asm` passes. With the base-register mask changed (>778C, >77CE), EVAD's EQ inverted, >0382 not setting ILLOP, or SBZ ignoring EQ, it fails.
+- **Resources:** Efinity x12 20,871 LUT4 + 1,670 ADD = 22,541 LEs (+1,836); x12nf 17,854 + 1,309 = 19,163 (+2,105). Vivado x12nf at 80 MHz: 10,646 LUTs (+731), 4,265 FFs, 5 BRAM tiles (+2 for the RAM), slack +0.904 ns; core 7,528 LUTs, crusys 681.
+- Regression: check, core, core-waits, rtl-tests, rtl-nofpu, m2, m3, vl, vl-tests, top, top-bios, top-bios12, top-bios10, bios-tests pass.

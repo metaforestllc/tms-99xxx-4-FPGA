@@ -15,6 +15,13 @@
 //                written value (SBZ clears, SBO sets, as sim990)
 //   >0FF0->0FFF  front panel, CRU >1FE0 (§10.3): writes latch the lights;
 //                reads 0 (switches open)
+//   >3F80->3F8F  Macrostore load port address, CRU >7F00 (decision 77,
+//                spec §6.10): a byte address, read/write bit by bit
+//   >3F90->3F9F  Macrostore load port data, CRU >7F20: a 16-bit LDCR writes
+//                the word at the address, an STCR reads it (a byte read gives
+//                its left byte); either adds 2 to the address. A write of
+//                another width is ignored. Beyond the RAM: reads 0, writes
+//                are dropped. Both ports read 0 in a build without Macrostore.
 //   >3FB0->3FBF  boot control, CRU >7F60 (§10.8): bit 0 the BIOS overlay;
 //                a write sets the pending value, a restart applies it;
 //                reads bit 0 active, bit 1 pending
@@ -69,7 +76,10 @@
 
 module crusys #(
     parameter [15:0] CORE_ID = 16'h3C1C,  // §10.4, decision 51
-    parameter [7:0]  PERS_OK = 8'h01      // personality codes this build accepts (bit n = code n)
+    parameter [7:0]  PERS_OK = 8'h01,     // personality codes this build accepts (bit n = code n)
+    // Macrostore RAM (decision 77, spec §6.10): 2^MS_AW words, built when
+    // the build accepts code 4 (the 99115A)
+    parameter integer MS_AW  = 12
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -108,6 +118,17 @@ module crusys #(
     output wire [2:0]  pers,        // active code
     output wire        eia_sel,     // active console model
     output wire [1:0]  s99_map,     // 99115A mapper setting (0 under other codes)
+    // Macrostore (decision 77, spec §6.10): the core's port (one-cycle
+    // request, ms_ack one cycle later with the data) and the MID mode
+    input  wire        ms_req,
+    /* verilator lint_off UNUSEDSIGNAL */   // without Macrostore in the build
+    input  wire        ms_we,
+    input  wire [15:0] ms_a,
+    input  wire [15:0] ms_wd,
+    /* verilator lint_on UNUSEDSIGNAL */
+    output wire [15:0] ms_rdata,
+    output reg         ms_ack,
+    output wire        ms_on,       // MID mode 1 under code 4: MID opcodes enter Macrostore
     output wire [3:0]  clk_lvl,
     output wire [3:0]  con_lvl,
     output wire [3:0]  dsk_lvl,
@@ -136,6 +157,8 @@ module crusys #(
                       A_MAP  = 15'h0FD0,
                       A_ERR  = 15'h0FE0,
                       A_PAN  = 15'h0FF0,
+                      A_MSA  = 15'h3F80,
+                      A_MSD  = 15'h3F90,
                       A_SET2 = 15'h3FA0,
                       A_BOOT = 15'h3FB0,
                       A_SET  = 15'h3FD0,
@@ -189,6 +212,39 @@ module crusys #(
     wire [15:0] setup = {p_code, p_map};
     assign s99_map = (a_code == 3'd4) ? a_s2[2:1] : 2'd0;
 
+    // ---------------- Macrostore RAM (decision 77) ----------------
+    // One port, the core's request or the load port's: they never meet, as
+    // the core makes one memory or CRU request at a time.
+    localparam MS_EN = PERS_OK[4] && (MS_AW > 0);
+    localparam integer MS_W = (MS_AW > 0) ? MS_AW : 1;
+    reg  [15:0] lp_a;                       // load port address (bytes)
+    /* verilator lint_off UNUSEDSIGNAL */   // bit 0; lp_we without Macrostore
+    reg         lp_we;
+    wire [15:0] ram_a  = ms_req ? ms_a : lp_a;
+    /* verilator lint_on UNUSEDSIGNAL */
+    wire        ram_in = (ram_a[15:1] >> MS_W) == 15'd0;
+    reg  [15:0] ram_q;
+    reg         ram_ok;
+    assign ms_rdata = ram_ok ? ram_q : 16'h0000;
+    assign ms_on    = MS_EN && (a_code == 3'd4) && a_s2[0];
+    generate
+        if (MS_EN) begin : g_ms
+            reg [15:0] mram [0:(1 << MS_W) - 1];
+            wire [MS_W-1:0] ra = ram_a[MS_W:1];
+            always @(posedge clk) begin
+                if ((ms_req ? ms_we : lp_we) && ram_in)
+                    mram[ra] <= ms_req ? ms_wd : c_wdata;
+                ram_q <= mram[ra];
+            end
+        end else begin : g_nms
+            always @(posedge clk) ram_q <= 16'h0000;
+        end
+    endgenerate
+    always @(posedge clk) begin
+        ms_ack <= ms_req && !rst;
+        ram_ok <= ram_in;
+    end
+
     // ---------------- read: every bit of the field in parallel ----------------
     function rbit;
         input [14:0] a;
@@ -198,9 +254,11 @@ module crusys #(
         input [15:0] su;
         input [1:0]  bc;
         input [2:0]  s2;
+        input [15:0] la;
         begin
             case (a[14:4])
                 A_SET2[14:4]: rbit = (a[3:2] == 2'd0 && a[1:0] != 2'd3) ? s2[a[1:0]] : 1'b0;
+                A_MSA[14:4]:  rbit = MS_EN && la[a[3:0]];
                 A_BOOT[14:4]: rbit = (a[3:1] == 3'd0) ? bc[a[0]] : 1'b0;
                 A_SET[14:4]:  rbit = su[a[3:0]];
                 A_ERR[14:4]:  rbit = e[a[3:0]];
@@ -216,12 +274,13 @@ module crusys #(
     genvar g;
     generate
         for (g = 0; g < 16; g = g + 1) begin : rd
-            assign ifield[g] = rbit(c_addr + g, errbits, map_en, meta, setup, {p_ovl, a_ovl}, p_s2);
+            assign ifield[g] = rbit(c_addr + g, errbits, map_en, meta, setup, {p_ovl, a_ovl}, p_s2, lp_a);
         end
     endgenerate
 
     // ---------------- transaction ----------------
-    localparam [2:0] C_IDLE = 3'd0, C_WR = 3'd1, C_ACK = 3'd2, C_WT = 3'd3, C_DSK = 3'd4;
+    localparam [2:0] C_IDLE = 3'd0, C_WR = 3'd1, C_ACK = 3'd2, C_WT = 3'd3, C_DSK = 3'd4,
+                     C_MS = 3'd5, C_MS2 = 3'd6;
     reg [2:0]  state;
     reg        dq_byte;                     // a byte transfer: left byte only
     reg [14:0] wa;
@@ -239,7 +298,9 @@ module crusys #(
         xi_ckon <= 1'b0;
         xi_ckof <= 1'b0;
         xi_lrex <= 1'b0;
+        lp_we   <= 1'b0;
         if (rst) begin
+            lp_a         <= 16'h0000;
             state        <= C_IDLE;
             c_rdata      <= 16'h0000;
             eb           <= 12'h000;
@@ -279,6 +340,13 @@ module crusys #(
                         c_rdata  <= 16'h0000;
                         w_touch  <= 1'b0;
                         state    <= (!c_we || c_cnt == 5'd16) ? C_DSK : C_ACK;
+                    end else if (MS_EN && c_addr[14:4] == A_MSD[14:4]) begin
+                        // the load port's data register: one word
+                        lp_we   <= c_we && (c_cnt == 5'd16 || c_cnt == 5'd0);
+                        dq_byte <= c_cnt != 5'd16 && c_cnt != 5'd0;
+                        c_rdata <= 16'h0000;
+                        w_touch <= 1'b0;
+                        state   <= C_MS;
                     end else if (c_we) begin
                         wa    <= c_addr;
                         wd    <= c_wdata;
@@ -324,6 +392,8 @@ module crusys #(
                             if (wa[3:0] == 4'd0) p_ovl <= wd[0];
                         A_SET2[14:4]:
                             if (wa[3:2] == 2'd0 && wa[1:0] != 2'd3) p_s2[wa[1:0]] <= wd[0];
+                        A_MSA[14:4]:
+                            lp_a[wa[3:0]] <= wd[0];
                         A_XI[14:4]:
                             case (wa[3:0])
                                 4'h2: xi_idle <= 1'b1;
@@ -348,6 +418,16 @@ module crusys #(
                 // registered interrupt request (irqroute) has followed the
                 // write before the core can reach its next boundary
                 C_WT: state <= C_ACK;
+
+                // load port: the RAM read or write happens in C_MS; the read
+                // data is ready in C_MS2
+                C_MS: state <= C_MS2;
+                C_MS2: begin
+                    if (!c_we)
+                        c_rdata <= dq_byte ? {8'h00, ms_rdata[15:8]} : ms_rdata;
+                    if (!c_we || !dq_byte) lp_a <= lp_a + 16'd2;
+                    state <= C_ACK;
+                end
 
                 C_DSK: if (dq_ack) begin
                     dq_req <= 1'b0;
