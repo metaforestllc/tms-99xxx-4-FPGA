@@ -103,6 +103,8 @@ Things parked on purpose, to pick up when they start to matter. Newest at the bo
 
 - **99115A personality, open points** (2026-12-16, from §14 step 12; Claude's notes; spec §6.9).
   - MID opcodes trap as ILLOP at level 2 (the 99000 with Macrostore off). A Macrostore (MID RAM, entry table, the >1000 = >AAAA pass-on) is later work.
+  - The setup fields of decision 73 (MID mode, mapper) at >7F40 are not built. The 99000-style mapper needs a design: TI's was an external 74LS610/612 on PSEL and the top address bits, with its registers wherever the board put them.
+  - PSEL on the external bus (decision 73, the user's note): with our own mapper driving the 24-bit address, PSEL may not be useful. It might appear only when the internal mapper is off, with the extension lines EA1–EA8 then free for another use.
 
 - **First BIOS, open points** (parked 2026-12-15, from §14 step 10; Claude's notes; spec §10.8, `bios/README.md`).
   - Recovery: a hard reset always shows the setup window, but with the delay set to 0 the only way into setup is a fresh settings record. A recovery key at any delay (or a held button) is still to do.

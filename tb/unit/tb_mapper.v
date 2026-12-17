@@ -31,7 +31,7 @@ module tb_mapper;
     mapper dut (.clk(clk), .rst(rst), .la(la), .mf(mf), .ph(ph), .pa(pa), .err(err), .tpcs(tpcs),
                 .men_we(men_we), .men_d(men_d), .map_en(map_en),
                 .ld_we(ld_we), .ld_idx(ld_idx), .ld_data(ld_data),
-                .ld_commit(ld_commit), .ld_file(ld_file),
+                .ld_commit(ld_commit), .ld_file(ld_file), .dw_we(1'b0),
                 .rd_file(rd_file), .rd_idx(rd_idx), .rd_data(rd_data));
 
     always #5 clk = ~clk;

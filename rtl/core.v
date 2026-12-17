@@ -1699,11 +1699,14 @@ module core #(
                 pc <= {mdr[15:1], 1'b0};
                 case (cs_type)
                     CS_TRAP: begin
-                        // clear ST6 ST7 ST8 ST10 ST11, keep ST9 (sim990); mask = level - 1
-                        st <= (st & 16'hFC40) | {12'h000, cs_mask};
+                        // 990: clear ST6 ST7 ST8 ST10 ST11, keep ST9 (sim990).
+                        // 99115A: clear ST7-ST11, keep ST6 (DM §4, Table 15).
+                        // Mask = level - 1.
+                        st <= (st & (x99_on ? 16'hFE00 : 16'hFC40)) | {12'h000, cs_mask};
                     end
                     CS_RESET: st <= 16'h0000;
-                    CS_XOP:   st <= (st & 16'hFE7F) | 16'h0200;     // set ST6, clear ST7 ST8
+                    // set ST6; clear ST7 ST8 (990) or ST7-ST11 (99115A, DM §10.5.4)
+                    CS_XOP:   st <= (st & (x99_on ? 16'hFE0F : 16'hFE7F)) | 16'h0200;
                     default:  ;                                     // BLWP: ST unchanged
                 endcase
                 state <= S_CS3;

@@ -331,7 +331,7 @@ The conversion rows differ from sim990 (§13.4).
 
 **Implementation** (Claude's design): `rtl/fpu.v`, a sequential unit started by the core. It works one hexadecimal digit of shift a clock and one bit of multiply or divide a clock, so it adds no wide shifter or multiplier to the clock path; the longest operation takes 74 clocks (decision 47: timing is not cycle-exact). The core loads the operand into the multiple-precision engine's `mba` and the FPA into `mbb` (§6.7), starts the unit with the top 64 bits of each, and stores the result back through the same engine. `tb_fpu` checks it against vectors that sim990's own `ibmfloat.c` computes (`sim/fpvec.c`, linked unchanged): the Asm Ref's examples, then random operands weighted toward the edges (unnormalized fractions, exponents near 0 and 127 and near each other, equal magnitudes), each operation and precision chosen afresh for each vector.
 
-### 6.9 99115A personality (decisions 69, 70)
+### 6.9 99115A personality (decisions 69, 70, 73)
 
 Personality code 4 (decision 69): the TMS99105A instruction set and the TMS99110A's Macrostore instructions, all in hardware. It is built with the /12 logic (`ISA12` = 1) and active while the core input `isa99` is high; the x12 build accepts codes 0, 1, 2 and 4 (`PERS_OK` = >17). Sources: the TMS99105A/99110A preliminary data manual (DM) and the 99110A's Macrostore ROM (`docs/99110a-macrorom.md`).
 
@@ -355,6 +355,9 @@ Personality code 4 (decision 69): the TMS99105A instruction set and the TMS99110
 **Other rules:**
 - **LREX:** the CRU external instruction only, with no NMI (conflict 10 in `compatibility-modes.md`; the 99000 treats it as a user-defined external instruction).
 - **User-mode RTWP and LST:** load ST bits 0–5 and 10 and clear bit 6, as the 10A already does (conflict 5).
+- **XOP** (DM §10.5.4): with ST11 = 1 it is a MID (DM §4.4.2), so it takes the level-2 ILLOP trap like the others, with the saved PC after the opcode and no operand evaluated. With ST11 = 0 it runs through its vector and sets ST6 and clears ST7–ST11; the 990 rule clears only ST7 and ST8.
+- **Interrupts and traps** clear ST7–ST11 and keep ST6 (DM §4.3, Table 15); the 990 rule (sim990) clears ST6, ST7, ST8, ST10, ST11 and keeps ST9. Checked by `sw/rtl/t_99xop.asm`.
+- **Setup fields** (decision 73; register layout Claude's proposal, not built): a second setup register at **>7F40**, pending and active like >7FA0 (§10.4), read only under code 4. Bit 0, the MID mode: 0 = baseline (MID opcodes take the level-2 ILLOP trap, as now), 1 = Macrostore first (the same until MID RAM exists: an unhandled MID ends in the level-2 trap, as the 99110A's pass-on does with no external Macrostore). Bits 1–2, the mapper: 0 = the 10A segment mapper (as now), 1 = 99000-style, 2 = none (a flat 64K), 3 reserved. Defaults 0 and 0.
 - **CPU ID** at >7FC0: bits 0 (the DM gives no CPU ID; Claude's choice, in `tomorrow.md`).
 - **Default device map:** the 10A's (decision 69 names no other).
 
@@ -1436,3 +1439,11 @@ Decision 71: 99115A software loads map files through the 10A map-chip registers 
 - **Check:** with `ldmap` forced to map file 2 (the 990 rule), `t_99map` fails on the first mapped read.
 - **Regression:** all passes. Lint is clean. The 11 unit tests pass. The 26 sim990 tests match at both SRAM speeds in Icarus and Verilator. The 18 RTL-only tests pass in Icarus and Verilator at both speeds. M2, M3, `top` and the 4 BIOS tests pass; `top-bios`, `top-bios12` and `top-bios10` boot V6 to `Year:` over the pins.
 - **Board, 80 MHz x12:** timing met, worst setup slack +0.701 ns, 13,216 LUTs (64 %). Not loaded.
+
+### 17.29 The 99115A's XOP and trap status (2026-12-16)
+
+Under code 4, XOP with ST11 = 0 clears ST7–ST11 (the 990 clears ST7 and ST8), and interrupts and traps keep ST6 and clear ST7–ST11 (the 990 rule, as sim990, clears ST6 and keeps ST9); DM §4.3, §10.5.4, Table 15. XOP with ST11 = 1 already took the level-2 ILLOP trap (§6.3), as a MID does on the 99000 with Macrostore off. Decision 73 (the MID mode and mapper as setup fields under code 4) recorded; the fields come next.
+
+- **Files:** `rtl/core.v` (the two status rules, under `x99_on`); `sw/rtl/t_99xop.asm` (XOP with ST11 = 1: saved PC, saved ST, ILLOP, no XOP vector taken; the status inside an XOP routine and inside the trap handler); `tb/unit/tb_mapper.v` (ties off `dw_we`, left unconnected in §17.28, which iverilog warned about).
+- **Check:** run as the 990/12, `t_99xop` fails on both status words.
+- **Regression:** all passes: lint, the 11 unit tests, the 26 sim990 tests at both speeds in Icarus and Verilator, the 19 RTL-only tests the same four ways, M2, M3, `top`, the 4 BIOS tests, and V6 to `Year:` in `top-bios`, `top-bios12` and `top-bios10`.
