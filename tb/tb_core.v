@@ -114,10 +114,11 @@ module tb_core #(
     wire        perr, tpcs;
     wire        men_we, men_d;
     wire        map_en;
+    wire [1:0]  s99_map;                // crusys: 99115A mapper setting (decision 73)
 
     mapper #(.PHYS(ISA12)) u_map (
         .clk(clk), .rst(rst), .la(m_la), .mf(m_map), .ph(m_ph), .pa(pa), .err(perr), .tpcs(tpcs),
-        .men_we(men_we), .men_d(men_d), .map_en(map_en),
+        .men_we(men_we), .men_d(men_d), .map_en(map_en), .nomap(s99_map == 2'd2),
         .ld_we(ml_we), .ld_idx(ml_idx), .ld_data(ml_data),
         .ld_commit(ml_commit), .ld_file(ml_file), .dw_we(ml_dw),
         .rd_file(ml_file), .rd_idx(ml_idx), .rd_data(map_rd));
@@ -129,7 +130,7 @@ module tb_core #(
     wire [15:0] sh_rd;
     mapper #(.PHYS(ISA12)) u_shadow (
         .clk(clk), .rst(rst), .la(sh_la), .mf({1'b0, dbg_st[7]}), .ph(5'd0), .pa(sh_pa), .err(sh_err),
-        .tpcs(sh_tpcs), .men_we(men_we), .men_d(men_d), .map_en(),
+        .tpcs(sh_tpcs), .men_we(men_we), .men_d(men_d), .map_en(), .nomap(s99_map == 2'd2),
         .ld_we(ml_we), .ld_idx(ml_idx), .ld_data(ml_data),
         .ld_commit(ml_commit), .ld_file(ml_file), .dw_we(ml_dw),
         .rd_file(2'd0), .rd_idx(3'd0), .rd_data(sh_rd));
@@ -255,7 +256,7 @@ module tb_core #(
         .err_tlto(tl_timeout), .err_irq(err_irq), .errbits(errbits),
         .men_we(men_we), .men_d(men_d), .map_en(map_en),
         .panel_lights(lights), .meta(metareg),
-        .restart(restart), .ovl_init(ovl_init), .pers_init(pers_init), .ovl(ovl), .pers(pers), .eia_sel(eia_sel),
+        .restart(restart), .ovl_init(ovl_init), .pers_init(pers_init), .ovl(ovl), .pers(pers), .eia_sel(eia_sel), .s99_map(s99_map),
         .clk_lvl(clk_lvl), .con_lvl(con_lvl), .dsk_lvl(dsk_lvl),
         .xi_idle(xi_idle), .xi_rset(xi_rset), .xi_ckon(xi_ckon), .xi_ckof(xi_ckof),
         .xi_lrex(xi_lrex),

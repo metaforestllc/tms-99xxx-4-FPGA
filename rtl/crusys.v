@@ -18,6 +18,11 @@
 //   >3FB0->3FBF  boot control, CRU >7F60 (§10.8): bit 0 the BIOS overlay;
 //                a write sets the pending value, a restart applies it;
 //                reads bit 0 active, bit 1 pending
+//   >3FA0->3FA2  99115A setup fields, CRU >7F40 (§6.9, decision 73): bit 0
+//                MID mode, bits 1-2 mapper (0 10A, 1 99000-style, 2 none);
+//                a write sets the pending value, a restart applies it;
+//                reads the pending value; s99_map is the active mapper
+//                field under code 4 and 0 under any other code
 //   >3FD0->3FDF  setup register, CRU >7FA0 (§10.4): the pending device map
 //                (bits 0-12, read/write) and the pending personality code
 //                (bits 13-15, read-only)
@@ -98,6 +103,7 @@ module crusys #(
     output wire        ovl,         // active BIOS overlay
     output wire [2:0]  pers,        // active code
     output wire        eia_sel,     // active console model
+    output wire [1:0]  s99_map,     // 99115A mapper setting (0 under other codes)
     output wire [3:0]  clk_lvl,
     output wire [3:0]  con_lvl,
     output wire [3:0]  dsk_lvl,
@@ -119,6 +125,7 @@ module crusys #(
                       A_MAP  = 15'h0FD0,
                       A_ERR  = 15'h0FE0,
                       A_PAN  = 15'h0FF0,
+                      A_SET2 = 15'h3FA0,
                       A_BOOT = 15'h3FB0,
                       A_SET  = 15'h3FD0,
                       A_ID   = 15'h3FE0,
@@ -135,6 +142,12 @@ module crusys #(
     reg [12:0] a_map, p_map;
     reg        w_touch;                     // this write touched the field
     reg        a_ovl, p_ovl;                // BIOS overlay, active and pending
+    // 99115A setup fields, active and pending. The active MID mode (a_s2[0])
+    // has no effect until MID RAM exists (spec §6.9).
+    /* verilator lint_off UNUSEDSIGNAL */
+    reg [2:0]  a_s2;
+    /* verilator lint_on UNUSEDSIGNAL */
+    reg [2:0]  p_s2;
     assign ovl = a_ovl;
 
     function [12:0] defmap;                 // {model, disk, console, clock}
@@ -163,6 +176,7 @@ module crusys #(
     assign con_lvl = a_map[7:4];
     assign clk_lvl = a_map[3:0];
     wire [15:0] setup = {p_code, p_map};
+    assign s99_map = (a_code == 3'd4) ? a_s2[2:1] : 2'd0;
 
     // ---------------- read: every bit of the field in parallel ----------------
     function rbit;
@@ -172,8 +186,10 @@ module crusys #(
         input [15:0] m;
         input [15:0] su;
         input [1:0]  bc;
+        input [2:0]  s2;
         begin
             case (a[14:4])
+                A_SET2[14:4]: rbit = (a[3:2] == 2'd0 && a[1:0] != 2'd3) ? s2[a[1:0]] : 1'b0;
                 A_BOOT[14:4]: rbit = (a[3:1] == 3'd0) ? bc[a[0]] : 1'b0;
                 A_SET[14:4]:  rbit = su[a[3:0]];
                 A_ERR[14:4]:  rbit = e[a[3:0]];
@@ -189,7 +205,7 @@ module crusys #(
     genvar g;
     generate
         for (g = 0; g < 16; g = g + 1) begin : rd
-            assign ifield[g] = rbit(c_addr + g, errbits, map_en, meta, setup, {p_ovl, a_ovl});
+            assign ifield[g] = rbit(c_addr + g, errbits, map_en, meta, setup, {p_ovl, a_ovl}, p_s2);
         end
     endgenerate
 
@@ -226,6 +242,8 @@ module crusys #(
             w_touch      <= 1'b0;
             a_ovl        <= ovl_init;
             p_ovl        <= ovl_init;
+            a_s2         <= 3'd0;
+            p_s2         <= 3'd0;
             wa           <= 15'd0;
             wd           <= 16'h0000;
             wn           <= 5'd0;
@@ -277,6 +295,8 @@ module crusys #(
                             if (wa[3:0] <= 4'd12) p_map[wa[3:0]] <= wd[0];
                         A_BOOT[14:4]:
                             if (wa[3:0] == 4'd0) p_ovl <= wd[0];
+                        A_SET2[14:4]:
+                            if (wa[3:2] == 2'd0 && wa[1:0] != 2'd3) p_s2[wa[1:0]] <= wd[0];
                         A_XI[14:4]:
                             case (wa[3:0])
                                 4'h2: xi_idle <= 1'b1;
@@ -307,6 +327,7 @@ module crusys #(
                     if (w_touch && PERS_OK[w_code]) begin
                         p_code <= w_code;
                         p_map  <= defmap(w_code);
+                        p_s2   <= 3'd0;
                     end
                     w_touch <= 1'b0;
                 end
@@ -316,6 +337,7 @@ module crusys #(
                 a_ovl  <= p_ovl;
                 a_code <= p_code;
                 a_map  <= p_map;
+                a_s2   <= p_s2;
             end
 
             // error sources win over a clear in the same cycle

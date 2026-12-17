@@ -55,6 +55,7 @@ module mapper #(
     input  wire        men_we,
     input  wire        men_d,
     output reg         map_en,
+    input  wire        nomap,           // 99115A mapper "none" (decision 73): mapping stays off
     // map file load
     input  wire        ld_we,
     input  wire [2:0]  ld_idx,
@@ -127,7 +128,8 @@ module mapper #(
     end
 
     wire mf3 = (PHYS != 0) && (mf == 2'd3);
-    assign tpcs = (la[15:11] == 5'b11111) && !mf3 && (!map_en || mf == 2'd0);
+    wire men = map_en && !nomap;        // mapping in effect
+    assign tpcs = (la[15:11] == 5'b11111) && !mf3 && (!men || mf == 2'd0);
 
     // Translation. The file's three limits and biases are picked by a
     // plain 3-way select on mf, not indexed by 3 * mf.
@@ -161,7 +163,7 @@ module mapper #(
             pa = {ph, la};
         else if (tpcs)
             pa = {5'b11111, la};
-        else if (!map_en)
+        else if (!men)
             pa = {5'b00000, la};
         else begin
             pa  = {bsel, 5'b00000} + {5'b00000, la};
