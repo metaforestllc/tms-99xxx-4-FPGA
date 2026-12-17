@@ -211,8 +211,17 @@ A **boot image** is loaded whole, header included, at its load address. Header:
 | 3 | WP |
 | 4 | PC |
 
+**With a Macrostore section** (decision 78; the format is Claude's design): magic >9916 instead of >9915, and two more header words:
+
+| Word | Contents |
+|---|---|
+| 5 | Macrostore address of the section (even; normally >0800, the entry table) |
+| 6 | length of the section in words (0 allowed) |
+
+Word 2 still counts the header and the image's own words (at least 7). The section's words follow them in the file, are loaded after them in RAM (so the whole, image and section, must keep to the rules below), and the BIOS sends them through the Macrostore load port (CRU >7F00 address, >7F20 data; `rtl1-core-spec.md` §6.10) before the restart. Words beyond the build's Macrostore RAM (8 KB, >0000–>1FFE) are dropped. The BIOS loads the section whatever the entry's MID mode; only with MID mode 1 does a MID opcode reach it. A device 3 entry (the boot ROM) has no header and no section; a boot ROM program can fill Macrostore itself through the port. Example: `sw/board/hello99ms.asm`.
+
 The BIOS puts the WP and PC at >FFFC and >FFFE, so the restart enters the image with them, under code 4 with mapping off and the setup fields of the entry. The image may not touch >0100–>0FFF (the BIOS's own RAM, in use while it loads) or >E000–>F7FF (hidden by the BIOS overlay while it loads); the BIOS refuses an image that does, or has the wrong magic, and goes on to the next entry. A boot image on the disk usually loads the rest of its system itself, through the controller as in section 7.2.
 
-`sw/board/hello99.asm` is a small example: it loads at >2000, prints a line on the console and stops. The BIOS tests in `sim/bios_rtl.py` boot it from a disk image (`x99d`) and from the flash model (`x99f`).
+`sw/board/hello99.asm` is a small example: it loads at >2000, prints a line on the console and stops. The BIOS tests in `sim/bios_rtl.py` boot it from a disk image (`x99d`) and from the flash model (`x99f`); `x99m` and `x99mf` do the same with `sw/board/hello99ms.asm`, whose Macrostore section supplies the routine for a MID opcode it runs.
 
 To put an image on a card, write it into a sim990 disk image file from sector 0 on (sector *n* is at byte 16 + *n* × (288 + overhead)) and copy that to the card with `tools/sdimg.py`. Writing an image into the board's configuration flash has no tool yet.

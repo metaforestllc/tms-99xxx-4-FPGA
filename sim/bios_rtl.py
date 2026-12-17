@@ -23,6 +23,10 @@ WP >0080) and is checked there:
             it by DMA and the image prints its line (decision 74)
   x99f      the same image from the configuration flash at >3C0000 (offset 0
             of the 64 KB flash model), with mapper field 1 (setup value 2)
+  x99m      a 99115A entry from the SD card with MID mode 1: the boot image of
+            sw/board/hello99ms.asm, with a Macrostore section the BIOS sends
+            through the load port (decision 78); its MID opcode runs there
+  x99mf     the same image from the configuration flash
   x99n      a 99115A entry from an SD card with no boot image: refused,
             nothing else to boot
 Scenarios that don't reach boot10a give their own end (stop kind, PC, WP;
@@ -51,17 +55,21 @@ def build():
                    check=True, stdout=subprocess.DEVNULL)
     subprocess.run([sys.executable, os.path.join(REPO, "bios", "mkbios.py"), obj,
                     os.path.join(OUT, "bios.hex")], check=True, stdout=subprocess.DEVNULL)
-    # the 99115A boot image: assembled, then its header's length in words
-    src = os.path.join(REPO, "sw", "board", "hello99.asm")
-    obj = os.path.join(OUT, "hello99.obj")
-    subprocess.run([ASM990, "-m", "12", "-l", os.path.join(OUT, "hello99.lst"), "-o", obj, src],
-                   check=True, stdout=subprocess.DEVNULL)
-    img = os.path.join(OUT, "hello99.img")
-    subprocess.run([sys.executable, os.path.join(REPO, "boot10a", "obj2rom.py"), obj, img,
-                    "0x2000", "0x1000"], check=True)
-    data = open(img, "rb").read()
-    n = (data[4] << 8) | data[5]
-    open(img, "wb").write(data[:2 * n])
+    # the 99115A boot images: assembled, then the header's length in words
+    # (plus the Macrostore section's, magic >9916)
+    for name in ("hello99", "hello99ms"):
+        src = os.path.join(REPO, "sw", "board", name + ".asm")
+        obj = os.path.join(OUT, name + ".obj")
+        subprocess.run([ASM990, "-m", "12", "-l", os.path.join(OUT, name + ".lst"), "-o", obj, src],
+                       check=True, stdout=subprocess.DEVNULL)
+        img = os.path.join(OUT, name + ".img")
+        subprocess.run([sys.executable, os.path.join(REPO, "boot10a", "obj2rom.py"), obj, img,
+                        "0x2000", "0x1000"], check=True)
+        data = open(img, "rb").read()
+        n = (data[4] << 8) | data[5]
+        if data[0:2] == b"\x99\x16":
+            n += (data[12] << 8) | data[13]
+        open(img, "wb").write(data[:2 * n])
 
 
 def disk_with(path, image):
@@ -125,6 +133,16 @@ SCEN = {
         want=[" 1: 99115A   from flash image, MID 0, mapper 1", "Boot 1: 99115A   from the flash image",
               "Hello from the 99115A boot image"],
         err="0000", s99=(4, 2), end=("IDLE", None, "3000")),
+    "x99m": dict(
+        conin=b" 141\r10B", flash=None, disk="hello99ms", image="hello99ms",
+        want=[" 1: 99115A   from SD card, MID 1", "Boot 1: 99115A   from the SD card",
+              "Macrostore OK"],
+        err="0000", s99=(4, 1), end=("IDLE", None, "3000")),
+    "x99mf": dict(
+        conin=b" 142\r10B", flash=None, flashimg=True, image="hello99ms",
+        want=[" 1: 99115A   from flash image, MID 1", "Boot 1: 99115A   from the flash image",
+              "Macrostore OK"],
+        err="0000", s99=(4, 1), end=("IDLE", None, "3000")),
     "x99n": dict(
         conin=b" 141\r00B", flash=None, disk="plain", stopstr="Nothing to boot",
         want=["Boot 1: 99115A   from the SD card", "   no boot image", "Nothing to boot"],
@@ -152,14 +170,14 @@ def run(name, sim):
             "+maxcycles=12000000", "+stoppc=FC00"]
     if sc["flash"]:
         args.append("+flash=" + os.path.join(OUT, sc["flash"], "flash.hex"))
-    img = open(os.path.join(OUT, "hello99.img"), "rb").read()
+    img = open(os.path.join(OUT, sc.get("image", "hello99") + ".img"), "rb").read()
     if sc.get("flashimg"):
         f = os.path.join(d, "flashin.hex")
         open(f, "w").write("@0000\n" + "".join("%02X\n" % b for b in img))
         args.append("+flash=" + f)
     if sc.get("disk"):
         f = os.path.join(d, "disk.dsk")
-        disk_with(f, img if sc["disk"] == "hello99" else None)
+        disk_with(f, img if sc["disk"] != "plain" else None)
         args.append("+disk=" + f)
     if sc.get("stopstr"):
         args.append("+stopstr=" + sc["stopstr"])
@@ -202,7 +220,7 @@ def main():
     sim = os.path.join(HERE, "build", "vl", "tb_core") if vl else os.path.join(HERE, "build", "tb_core.vvp")
     build()
     with ThreadPoolExecutor(7) as ex:
-        res = list(ex.map(lambda n: run(n, sim), ["defaults", "setup", "page", "x99", "x99d", "x99f", "x99n"]))
+        res = list(ex.map(lambda n: run(n, sim), ["defaults", "setup", "page", "x99", "x99d", "x99f", "x99m", "x99mf", "x99n"]))
     res.append(run("saved", sim))                  # needs setup's flash
     fails = 0
     for name, bad in res:

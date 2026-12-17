@@ -31,6 +31,10 @@
 *      vector). A boot image starts with a 5-word header (spec 6.9):
 *      >9915, load address, length in words (header included), WP, PC;
 *      it is loaded whole at the load address, and WP and PC go to >FFFC.
+*      Magic >9916 (decision 78) adds header words 5 and 6, a Macrostore
+*      address and a length in words; that many words follow the image's
+*      length, are loaded after it, and go through the load port at >7F00
+*      and >7F20 to Macrostore before the hand-over.
 *      It may not touch >0100->0FFF (ours) or >E000->F7FF (the overlay).
 *      Writes at >F800 and up, and the boot ROM's copy at physical
 *      >1FF000, go through map file 2 (LDS, LDD) with mapping on and map
@@ -71,8 +75,11 @@ S99R	EQU	>7F40		99115A setup fields
 METAF	EQU	>7FFA		metaregister field, 3 bits
 MAPC	EQU	>1FA0		map control: bit 3 mapping on
 DSK	EQU	>F800		disk controller (TPCS window, this personality)
-HDR	EQU	>0F00		a boot image's header, 5 words
+HDR	EQU	>0F00		a boot image's header, 5 or 7 words
 IMAGIC	EQU	>9915		boot image magic
+IMAGM	EQU	>9916		the same with a Macrostore section (decision 78)
+MSADR	EQU	>7F00		Macrostore load port: address
+MSDAT	EQU	>7F20		Macrostore load port: data
 FIMG	EQU	>003C		flash image: address bits 23-16 (>3C0000)
 COREID	EQU	>7FC0
 *
@@ -340,7 +347,7 @@ LOAD4	AI	R10,-8
 	JEQ	LROM
 	CI	R6,1			the header
 	JNE	LH1
-	LI	R0,10
+	LI	R0,14
 	LI	R1,HDR
 	BL	@DSKRD
 	JNE	LDERR
@@ -348,14 +355,12 @@ LOAD4	AI	R10,-8
 LH1	LI	R1,FIMG
 	CLR	R2
 	LI	R3,HDR
-	LI	R4,10
+	LI	R4,14
 	BL	@FREAD
-LH2	C	@HDR,@KIMAG
+LH2	BL	@HCHK			the magic; R4 = length in words, all of it
+	MOV	R0,R0
 	JNE	LBAD
 	MOV	@HDR+2,R3		R3 = load address
-	MOV	@HDR+4,R4		R4 = length in words
-	CI	R4,5
-	JL	LBAD
 	MOV	R3,R0
 	ANDI	R0,1
 	JNE	LBAD
@@ -398,7 +403,8 @@ LF1	BL	@FXFER
 	DEC	R4
 	JNE	LF1
 	SBZ	8
-LVEC	LI	R12,MAPC		the image's WP and PC to >FFFC
+LVEC	BL	@MSLD			a Macrostore section
+	LI	R12,MAPC		the image's WP and PC to >FFFC
 	SBO	3
 	LDD	@MFID
 	MOV	@HDR+6,@>FFFC
@@ -429,6 +435,51 @@ LRET	MOV	*R10+,R9
 	MOV	*R10+,R7
 	MOV	*R10+,R11
 	RT
+*
+* HCHK: the header's magic. >9915: at least 5 words, no Macrostore section;
+* >9916 (decision 78): at least 7 words, an even Macrostore address, the
+* section's words counted in. R4 = the words to load; R0 = 0 if good.
+HCHK	MOV	@HDR+4,R4
+	C	@HDR,@KIMAG
+	JNE	HC1
+	CLR	@HDR+12			no Macrostore section
+	CI	R4,5
+	JL	HCBAD
+	JMP	HCOK
+HC1	C	@HDR,@KIMAGM
+	JNE	HCBAD
+	CI	R4,7
+	JL	HCBAD
+	MOV	@HDR+10,R0
+	ANDI	R0,1
+	JNE	HCBAD
+	A	@HDR+12,R4
+	JOC	HCBAD
+HCOK	CLR	R0
+	RT
+HCBAD	SETO	R0
+	RT
+*
+* MSLD: a Macrostore section (header word 6 words, to Macrostore address
+* word 5, from RAM after the image's own words) through the load port;
+* the source is read through map file 2 (the identity) with mapping on,
+* for an image at >F800 and up. Uses R0, R1, R4, R12.
+MSLD	MOV	@HDR+12,R4
+	JEQ	MSL2
+	LI	R12,MSADR
+	MOV	@HDR+10,R0
+	LDCR	R0,0
+	MOV	@HDR+4,R1
+	A	R1,R1
+	A	@HDR+2,R1
+	LI	R12,MAPC
+	SBO	3
+	LI	R12,MSDAT
+MSL1	LDS	@MFID
+	LDCR	*R1+,0
+	DEC	R4
+	JNE	MSL1
+MSL2	RT
 *
 * DSKRD: read R0 bytes from sector 0 (cylinder 0, head 0) of unit 0 to
 * physical R1 (the low 64K); EQ if no error. Uses R7, R8.
@@ -991,6 +1042,7 @@ KSD	BYTE	1			device: SD card
 KC4	BYTE	4			personality: 99115A
 	EVEN
 KIMAG	DATA	IMAGIC
+KIMAGM	DATA	IMAGM
 MFID	DATA	0,0,0,0,0,0		map file: the identity
 MFRC	DATA	0,>F7A0,0,0,0,0		map file: >FC00 at physical >1FF000
 MSRC	DATA	MSD,MFLI,MROMI		boot messages by device

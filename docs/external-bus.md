@@ -2,7 +2,7 @@
 
 The module's contract with platforms. Status 2026-12-10. Decisions are cited by number from `design-decision-log.md`; anything not cited as a decision is Claude's proposal.
 
-Decisions this rests on: 16 (non-multiplexed), 17 (no TILINE), 24 (bit-field CRU inside), 25 (ALATCH), 26 (CLKOUT), 32 (99000 bus semantics outside), 33 (bus-status lines), 34 (no external Macrostore), 36–37 (address width, 990 mapping default), 38 (no timeout), 39 (decoupled bus interface, HOLD), 40 (interrupt pass-through), 42 (BIOS boot, no probing), 43 (64-pin module, USB, power; R/W, RD and WE/IOCLK all kept; no /APP; no clock input), 72 (pinout: the 99105A's layout, demultiplexed).
+Decisions this rests on: 16 (non-multiplexed), 17 (no TILINE), 24 (bit-field CRU inside), 25 (ALATCH), 26 (CLKOUT), 32 (99000 bus semantics outside), 33 (bus-status lines), 34 (no external Macrostore), 36–37 (address width, 990 mapping default), 38 (no timeout), 39 (decoupled bus interface, HOLD), 40 (interrupt pass-through), 42 (BIOS boot, no probing), 43 (64-pin module, USB, power; R/W, RD and WE/IOCLK all kept; no /APP; no clock input), 72 (pinout: the 99105A's layout, demultiplexed), 79 (PSEL as on the 99000).
 
 Main source: TMS99105A data manual §3 (local bus), §4 (interrupts), §5 (I/O), Table 2 (bus status codes), Table 13 (pins). Its timing figures don't survive OCR; edge placements marked "to check" need the figures read from the scan.
 
@@ -14,7 +14,7 @@ Main source: TMS99105A data manual §3 (local bus), §4 (interrupts), §5 (I/O),
 | Address | word address lines, TI numbering (MSB first): A0–A14 and the extension EA1–EA8; see §2 | 23 | A0–A14 in the address phase |
 | Cycle control | ALATCH, RD, WE/IOCLK, R/W, MEM, BST1, BST2, BST3 | 8 | same |
 | Handshake | READY (in), HOLD (in) | 2 | same |
-| Paging, clock | PSEL, CLKOUT | 2 | PSEL (on AD15 in the address phase), CLKOUT |
+| Paging, clock | PSEL (decision 79), CLKOUT | 2 | PSEL (on AD15 in the address phase), CLKOUT |
 | Interrupts | INTREQ, IC0–IC3 (in) | 5 | same |
 | Reset, load | RESET, NMI/LOAD (in) | 2 | RESET, NMI |
 | Power | +5 V (jumper to USB VBUS), +3.3 V aux out | 2 | Vcc |
@@ -32,25 +32,82 @@ Not present (decisions 43, 34): XTAL1/CLKIN, XTAL2, /APP.
 
 The module's pinout follows the TMS99105A's 40-pin layout (DM Figure 31), with the multiplexed address/data bus split in two (decision 72, replacing decision 44's TMS9900 layout). The rule: the 99105A's control, interrupt, status, clock and power pins keep their order at the two top corners of the package (pins 1–15 and 55–64 here, 1–15 and 31–40 there). The 99105A's AD bus runs from pin 16 down the left side and up the right side to pin 31; here the data bus takes the left side from pin 16 and the address bus the right side, ending with A14 next to PSEL as on the 99105A (A14/D14 at 30, PSEL/D15 at 31). Pin 1 is at the top left; pins 32 and 33 are at the bottom.
 
-| Pin | Module | 99105A pin | | Pin | Module | 99105A pin |
-|---|---|---|---|---|---|---|
-| 1 | WE/IOCLK | 1 | | 64 | MEM | 40 |
-| 2 | RD | 2 | | 63 | BST1 | 39 |
-| 3 | RESET | 3 | | 62 | BST2 | 38 |
-| 4 | **HOLDA** (output, driven for the whole hold) | 4 (/APP, not present: decision 34) | | 61 | BST3 | 37 |
-| 5 | HOLD | 5 | | 60 | spare (reserved, no connect) | 36 (XTAL1/CLKIN) |
-| 6 | GND | 6 (Vss) | | 59 | **+3.3 V aux out** | 35 (XTAL2) |
-| 7 | READY | 7 | | 58 | CLKOUT | 34 |
-| 8 | INTREQ | 8 | | 57 | GND | 33 (Vss) |
-| 9 | NMI/LOAD | 9 | | 56 | ALATCH | 32 |
-| 10 | IC0 | 10 | | 55 | PSEL | 31 (PSEL/D15/OUT) |
-| 11 | IC1 | 11 | | 54 | A14 (word-address LSB) | 30 (A14/D14) |
-| 12 | IC2 | 12 | | 53–41 | A13 … A1 | 29–17 |
-| 13 | IC3 | 13 | | 40 | A0 | 16 (A0/D0/IN) |
-| 14 | R/W | 14 | | 39 | EA1 | — |
-| 15 | **+5 V** (jumper to USB VBUS) | 15 (Vcc) | | 38–34 | EA2 … EA6 | — |
-| 16–31 | D0 … D15 (D0 serial CRU in, D15 serial CRU out) | 16–31 (AD0 … PSEL/D15) | | 33 | EA7 | — |
-| 32 | EA8 (address MSB) | — | | | | |
+```
+               +-----------\_/-----------+
+  WE/IOCLK   1 |                         | 64  MEM
+        RD   2 |                         | 63  BST1
+     RESET   3 |                         | 62  BST2
+     HOLDA   4 |                         | 61  BST3
+      HOLD   5 |                         | 60  spare
+       GND   6 |                         | 59  +3.3V out
+     READY   7 |                         | 58  CLKOUT
+    INTREQ   8 |                         | 57  GND
+  NMI/LOAD   9 |                         | 56  ALATCH
+       IC0  10 |                         | 55  PSEL
+       IC1  11 |                         | 54  A14
+       IC2  12 |                         | 53  A13
+       IC3  13 |                         | 52  A12
+       R/W  14 |                         | 51  A11
+       +5V  15 |                         | 50  A10
+        D0  16 |                         | 49  A9
+        D1  17 |                         | 48  A8
+        D2  18 |                         | 47  A7
+        D3  19 |                         | 46  A6
+        D4  20 |                         | 45  A5
+        D5  21 |                         | 44  A4
+        D6  22 |                         | 43  A3
+        D7  23 |                         | 42  A2
+        D8  24 |                         | 41  A1
+        D9  25 |                         | 40  A0
+       D10  26 |                         | 39  EA1
+       D11  27 |                         | 38  EA2
+       D12  28 |                         | 37  EA3
+       D13  29 |                         | 36  EA4
+       D14  30 |                         | 35  EA5
+       D15  31 |                         | 34  EA6
+       EA8  32 |                         | 33  EA7
+               +-------------------------+
+                top view, pin 1 top left
+```
+
+The same, with the 99105A pin each takes (— where the 99105A has none):
+
+| Pin | Module | 99105A pin | Pin | Module | 99105A pin |
+|---|---|---|---|---|---|
+| 1 | WE/IOCLK | 1 | 64 | MEM | 40 |
+| 2 | RD | 2 | 63 | BST1 | 39 |
+| 3 | RESET | 3 | 62 | BST2 | 38 |
+| 4 | HOLDA | 4 (/APP) | 61 | BST3 | 37 |
+| 5 | HOLD | 5 | 60 | spare | 36 (XTAL1/CLKIN) |
+| 6 | GND | 6 (Vss) | 59 | +3.3V out | 35 (XTAL2) |
+| 7 | READY | 7 | 58 | CLKOUT | 34 |
+| 8 | INTREQ | 8 | 57 | GND | 33 (Vss) |
+| 9 | NMI/LOAD | 9 | 56 | ALATCH | 32 |
+| 10 | IC0 | 10 | 55 | PSEL | 31 (PSEL/D15/OUT) |
+| 11 | IC1 | 11 | 54 | A14 | 30 (A14/D14) |
+| 12 | IC2 | 12 | 53 | A13 | 29 (A13/D13) |
+| 13 | IC3 | 13 | 52 | A12 | 28 (A12/D12) |
+| 14 | R/W | 14 | 51 | A11 | 27 (A11/D11) |
+| 15 | +5V | 15 (Vcc) | 50 | A10 | 26 (A10/D10) |
+| 16 | D0 | 16 (A0/D0/IN) | 49 | A9 | 25 (A9/D9) |
+| 17 | D1 | 17 (A1/D1) | 48 | A8 | 24 (A8/D8) |
+| 18 | D2 | 18 (A2/D2) | 47 | A7 | 23 (A7/D7) |
+| 19 | D3 | 19 (A3/D3) | 46 | A6 | 22 (A6/D6) |
+| 20 | D4 | 20 (A4/D4) | 45 | A5 | 21 (A5/D5) |
+| 21 | D5 | 21 (A5/D5) | 44 | A4 | 20 (A4/D4) |
+| 22 | D6 | 22 (A6/D6) | 43 | A3 | 19 (A3/D3) |
+| 23 | D7 | 23 (A7/D7) | 42 | A2 | 18 (A2/D2) |
+| 24 | D8 | 24 (A8/D8) | 41 | A1 | 17 (A1/D1) |
+| 25 | D9 | 25 (A9/D9) | 40 | A0 | 16 (A0/D0/IN) |
+| 26 | D10 | 26 (A10/D10) | 39 | EA1 | — |
+| 27 | D11 | 27 (A11/D11) | 38 | EA2 | — |
+| 28 | D12 | 28 (A12/D12) | 37 | EA3 | — |
+| 29 | D13 | 29 (A13/D13) | 36 | EA4 | — |
+| 30 | D14 | 30 (A14/D14) | 35 | EA5 | — |
+| 31 | D15 | 31 (PSEL/D15/OUT) | 34 | EA6 | — |
+| 32 | EA8 | — | 33 | EA7 | — |
+
+HOLDA (pin 4) is an output driven for the whole hold; /APP is not present (decision 34). Pin 60 is reserved, no connect. EA8 is the address MSB, A14 the word-address LSB. +5 V has a jumper to USB VBUS.
 
 - **Address lines** run in one sequence around the bottom of the package: EA8 (pin 32, the most significant), EA7 (33) up to EA1 (39), then A0 (40) up to A14 (54). EA1 is the next bit above A0. A build using only the 990's 2 MB space drives EA6–EA8 low.
 - **Data lines** D0–D15 are on pins 16–31, the pins of the 99105A's AD0–AD4 and the left half of its bus; D0 keeps the 99105A's AD0 pin (16).
@@ -63,7 +120,7 @@ The module's pinout follows the TMS99105A's 40-pin layout (DM Figure 31), with t
 
 - Physical **byte** address width is a build parameter (decision 36); the pins carry the **word** address, bits 0–22 in TI order for 16 MB. Default mapping is the 990 mapper, 21-bit space (decision 37): the top lines stay low unless a mapper option is in use.
 - **CRU cycles** put the 15-bit CRU bit address on the low 15 word-address lines, as A0–A14 did on the 99000 (address MSB = 0: serial half; 1: parallel half). In 990 personalities, external CRU devices see 12-bit addresses (decision 32); the upper bits are driven low.
-- **PSEL** as on the 99000: complement of ST8 on memory cycles (true ST8 while an LDS/LDD is in effect), forced high on vector fetches and I/O cycles. Kept as its own pin so 99000-style banking still works.
+- **PSEL** (decision 79): as the 99000 documents it (DM §3.2.3, §4, §5, §7.3, B.3), in every personality and with any mapper setting. On memory cycles it is the complement of ST8. It is forced high for RTWP, XOP, all interrupts (the vector fetches) and all I/O cycles. LST changes it when it changes ST8. During the source (LDS) or destination (LDD) operand access of the instruction after LDS/LDD it is inverted, unless that operand is register direct. Macrostore accesses don't reach the bus (decision 34); if a debug empty cycle shows one, PSEL is the complement of ST8, inverted for an SOP or DOP access while the matching LDS or LDD is active. Kept as its own pin so 99000-style banking and the TIM99610 mapper's MM input work as on the original.
 - 990-platform ROM location >1FFC00 is the top of the 21-bit space in every build (decision 37).
 
 ## 3. Bus semantics (decision 32)
