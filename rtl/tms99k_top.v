@@ -54,7 +54,8 @@ module tms99k_top #(
     parameter integer BIOS_EN      = 0,          // 1: the overlay is on at hard reset
     parameter integer SPI_HALF     = 2,          // flash clock: clk / (2 * SPI_HALF)
     parameter [7:0]   PERS_OK      = 8'h01,
-    parameter integer ISA12        = 0           // 990/12 instruction set in the core (decision 66)
+    parameter integer ISA12        = 0,          // 990/12 instruction set in the core (decision 66)
+    parameter integer FPU          = 1           // floating point with ISA12; 0: none (T20 image, spec §17.35)
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -141,7 +142,7 @@ module tms99k_top #(
     wire [2:0]  pers;               // crusys: active personality code
     wire        err_irq;
 
-    core #(.ISA12(ISA12)) u_core (
+    core #(.ISA12(ISA12), .FPU(FPU)) u_core (
         .clk(clk), .rst(srst),
         .m_req(m_req), .m_we(m_we), .m_byte(m_byte), .m_la(m_la), .m_wdata(m_wdata),
         .m_kind(m_kind), .m_map(m_map), .m_ph(m_ph), .m_rdata(m_rdata), .m_ack(m_ack), .m_err(m_err),

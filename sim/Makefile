@@ -17,6 +17,7 @@
 #   make bios-tests  the BIOS's scenarios on tb_core (Verilator): defaults, setup and save, saved
 #   make sdimg    the SD host tool (tools/sdimg.py), alone and through sdspi
 #   make rtl-tests  sw/rtl tests, RTL only, checked against their EXPECT lines
+#   make rtl-nofpu  sw/rtl/nofpu tests on tb_core built without the FPU (FPU = 0)
 #   make vl       Verilator builds of tb_core (build/vl/: tb_core, tb_core_w3, tb_core_v6)
 #   make vl-tests core, core-waits, m2, m3 and rtl-tests on the Verilator builds
 #   make clean
@@ -56,7 +57,7 @@ TOP_RTL      := $(RTL)/tms99k_top.v $(CORE_RTL) $(RTL)/mapper.v $(MEM_RTL) $(RTL
 CORE_TESTS   := $(sort $(wildcard ../sw/core/t_*.asm))
 RTL_TESTS    := $(sort $(wildcard ../sw/rtl/t_*.asm))
 
-.PHONY: all check unit lint core core-waits m2 m3 m4 top top-date top-bios top-bios12 top-bios10 bios-tests sdimg rtl-tests vl vl-tests clean $(UNITS)
+.PHONY: all check unit lint core core-waits m2 m3 m4 top top-date top-bios top-bios12 top-bios10 bios-tests sdimg rtl-tests rtl-nofpu vl vl-tests clean $(UNITS)
 
 all: check
 
@@ -90,6 +91,7 @@ lint:
 	done
 	@$(VERILATOR) --top-module core $(CORE_RTL) && echo "lint core: clean"
 	@$(VERILATOR) -GISA12=1 --top-module core $(CORE_RTL) && echo "lint core (ISA12=1): clean"
+	@$(VERILATOR) -GISA12=1 -GFPU=0 --top-module core $(CORE_RTL) && echo "lint core (ISA12=1, FPU=0): clean"
 	@$(VERILATOR) --top-module memsys $(MEM_RTL) && echo "lint memsys: clean"
 	@$(VERILATOR) --top-module tms99k_top $(TOP_RTL) && echo "lint tms99k_top: clean"
 
@@ -106,6 +108,10 @@ $(BUILD)/tb_core_w3.vvp: $(TB_CORE_SRC) $(wildcard $(RTL)/*.vh) | $(BUILD)
 # Main memory in block RAM, 128 KB (memsys MEM_KB, spec §9.2).
 $(BUILD)/tb_core_b128.vvp: $(TB_CORE_SRC) $(wildcard $(RTL)/*.vh) | $(BUILD)
 	$(IVERILOG) -s tb_core -Ptb_core.MEM_KB=128 -o $@ $(TB_CORE_SRC)
+
+# Without the FPU (FPU = 0, the T20 image option).
+$(BUILD)/tb_core_nf.vvp: $(TB_CORE_SRC) $(wildcard $(RTL)/*.vh) | $(BUILD)
+	$(IVERILOG) -s tb_core -Ptb_core.FPU=0 -o $@ $(TB_CORE_SRC)
 
 # For V6 runs: the real-time clock at 120 Hz of a 12 MHz board clock.
 $(BUILD)/tb_core_v6.vvp: $(TB_CORE_SRC) $(wildcard $(RTL)/*.vh) | $(BUILD)
@@ -139,6 +145,9 @@ sdimg: $(BUILD)/tb_sdimg.vvp
 rtl-tests: $(BUILD)/tb_core.vvp $(BUILD)/tb_core_w3.vvp
 	python3 rtl_expect.py $(RTL_TESTS)
 	python3 rtl_expect.py --waits $(RTL_TESTS)
+
+rtl-nofpu: $(BUILD)/tb_core_nf.vvp
+	python3 rtl_expect.py --vvp $(BUILD)/tb_core_nf.vvp $(sort $(wildcard ../sw/rtl/nofpu/t_*.asm))
 
 # Verilator builds of the same testbench: about 16 times faster than Icarus,
 # for long runs (V6). Two-state, and the SRAM model is untimed

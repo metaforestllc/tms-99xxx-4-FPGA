@@ -1522,3 +1522,13 @@ Claude's change, asked for by the user after the cost table (`docs/resource-usag
 - **Efinity (T20, x12):** 22,048 to 21,552 LEs (258 fewer adder cells).
 - **Tests:** check, core and core-waits (t_12mp and t_12bdc against sim990), rtl-tests, vl, vl-tests, top-bios12 (V6 990/12 to "Year:") pass.
 - **Mutation check:** SM's carry inverted makes t_12mp differ from sim990 at its first SM.
+
+### 17.35 Build option: no FPU (2026-12-16)
+
+Asked for by the user, for a T20 image; the design is Claude's. Parameter `FPU` on `core`, `tms99k_top`, `tb_core` and the Cmod A7 wrapper, default 1. With `FPU = 0` and `ISA12 = 1`:
+
+- The FPU module is not built (`g_fpu` tests `FPU` as well as `ISA12`).
+- AR..STD (format 6), CRI..CED (format 7) and the 99115A's CR decode as illegal and take the illegal-opcode trap, the saved PC at the word after the opcode. On the 99115A this is what a 99105A does with them (MID). XIT, which needs no FPU, stays a no-op.
+- Everything else is as with the FPU. The V6 990/12 kernel and its C compiler use no floating point.
+- Builds: `board/cmoda7/build.sh <MHZ> x12nf`; `tools/efx_synth.sh <dir> x12nf`. Tests: `make rtl-nofpu` runs `sw/rtl/nofpu/t_nofp12.asm` (990/12) and `t_nofp99.asm` (99115A) on `tb_core` with `FPU = 0`; on the FPU build both fail, as they should. `make lint` covers `FPU = 0`.
+- **Efinity (T20):** x12nf needs at least 18,211 LEs (92 %), against 21,552 for x12 with the FPU.

@@ -28,7 +28,7 @@ set here   [file normalize [file dirname [info script]]]
 set root   [file normalize $here/../..]
 set mhz    [expr {[llength $argv] > 0 ? [lindex $argv 0] : 100}]
 set step   [expr {[llength $argv] > 1 ? [lindex $argv 1] : "all"}]
-set out    $here/build/${mhz}mhz[expr {$step eq "ila" ? "_ila" : $step eq "perf" ? "_perf" : $step eq "perfbram" ? "_perfbram" : $step eq "bram" ? "_bram" : $step eq "probe" ? "_probe" : $step eq "x12" ? "_x12" : $step eq "t99" ? "_t99" : $step eq "h99" ? "_h99" : ""}]
+set out    $here/build/${mhz}mhz[expr {$step eq "ila" ? "_ila" : $step eq "perf" ? "_perf" : $step eq "perfbram" ? "_perfbram" : $step eq "bram" ? "_bram" : $step eq "probe" ? "_probe" : $step eq "x12" ? "_x12" : $step eq "x12nf" ? "_x12nf" : $step eq "t99" ? "_t99" : $step eq "h99" ? "_h99" : ""}]
 set part   xc7a35tcpg236-1
 file mkdir $out
 
@@ -56,6 +56,7 @@ if {$step eq "perf"} { set extra {-generic PERF=1} }
 if {$step eq "perfbram"} { set extra {-generic PERF=1 -generic MEM_KB=128} }
 if {$step eq "bram"} { set extra {-generic MEM_KB=192} }
 if {$step eq "x12" || $step eq "t99" || $step eq "h99"} { set extra {-generic ISA12=1 -generic PERS_OK=23} }
+if {$step eq "x12nf"} { set extra {-generic ISA12=1 -generic PERS_OK=23 -generic FPU=0} }
 synth_design -top cmoda7_top -part $part -include_dirs $root/rtl \
     -generic CORE_MHZ=$mhz -generic "BOOTROM_FILE=\"$rom\"" \
     -generic "BIOS_FILE=\"$bios\"" -generic BIOS_EN=$biosen {*}$extra

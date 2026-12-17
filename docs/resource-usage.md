@@ -117,7 +117,7 @@ A group's row counts only its own logic: what the groups share stays until all a
 |---|---|---|
 | After the sdbus fix | 22,048 | 112 % |
 | One add/subtract unit for AM, SM and the BDC/DBC negations (spec §17.34) | 21,552 | 109 % |
-| The same without the FPU (`FPU = 0`, step `x12nf`) | 18,211 | 92 % |
+| The same without the FPU (`FPU = 0`, step `x12nf`; spec §17.35) | 18,211 | 92 % |
 
 ## To do
 

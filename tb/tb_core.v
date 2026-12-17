@@ -49,7 +49,8 @@ module tb_core #(
     parameter integer RX_HOLD   = 100000,   // 9902: unread character released after this
     parameter integer MEM_KB    = 0,        // memsys: 0 SRAM, else block RAM main memory
     parameter [7:0]   PERS_OK   = 8'h17,    // crusys: personality codes accepted (0-2, 4)
-    parameter integer ISA12     = 1         // core: 990/12 instruction set (decision 66)
+    parameter integer ISA12     = 1,        // core: 990/12 instruction set (decision 66)
+    parameter integer FPU       = 1         // core: floating point (0: the T20 image, spec §17.35)
 );
 
     reg clk = 0;
@@ -93,7 +94,7 @@ module tb_core #(
     wire [15:0] metareg, lights;
     wire        err_irq;
 
-    core #(.ISA12(ISA12)) u_core (
+    core #(.ISA12(ISA12), .FPU(FPU)) u_core (
         .clk(clk), .rst(rst),
         .m_req(m_req), .m_we(m_we), .m_byte(m_byte), .m_la(m_la), .m_wdata(m_wdata),
         .m_kind(m_kind), .m_map(m_map), .m_ph(m_ph), .m_rdata(m_rdata), .m_ack(m_ack), .m_err(m_err),

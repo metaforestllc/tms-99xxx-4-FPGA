@@ -25,7 +25,11 @@ module core #(
     // 1 it runs while isa12 is high (personality code 1), otherwise its
     // opcodes stay illegal. The 99115A personality (isa99) uses the same
     // logic, so it needs ISA12 = 1 too.
-    parameter ISA12 = 0
+    parameter ISA12 = 0,
+    // Floating point with ISA12 = 1 (spec §6.8): 0 leaves the FPU out, for
+    // the T20 image (spec §17.35). The floating-point opcodes are then
+    // illegal (MID on the 99115A); XIT, which needs no FPU, stays a no-op.
+    parameter FPU = 1
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -394,7 +398,7 @@ module core #(
     wire         fp_done, fp_lgt, fp_agt, fp_eq, fp_c, fp_ov;
     wire [63:0]  fp_r;
     generate
-        if (ISA12 != 0) begin : g_fpu
+        if (ISA12 != 0 && FPU != 0) begin : g_fpu
             fpu u_fp (.clk(clk), .rst(rst), .start(fp_start), .op(fp_op), .dbl(fp_dbl),
                       .a(mbb[127:64]), .b(fp_b), .done(fp_done), .r(fp_r),
                       .lgt(fp_lgt), .agt(fp_agt), .eq(fp_eq), .c(fp_c), .ov(fp_ov));
@@ -542,9 +546,14 @@ module core #(
     wire       setb   = !isa10;                  // set B (10A, /12): not on the 990/10
     // On the 99115A, x12dec covers its subset of the 990/12 set: mid99 has
     // already turned away every opcode it doesn't have.
-    wire [5:0] x12_ir = (x99_on && ir == 16'h0301) ? X_CR :
-                        (x99_on && ir == 16'h0302) ? X_MM :
-                        (x12_on || x99_on) ? x12dec(ir) : X_NONE;
+    wire [5:0] x12_raw = (x99_on && ir == 16'h0301) ? X_CR :
+                         (x99_on && ir == 16'h0302) ? X_MM :
+                         (x12_on || x99_on) ? x12dec(ir) : X_NONE;
+    // FPU = 0: the floating-point opcodes decode as illegal; XIT (format 7
+    // with ir[3] set) does not use the FPU.
+    wire       x12_fp  = (x12_raw == X_FPS) || (x12_raw == X_CR) ||
+                         ((x12_raw == X_FPR) && !ir[3]);
+    wire [5:0] x12_ir  = (FPU == 0 && x12_fp) ? X_NONE : x12_raw;
 
     // 99115A (spec §6.9): the opcodes that are MID on it, after the DM's
     // list (§10.5.18) less those the 99110A's Macrostore ROM supplies and the

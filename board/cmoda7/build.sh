@@ -1,6 +1,6 @@
 #!/bin/bash
 # build.sh - build the Cmod A7 bitstream with Vivado (board/cmoda7/build.tcl).
-#   board/cmoda7/build.sh [CORE_MHZ] [synth|all|ila|perf|perfbram|bram|probe|x12|t99|h99]
+#   board/cmoda7/build.sh [CORE_MHZ] [synth|all|ila|perf|perfbram|bram|probe|x12|x12nf|t99|h99]
 #                                       (default 100 all; ila: build/<MHZ>mhz_ila/,
 #                                       perf: instruction timing ILA, build/<MHZ>mhz_perf/,
 #                                       perfbram: perf on 128 KB block RAM, build/<MHZ>mhz_perfbram/,
@@ -8,6 +8,8 @@
 #                                       probe: sw/board/flashprobe.asm as the boot ROM,
 #                                       build/<MHZ>mhz_probe/,
 #                                       x12: 990/12 and 99115A instructions, codes 0, 1, 2 and 4, build/<MHZ>mhz_x12/,
+#                                       x12nf: x12 without the FPU (FPU = 0, the T20 image;
+#                                       spec §17.35), build/<MHZ>mhz_x12nf/,
 #                                       t99: x12 with sw/board/t99board.asm (99115A test) as the boot ROM,
 #                                       build/<MHZ>mhz_t99/,
 #                                       h99: x12 with sw/board/hello99r.asm (99115A hello, disk on
@@ -26,7 +28,7 @@ command -v vivado >/dev/null || source "$settings" >/dev/null
 cd "$here"
 stepdir() {                         # build directory of CORE_MHZ $1, step $2
     case "$2" in
-        ila|perf|perfbram|bram|probe|x12|t99|h99) echo build/${1}mhz_$2 ;;
+        ila|perf|perfbram|bram|probe|x12|x12nf|t99|h99) echo build/${1}mhz_$2 ;;
         *)                      echo build/${1}mhz ;;
     esac
 }
