@@ -140,7 +140,7 @@ module sdbus #(
         S_IDLE   = 6'd24, S_FAIL   = 6'd25, S_RD     = 6'd26, S_RDR    = 6'd27,
         S_RDW    = 6'd28, S_RDEL   = 6'd29, S_RHAND  = 6'd30, S_WFILL  = 6'd31,
         S_WR     = 6'd32, S_WRR    = 6'd33, S_WDW    = 6'd34, S_DONE   = 6'd35,
-        S_EDONE  = 6'd36, S_REST   = 6'd37,
+        S_EDONE  = 6'd36, S_REST   = 6'd37, S_RDQ    = 6'd38,
         S_C_GAP  = 6'd40, S_C_SEND = 6'd41, S_C_RESP = 6'd42, S_C_BITS = 6'd43,
         S_C_CHK  = 6'd44;
 
@@ -190,7 +190,19 @@ module sdbus #(
     wire [7:0]  widx  = wide ? dn[9:2] : dn[11:4];
     wire        wlast = wide ? (dn[1:0] == 2'd3) : (dn[3:0] == 4'd15);
     wire        dlast = wide ? (dn == 12'd1023) : (dn == 12'd4095);
-    wire [15:0] wword = (widx < 8'd144) ? dbuf[widx] : 16'h0000;
+    // The buffer has one read port, registered (an inferred RAM block on parts
+    // without LUT RAM): the block port's word in S_RDEL..S_RDQ, else the data
+    // engine's. The engine moves only on a card-clock edge, at least two
+    // clocks apart, so rq holds dbuf[widx] by the edge that uses it.
+    wire        rbi   = (st == S_RDEL) || (st == S_RDQ);
+    wire [7:0]  ra    = rbi ? bi : widx;
+    reg  [15:0] rq;
+    reg         rqok;
+    always @(posedge clk) begin
+        rq   <= dbuf[ra];
+        rqok <= rbi || (widx < 8'd144);
+    end
+    wire [15:0] wword = rqok ? rq : 16'h0000;
     wire [3:0]  wnib  = wide ? (dn[1:0] == 2'd0 ? wword[15:12] : dn[1:0] == 2'd1 ? wword[11:8] :
                                 dn[1:0] == 2'd2 ? wword[7:4] : wword[3:0])
                              : {3'b111, wword[~dn[3:0]]};
@@ -388,8 +400,10 @@ module sdbus #(
                         bi  <= 8'd0;
                         st  <= (derr || hdr) ? rdone : S_RDEL;
                     end
-                S_RDEL: begin
-                    b_rdata  <= dbuf[bi];
+                S_RDEL:                                 // the read port takes bi
+                    st <= S_RDQ;
+                S_RDQ: begin
+                    b_rdata  <= rq;
                     b_rvalid <= 1'b1;
                     st       <= S_RHAND;
                 end

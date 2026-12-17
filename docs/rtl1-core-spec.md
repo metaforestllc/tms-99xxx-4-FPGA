@@ -1505,3 +1505,12 @@ Decisions 74 and 75 (§6.9): under code 4 the >F800 window is gone, the disk con
   - `x99` can't see the window mutation, since the ROM in RAM and the ROM are the same.
 - **Regression (2026-12-16):** all suites pass: check, core, core-waits, rtl-tests, m2, m3, vl, vl-tests, top, bios-tests (8 PASS), and V6 to "Year:" through the BIOS in top-bios, top-bios12 and top-bios10.
 - **Board:** the x12 build (80 MHz, slack +0.381 ns) and the `h99` build, which is x12 with `sw/board/hello99r.asm` as its boot ROM (`build.sh 80 h99`; slack +0.204 ns). The BIOS entry was set to 99115A, boot ROM, MID 0 and mapper 0, then booted without saving. The ROM printed its line, and read W7 >A100 then >C000 around a store registers command through the CRU. The command's DMA gave the SD card's geometry (>1560 >2600 >2B2F: 38 sectors of 144 words, 5 heads, 815 cylinders).
+
+### 17.33 The sdbus buffer's registered read (2026-12-16)
+
+Claude's change, asked for by the user after the T20 synthesis (`docs/resource-usage.md`). The sector buffer `dbuf` (144 × 16) had a combinational read for the data engine, besides the block port's registered one. A part with no LUT RAM (the Trion T20) then needs a second copy of the buffer in flip-flops. Now there is one registered read port: in S_RDEL and the new state S_RDQ it reads the block port's word, else the data engine's. The engine moves only on card-clock edges, at least two clocks apart, so the word is ready in time. The block port takes one more clock per word.
+
+- **Efinity (T20):** sdbus went from 3,602 LUT4 and 2,874 FFs to 1,442 and 571. The 10A build needs at least 8,502 LEs (43 %), the x12 22,048 (112 %).
+- **Vivado (x12, 80 MHz):** sdbus went from 912 LUTs (132 LUT RAM) to 750, with the buffer in an 18 Kbit block RAM; slack +0.758 ns.
+- **Tests:** check (tb_sdbus), top, top-bios, top-bios12, top-bios10, vl, vl-tests, bios-tests and sdimg pass.
+- **Board:** the x12 bitstream booted V6 on the 10A from the SD card. It logged in, ran `cc` and `romans`, and wrote with `sync`.

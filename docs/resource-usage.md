@@ -51,24 +51,26 @@ Memory is not a concern: the ROMs, caches and buffers are under 100 Kbit, about 
 
 | Build | LUT4 | Adder cells | FFs | 5 Kbit RAM | Multipliers |
 |---|---|---|---|---|---|
-| 990/10A only | 10,152 | 497 | 5,235 | 22 of 204 | 4 of 36 |
-| x12 (`ISA12=1 PERS_OK=23`) | 22,323 | 2,011 | 6,815 | 22 of 204 | 4 of 36 |
+| 990/10A only | 8,005 | 497 | 2,930 | 22 of 204 | 4 of 36 |
+| x12 (`ISA12=1 PERS_OK=23`) | 20,037 | 2,011 | 4,483 | 22 of 204 | 4 of 36 |
+| 990/10A, before the sdbus fix | 10,152 | 497 | 5,235 | 22 of 204 | 4 of 36 |
+| x12, before the sdbus fix | 22,323 | 2,011 | 6,815 | 22 of 204 | 4 of 36 |
 
 On a Trion, a logic element holds one LUT4 or one adder bit, with one flip-flop. So LUT4s plus adder cells is a floor on the LE count; place and route can only add to it.
 
 | Build | LEs, at least | Of the T20's 19,728 |
 |---|---|---|
-| 990/10A only | 10,649 | 54 % |
-| x12 | 24,334 | 123 % |
+| 990/10A only | 8,502 | 43 % |
+| x12 | 22,048 | 112 % |
 
-By module (LUT4 / FFs; the x12 build, with the 10A build where they differ):
+By module (LUT4 / FFs; the x12 build, with the 10A build where they differ; before the sdbus fix, except the sdbus row):
 
 | Module | x12 | 10A | Vivado x12, LUT6 / FF |
 |---|---|---|---|
 | core, without the FPU | 11,767 / 1,653 | 3,038 / 558 | 7,360 / 1,569 |
 | FPU | 3,063 / 557 | — | 2,148 / 562 |
 | muldiv | 266 / 100 | 282 / 100 | 329 / 100 |
-| sdbus | 3,602 / 2,874 | 3,566 / 2,874 | 912 / 568 |
+| sdbus | 1,442 / 571 (before the fix 3,602 / 2,874) | 1,424 / 571 | 912 / 568 |
 | crusys | 1,136 / 183 | 1,070 / 152 | 583 / 167 |
 | memsys with sram16 | 821 / 413 | 814 / 416 | 657 / 415 |
 | disk | 608 / 386 | 600 / 386 | 362 / 362 |
@@ -78,7 +80,7 @@ By module (LUT4 / FFs; the x12 build, with the 10A build where they differ):
 
 What this shows (Claude's reading):
 
-- **The sdbus sector buffer** (`dbuf`, 144 × 16, `sdbus.v`) became about 2,300 flip-flops and their read multiplexers. Its `wword` read is combinational. The Trion has no LUT RAM, and its RAM blocks read only on a clock edge, so Efinity could not use a block. A registered read would put it in one 5 Kbit block and save about 2,700 LUT4s and 2,300 FFs in every build. That makes the 10A about 7,900 LEs (40 %) and the x12 about 21,600 (110 %).
+- **The sdbus sector buffer** (`dbuf`, 144 × 16, `sdbus.v`) had a combinational read for the data engine besides the block port's registered one. The Trion has no LUT RAM and its RAM blocks read only on a clock edge, so Efinity kept one block for the registered read and built a second copy of the buffer in about 2,300 flip-flops for the other. Fixed 2026-12-16: one registered read port shared by both (the engine moves only on card-clock edges, so the read has time), and one more clock before the block port's word. That saved 2,150 LUT4s and 2,300 FFs in every build, with no effect on the Artix-7 builds' function.
 - **The x12 core** is 11,767 LUT4s without the FPU, 1.6 times its Vivado LUT6 count; the FPU is 1.4 times. Together they are 61 % of the T20 on their own. That is the part to bring down for all four personalities to fit, or a T20 image leaves some out (`ISA12`, `PERS_OK`).
 - **Memory and multipliers** are not a concern: 22 of 204 RAM blocks and 4 of 36 multipliers.
 - Place and route would add LEs for routing and packing, and give the clock rate. It needs an Efinity project with the T20 pinout and the interface designer, which can wait for a T20 board design.
@@ -86,5 +88,5 @@ What this shows (Claude's reading):
 ## To do
 
 - Efinity place and route for the T20, once there is a T20 pinout (above).
-- If the T20 is chosen: the sdbus buffer's registered read, then the x12 core's size.
+- If the T20 is chosen: the x12 core's size (about 2,300 LEs over).
 - Update these tables with each build.
