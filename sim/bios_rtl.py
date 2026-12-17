@@ -14,6 +14,9 @@ WP >0080) and is checked there:
             register)
   saved     the flash left by "setup", no key: copy B is read and the /12
             boots after the 1 s delay
+  x99       entry 1 made a 99115A entry with MID mode 0 and no mapper
+            (decision 73): the list shows it, the boot applies code 4 and
+            setup value 4 (CPU ID none: error register 0)
 Console text is checked as a list of strings that must appear in order.
 The model's protocol violations must be 0. Prints PASS or FAIL per run.
 """
@@ -68,6 +71,13 @@ SCEN = {
               " 1: 990/10A  from SD card", "B boot, CR page: B",
               "Boot 1: 990/10A  from the SD card"],
         err="0002"),
+    "x99": dict(
+        conin=b" 14\r\r02B", flash=None,
+        want=["Any key for setup", "SETUP", "MID (0 trap, 1 Macrostore first; CR keeps): 0",
+              "Mapper (0 10A, 1 99000-style, 2 none; CR keeps): 2",
+              " 1: 99115A   from SD card, MID 0, mapper 2",
+              "Boot 1: 99115A   from the SD card"],
+        err="0000", s99=(4, 4)),
     "saved": dict(
         conin=b"", flash="setup",
         want=["Settings: B, sequence >0002", " delay 1 s", " 1: code 5   from SD card",
@@ -114,6 +124,11 @@ def run(name, sim):
             bad.append("ended %s PC=%s WP=%s, not in boot10a" % (stop, pc, wp))
         if err != sc["err"]:
             bad.append("error register %s, want %s (CPU ID)" % (err, sc["err"]))
+    if "s99" in sc:
+        m = re.search(r"tb_core: personality (\d+), 99115A setup (\d+)", log)
+        got = (int(m.group(1)), int(m.group(2))) if m else None
+        if got != sc["s99"]:
+            bad.append("personality and setup %s, want %s" % (got, sc["s99"]))
     if "flash protocol violations" in log:
         bad.append("flash protocol violations")
     return name, bad
@@ -123,8 +138,8 @@ def main():
     vl = "--vl" in sys.argv[1:]
     sim = os.path.join(HERE, "build", "vl", "tb_core") if vl else os.path.join(HERE, "build", "tb_core.vvp")
     build()
-    with ThreadPoolExecutor(3) as ex:
-        res = list(ex.map(lambda n: run(n, sim), ["defaults", "setup", "page"]))
+    with ThreadPoolExecutor(4) as ex:
+        res = list(ex.map(lambda n: run(n, sim), ["defaults", "setup", "page", "x99"]))
     res.append(run("saved", sim))                  # needs setup's flash
     fails = 0
     for name, bad in res:

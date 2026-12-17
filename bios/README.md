@@ -32,7 +32,7 @@ A key during the dots enters setup; a bare return there also prints the banner p
 
 | Key | Does |
 |---|---|
-| 1–4 | edit that boot entry: personality (0 990/10A, 1 990/12, 2 990/10, 4 99115A), device (0 none, 1 SD card), device map in hex for the setup register >7FA0, or CR for the personality's default map |
+| 1–4 | edit that boot entry: personality (0 990/10A, 1 990/12, 2 990/10, 4 99115A), device (0 none, 1 SD card), device map in hex for the setup register >7FA0, or CR for the personality's default map; for personality 4 also the MID mode (0 trap, 1 Macrostore first) and the mapper (0 10A, 1 99000-style, 2 none), the 99115A setup fields at >7F40 (decision 73) |
 | D | boot delay, 0–9 seconds (0 boots without waiting) |
 | S | save to the flash (the copy not in use) |
 | L | load the settings from the flash again |
@@ -43,6 +43,7 @@ A key during the dots enters setup; a bare return there also prints the banner p
 
 ## Notes
 
+- Each entry's 99115A setup value is a byte of the record (bytes 24–27, which older records leave at 0, the defaults). The list shows it for a personality 4 entry when it isn't 0, as `, MID 0, mapper 2`; the boot writes it to >7F40 after the personality code, whose write resets the field.
 - Settings live at flash >3FE000 (copy A) and >3FF000 (copy B), far above the bitstream. A save erases one 4 KB sector and programs 44 bytes.
 - R0 can't be an index register on the 990: `@TABLE(R0)` assembles as `@TABLE`.
 - `STCR` with a count of 8 or less puts the byte in the register's left half: the flash status's WIP bit is then bit 7, which `SLA R0,8` pushes out into carry, not into the sign.

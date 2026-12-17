@@ -19,10 +19,10 @@
 *      in use.
 *   4. Boot: the first entry with a device whose personality this build
 *      accepts. Its code is written to the metaregister field (pending, with
-*      its default map), its map to the setup register if it has one, the
-*      overlay is set off (pending), then LREX: the restart applies all
-*      three and the LOAD vector of the resident boot ROM (boot10a) boots
-*      the disk, as on a 990.
+*      its default map), its 99115A setup value to >7F40, its map to the
+*      setup register if it has one, the overlay is set off (pending), then
+*      LREX: the restart applies them all and the LOAD vector of the
+*      resident boot ROM (boot10a) boots the disk, as on a 990.
 *
 * Settings record (words):
 *   0  >B105 magic     1  version 1       2  sequence number
@@ -30,7 +30,11 @@
 *   4-11  4 entries of 2 words: personality code (left byte), device (right
 *         byte: 0 none, 1 SD card); map: >8000 + the 13-bit setup register
 *         value, or 0 for the personality's default map
-*   12-20 0    21  CRC-16/CCITT (>1021, initial >FFFF) of bytes 0-41
+*   12-13 bytes 24-27: each entry's 99115A setup value for CRU >7F40
+*         (decision 73: bit 0 MID mode, bits 1-2 mapper; 0 = defaults),
+*         applied under personality 4 only; records saved before these
+*         bytes existed hold 0 there
+*   14-20 0    21  CRC-16/CCITT (>1021, initial >FFFF) of bytes 0-41
 *
 * Registers: R10 the stack pointer (BL routines that call others push R11),
 * R12 CRU base, R13-R15 context. Routines may change R0-R9 unless noted.
@@ -50,6 +54,7 @@ TTY	EQU	>1700		9902
 FLASH	EQU	>7F80		spiflash
 BOOTC	EQU	>7F60		boot control: bit 0 overlay
 SETUPR	EQU	>7FA0		setup register
+S99R	EQU	>7F40		99115A setup fields
 METAF	EQU	>7FFA		metaregister field, 3 bits
 COREID	EQU	>7FC0
 *
@@ -191,7 +196,38 @@ ED2	LI	R1,MEMAP
 	MOV	R0,@2(R9)
 	JMP	ED4
 ED3	CLR	@2(R9)
-ED4	BL	@SHOW
+ED4	CB	*R9,@KC4		a 99115A entry: MID mode and mapper
+	JNE	ED6
+	MOV	R9,R7			R7 = its setup byte, SET+24+entry
+	AI	R7,-SET-8
+	SRL	R7,2
+	AI	R7,SET+24
+	LI	R1,MEMID
+	BL	@PUTS
+	BL	@GETDIG
+	JNE	ED5
+	CI	R0,1
+	JH	ED5
+	MOVB	*R7,R3
+	SRL	R3,8
+	ANDI	R3,6
+	SOC	R0,R3
+	SWPB	R3
+	MOVB	R3,*R7
+ED5	LI	R1,MEMAPR
+	BL	@PUTS
+	BL	@GETDIG
+	JNE	ED6
+	CI	R0,3
+	JH	ED6
+	SLA	R0,1
+	MOVB	*R7,R3
+	SRL	R3,8
+	ANDI	R3,1
+	SOC	R0,R3
+	SWPB	R3
+	MOVB	R3,*R7
+ED6	BL	@SHOW
 	B	@SPROMT
 *
 * ---------------------------------------------------------------- boot
@@ -234,6 +270,9 @@ BT4	LI	R1,MSD
 	MOV	R7,R0
 	SWPB	R0
 	LI	R12,METAF
+	LDCR	R0,3
+	MOVB	@SET+23(R8),R0		99115A setup value (R8 = entry number)
+	LI	R12,S99R
 	LDCR	R0,3
 	MOV	@2(R9),R0
 	JEQ	BT5
@@ -440,12 +479,27 @@ SH2	MOVB	*R9,R0
 SH2A	LI	R1,MDEVQ
 SH2B	BL	@PUTS
 	MOV	@2(R9),R0
-	JEQ	SH4
+	JEQ	SH3
 	LI	R1,MMAP
 	BL	@PUTS
 	MOV	@2(R9),R0
 	ANDI	R0,>1FFF
 	BL	@PHEX
+SH3	CB	*R9,@KC4		99115A: the setup value, if not 0
+	JNE	SH4
+	MOVB	@SET+23(R8),R7
+	SRL	R7,8
+	JEQ	SH4
+	LI	R1,MSMID
+	BL	@PUTS
+	MOV	R7,R0
+	ANDI	R0,1
+	BL	@PDIG
+	LI	R1,MSMAP
+	BL	@PUTS
+	MOV	R7,R0
+	SRL	R0,1
+	BL	@PDIG
 SH4	BL	@CRLF
 	AI	R9,4
 	INC	R8
@@ -771,6 +825,7 @@ KONE	DATA	1
 KZERO	DATA	0
 KFOUR	DATA	4
 KSD	BYTE	1			device: SD card
+KC4	BYTE	4			personality: 99115A
 	EVEN
 HEXD	TEXT	'0123456789ABCDEF'
 PNAMES	TEXT	'990/10A '
@@ -816,6 +871,14 @@ MEPERS	TEXT	'Personality (0 10A, 1 /12, 2 /10, 4 99115A; CR keeps): '
 MEDEV	TEXT	'Device (0 none, 1 SD card; CR keeps): '
 	BYTE	0
 MEMAP	TEXT	'Device map, hex (CR: the default): '
+	BYTE	0
+MEMID	TEXT	'MID (0 trap, 1 Macrostore first; CR keeps): '
+	BYTE	0
+MEMAPR	TEXT	'Mapper (0 10A, 1 99000-style, 2 none; CR keeps): '
+	BYTE	0
+MSMID	TEXT	', MID '
+	BYTE	0
+MSMAP	TEXT	', mapper '
 	BYTE	0
 MBOOT	TEXT	'Boot '
 	BYTE	0

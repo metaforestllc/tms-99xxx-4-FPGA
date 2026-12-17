@@ -1,13 +1,15 @@
 #!/bin/bash
 # build.sh - build the Cmod A7 bitstream with Vivado (board/cmoda7/build.tcl).
-#   board/cmoda7/build.sh [CORE_MHZ] [synth|all|ila|perf|perfbram|bram|probe|x12]
+#   board/cmoda7/build.sh [CORE_MHZ] [synth|all|ila|perf|perfbram|bram|probe|x12|t99]
 #                                       (default 100 all; ila: build/<MHZ>mhz_ila/,
 #                                       perf: instruction timing ILA, build/<MHZ>mhz_perf/,
 #                                       perfbram: perf on 128 KB block RAM, build/<MHZ>mhz_perfbram/,
 #                                       bram: 192 KB block RAM, no ILA, build/<MHZ>mhz_bram/,
 #                                       probe: sw/board/flashprobe.asm as the boot ROM,
 #                                       build/<MHZ>mhz_probe/,
-#                                       x12: 990/12 and 99115A instructions, codes 0, 1, 2 and 4, build/<MHZ>mhz_x12/)
+#                                       x12: 990/12 and 99115A instructions, codes 0, 1, 2 and 4, build/<MHZ>mhz_x12/,
+#                                       t99: x12 with sw/board/t99board.asm (99115A test) as the boot ROM,
+#                                       build/<MHZ>mhz_t99/)
 #   Builds assemble bios/bios.asm first, so asm990 must be on PATH.
 #   board/cmoda7/build.sh program [CORE_MHZ] [STEP]   load build/<MHZ>mhz[_STEP]/cmoda7.bit over JTAG
 #                                                     (volatile)
@@ -22,7 +24,7 @@ command -v vivado >/dev/null || source "$settings" >/dev/null
 cd "$here"
 stepdir() {                         # build directory of CORE_MHZ $1, step $2
     case "$2" in
-        ila|perf|perfbram|bram|probe|x12) echo build/${1}mhz_$2 ;;
+        ila|perf|perfbram|bram|probe|x12|t99) echo build/${1}mhz_$2 ;;
         *)                      echo build/${1}mhz ;;
     esac
 }
@@ -45,6 +47,11 @@ if [ "$2" = probe ]; then          # the probe ROM: asm990, then one word per li
     asm990 -m 10A -I ../../sw/board -l $dir/flashprobe.lst -o $dir/flashprobe.obj ../../sw/board/flashprobe.asm >/dev/null
     python3 ../../boot10a/obj2rom.py $dir/flashprobe.obj $dir/flashprobe.rom
     python3 -c "import sys; d=open(sys.argv[1],'rb').read(); open(sys.argv[2],'w').write(''.join('%02X%02X\\n' % (d[i], d[i+1]) for i in range(0, len(d), 2)))" $dir/flashprobe.rom $dir/flashprobe.hex
+fi
+if [ "$2" = t99 ]; then            # the 99115A test program as the boot ROM
+    asm990 -m 12 -I ../../sw/board -l $dir/t99board.lst -o $dir/t99board.obj ../../sw/board/t99board.asm >/dev/null
+    python3 ../../boot10a/obj2rom.py $dir/t99board.obj $dir/t99board.rom
+    python3 -c "import sys; d=open(sys.argv[1],'rb').read(); open(sys.argv[2],'w').write(''.join('%02X%02X\\n' % (d[i], d[i+1]) for i in range(0, len(d), 2)))" $dir/t99board.rom $dir/t99board.hex
 fi
 exec vivado -mode batch -nojournal -log $dir/vivado.log \
     -source build.tcl -tclargs "$mhz" "${2:-all}"

@@ -1457,3 +1457,13 @@ Decision 73's setup fields at CRU >7F40 (§6.9, §10.4): the MID mode and the ma
 - **Check:** with `nomap` tied to 0, `t_99set` fails on the LDD write.
 - **Regression:** all passes: lint, the 11 unit tests, the 26 sim990 tests at both speeds in Icarus and Verilator, the 20 RTL-only tests the same four ways, M2, M3, `top`, the 4 BIOS tests, and V6 to `Year:` in `top-bios`, `top-bios12` and `top-bios10`.
 - **Board, 80 MHz x12:** timing met, worst setup slack +0.340 ns, 13,223 LUTs (64 %). Loaded over JTAG: the BIOS boots the 990/10A and V6 runs (login, `cc`, `ps`).
+
+### 17.31 The 99115A setup fields in the BIOS; the board test (2026-12-16)
+
+The BIOS entries carry decision 73's setup fields, and a 99115A test program runs on the board.
+
+- **BIOS (`bios/bios.asm`):** bytes 24–27 of the settings record hold each entry's 99115A setup value. Editing a code 4 entry asks for the MID mode (0–1) and the mapper (0–3); the list shows them when not 0; the boot writes the value to CRU >7F40 (pending) with the code. Records saved before these bytes existed hold 0 there, the defaults.
+- **Simulation:** a new BIOS scenario `x99` in `sim/bios_rtl.py` makes entry 1 a 99115A entry with mapper "none" and boots it: the list and the boot line are checked, and the run ends with code 4 and setup value 4 active (`tb_core` now prints the active code and setup value at the end). With the LDCR to >7F40 taken out of the BIOS, `x99` fails ("(4, 0), want (4, 4)").
+- **Board test (`sw/board/t99board.asm`):** a boot ROM for the `t99` build step (`board/cmoda7/build.sh`: the x12 build with this program as the boot ROM, in `build/<MHz>mhz_t99/`). The BIOS boots it as a code 4 entry. It runs 17 checks and prints each on the console, then PASS or FAIL: metaregister and error register, the MID trap (ILLOP, saved PC), XOP with ST11 set (a MID) and clear (its status rule), AM, MM, CIR/AR/CRI, CR, and an LDD write whose result depends on the mapper field (>CAFE at logical >0300 with mapper "none", >0000 with the 10A mapper). On `tb_core` under code 4 all 17 pass.
+- **Regression:** all passes: lint, the 11 unit tests, the 26 sim990 tests at both speeds (the SRAM-wait run once timed out in sim990 and passed when rerun), the RTL-only tests in Icarus and Verilator, M2, M3, `top`, the 5 BIOS tests, and V6 to `Year:` in `top-bios`, `top-bios12` and `top-bios10`.
+- **Board, 80 MHz t99:** timing met, worst setup slack +0.543 ns, 13,342 LUTs (64 %). Loaded over JTAG twice (a hard reset between): the BIOS entry edited in setup and booted without saving, so the flash is unchanged. With mapper "none" (setup >0004) all 17 checks pass and LDD gives >CAFE; with the 10A mapper (setup >0000) all 17 pass and LDD gives >0000.
