@@ -1514,3 +1514,11 @@ Claude's change, asked for by the user after the T20 synthesis (`docs/resource-u
 - **Vivado (x12, 80 MHz):** sdbus went from 912 LUTs (132 LUT RAM) to 750, with the buffer in an 18 Kbit block RAM; slack +0.758 ns.
 - **Tests:** check (tb_sdbus), top, top-bios, top-bios12, top-bios10, vl, vl-tests, bios-tests and sdimg pass.
 - **Board:** the x12 bitstream booted V6 on the 10A from the SD card. It logged in, ran `cc` and `romans`, and wrote with `sync`.
+
+### 17.34 One adder for the multiple-precision engine (2026-12-16)
+
+Claude's change, asked for by the user after the cost table (`docs/resource-usage.md`). AM, SM and the negations in BDC (0 - source) and DBC (0 - result) had three 128-bit adders; one unit now computes `x + (y ^ inv) + inv`: AM mbb + mba; SM mbb + ~mba + 1, whose carry out is C (no borrow); BDC 0 + ~mba + 1; DBC 0 + ~mbb + 1. DBC's times-ten-plus-digit (`m_dec`) stays separate.
+
+- **Efinity (T20, x12):** 22,048 to 21,552 LEs (258 fewer adder cells).
+- **Tests:** check, core and core-waits (t_12mp and t_12bdc against sim990), rtl-tests, vl, vl-tests, top-bios12 (V6 990/12 to "Year:") pass.
+- **Mutation check:** SM's carry inverted makes t_12mp differ from sim990 at its first SM.

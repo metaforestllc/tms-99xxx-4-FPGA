@@ -352,15 +352,15 @@
                         state       <= S_MM1;
                     end
                     X_AM: begin
-                        mbb        <= m_add[127:0];
-                        st[15:11]  <= {cmpz(m_add[127:0]), m_add[128],
-                                       (mba[127] == mbb[127]) && (m_add[127] != mbb[127])};
+                        mbb        <= m_sum[127:0];
+                        st[15:11]  <= {cmpz(m_sum[127:0]), m_sum[128],
+                                       (mba[127] == mbb[127]) && (m_sum[127] != mbb[127])};
                         m_store(1'b1, S_END);
                     end
                     X_SM: begin                             // C: no borrow
-                        mbb        <= m_sub[127:0];
-                        st[15:11]  <= {cmpz(m_sub[127:0]), !m_sub[128],
-                                       (mba[127] != mbb[127]) && (m_sub[127] != mbb[127])};
+                        mbb        <= m_sum[127:0];
+                        st[15:11]  <= {cmpz(m_sum[127:0]), m_sum[128],
+                                       (mba[127] != mbb[127]) && (m_sum[127] != mbb[127])};
                         m_store(1'b1, S_END);
                     end
                     X_ANDM, X_ORM, X_XORM: begin
@@ -389,7 +389,7 @@
                     X_BDC: begin
                         st[15:13] <= cmpz(mba);
                         mfound    <= mba[127];              // negative
-                        if (mba[127]) mba <= m_neg;         // left-aligned, so the
+                        if (mba[127]) mba <= m_sum[127:0];         // left-aligned, so the
                         mbcd      <= 156'd0;                // magnitude is too
                         state     <= S_MSER;
                     end
@@ -592,7 +592,7 @@
                 state <= S_DB1;
             end
             S_DB3: begin
-                if (mfound) mbb <= m_neg;
+                if (mfound) mbb <= m_sum[127:0];
                 mcnt  <= 8'd0;
                 state <= S_MSER;
             end

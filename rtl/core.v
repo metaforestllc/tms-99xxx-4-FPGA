@@ -670,10 +670,15 @@ module core #(
                            : !(slim <= stos && !s_up[16] && s_up[15:0] <= sbot);
     wire         mpair = !madr[0] && (mi + 5'd1 < mn);      // a whole word of the field
     wire [15:0]  mtop  = msel ? mbb[127:112] : mba[127:112];
-    wire [128:0] m_add = {1'b0, mbb} + {1'b0, mba};
+    // One add/subtract unit for AM (mbb + mba), SM (mbb - mba; the carry out
+    // is C, no borrow), and the negations of BDC (0 - mba) and DBC (0 - mbb).
+    wire         m_ng  = (x12op == X_BDC) || (x12op == X_DBC);
+    wire         m_inv = m_ng || (x12op == X_SM);
+    wire [127:0] m_x   = m_ng ? 128'd0 : mbb;
+    wire [127:0] m_y   = ((x12op == X_DBC) ? mbb : mba) ^ {128{m_inv}};
+    wire [128:0] m_sum = {1'b0, m_x} + {1'b0, m_y} + {128'd0, m_inv};
     // MM step: the high half plus the multiplicand if the multiplier's bit is 1
     wire [32:0]  mm_sum = {1'b0, mbb[127:96]} + (mbb[64] ? {1'b0, mba[127:96]} : 33'd0);
-    wire [128:0] m_sub = {1'b0, mbb} - {1'b0, mba};
     wire [127:0] mlsb  = mmask & ~(mmask << 1);             // the source field's last bit
     // Field instructions: bit positions P (msc) to P+W-1 of the word, or of
     // the word pair when P+W > 16; mcnt walks the 32 bits from the left.
@@ -691,8 +696,6 @@ module core #(
         end
     endfunction
 
-    // BDC magnitude of the source, DBC negation of the result.
-    wire [127:0] m_neg  = 128'd0 - ((x12op == X_BDC) ? mba : mbb);
     // DBC: the accumulator times ten plus a digit.
     wire [7:0]   mdr_ch = madr[0] ? mdr[7:0] : mdr[15:8];
     wire [127:0] m_dec  = {mbb[124:0], 3'b000} + {mbb[126:0], 1'b0} + {124'd0, mdr_ch[3:0]};

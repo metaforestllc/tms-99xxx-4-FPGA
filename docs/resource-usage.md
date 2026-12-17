@@ -85,8 +85,42 @@ What this shows (Claude's reading):
 - **Memory and multipliers** are not a concern: 22 of 204 RAM blocks and 4 of 36 multipliers.
 - Place and route would add LEs for routing and packing, and give the clock rate. It needs an Efinity project with the T20 pinout and the interface designer, which can wait for a T20 board design.
 
+## Cost of the 990/12 and 99115A instruction groups, 2026-12-16
+
+Efinity synthesis of the x12 build (after the sdbus fix) with one instruction group at a time removed from the core's decoder (`x12dec`), with `x12op`'s output filtered so the removed codes cannot appear. Run variation is about ±200 LEs, so the small rows are noise.
+
+| Group removed | LEs saved | Instructions |
+|---|---|---|
+| Multiple-precision arithmetic | 1,823 | AM SM ANDM ORM XORM SWPM CNTO LTO RTO NRM SLAM SRAM |
+| FPU decode | 1,262 | AR..STD, CRI..CED, CR: only part of the FPU; see below |
+| Field and decimal | 1,196 | EP IOF INSF XV XF BDC DBC |
+| Strings | 1,152 | CS SEQB MOVS MVSR MVSK POPS PSHS SNEB CRC TS |
+| Bit tests | 139 | TMB TCMB TSMB |
+| List searches | 99 | SLSL SLSP |
+| 99115A MM | about 0 | MM |
+| Simple | about 0 | STPC LIM BLSK MOVA EINT DINT SRJ ARJ |
+| All of them | 6,255 | |
+
+A group's row counts only its own logic: what the groups share stays until all are gone. Leaving out the /12 states (`core12.vh`) as well gives 9,536 LEs. Split of the x12's 22,048 (Claude's reading):
+
+| Part | LEs |
+|---|---|
+| The 10A build | 8,502 |
+| What `ISA12` adds outside the /12 states (99115A rules, personalities, decoder) | about 1,030 |
+| The groups, removed together | 6,255 |
+| Shared /12 machinery: the states, the 128-bit `mba`, `mbb`, `mmask`, `mbcd` and their load and store loops, the string engine's registers | about 4,050 |
+| The rest of the FPU (still there with its decode removed) | about 2,200 |
+
+## Trims, 2026-12-16
+
+| Change | x12 LEs, at least | Of the T20 |
+|---|---|---|
+| After the sdbus fix | 22,048 | 112 % |
+| One add/subtract unit for AM, SM and the BDC/DBC negations (spec §17.34) | 21,552 | 109 % |
+| The same without the FPU (`FPU = 0`, step `x12nf`) | 18,211 | 92 % |
+
 ## To do
 
 - Efinity place and route for the T20, once there is a T20 pinout (above).
-- If the T20 is chosen: the x12 core's size (about 2,300 LEs over).
+- If the T20 is chosen: the 16-bit multiple-precision engine, then BDC one digit a clock; the FPU-less image is the fallback.
 - Update these tables with each build.
