@@ -331,6 +331,46 @@ The conversion rows differ from sim990 (§13.4).
 
 **Implementation** (Claude's design): `rtl/fpu.v`, a sequential unit started by the core. It works one hexadecimal digit of shift a clock and one bit of multiply or divide a clock, so it adds no wide shifter or multiplier to the clock path; the longest operation takes 74 clocks (decision 47: timing is not cycle-exact). The core loads the operand into the multiple-precision engine's `mba` and the FPA into `mbb` (§6.7), starts the unit with the top 64 bits of each, and stores the result back through the same engine. `tb_fpu` checks it against vectors that sim990's own `ibmfloat.c` computes (`sim/fpvec.c`, linked unchanged): the Asm Ref's examples, then random operands weighted toward the edges (unnormalized fractions, exponents near 0 and 127 and near each other, equal magnitudes), each operation and precision chosen afresh for each vector.
 
+### 6.9 99115A personality (decisions 69, 70)
+
+Personality code 4 (decision 69): the TMS99105A instruction set and the TMS99110A's Macrostore instructions, all in hardware. It is built with the /12 logic (`ISA12` = 1) and active while the core input `isa99` is high; the x12 build accepts codes 0, 1, 2 and 4 (`PERS_OK` = >17). Sources: the TMS99105A/99110A preliminary data manual (DM) and the 99110A's Macrostore ROM (`docs/99110a-macrorom.md`).
+
+**Opcodes** (Claude's design, from DM §10.5): the 990/12 decoder (§6.7) is used, after a check `mid99` that turns away every opcode the 99115A doesn't have:
+
+| Group | 99115A |
+|---|---|
+| 990 base set, set B (BIND DIVS MPYS LST LWP), LIMI, IDLE…LREX | as the 10A |
+| BLSK >00B0–>00BF, TMB TCMB TSMB >0C09–>0C0B | the /12's states |
+| AM >002A, SM >0029, SLAM >001D, SRAM >001C | the /12's states with a byte count of 4 |
+| AR CIR SR MR DR LR STR, CRI NEGR CRE CER | the /12's single-precision forms (§6.8); status per decision 70 below |
+| XIT >0C0E, >0C0F | a no-op |
+| LDS >0780, LDD >07C0 | the 99000 form, below |
+| CR >0301, MM >0302 | two words; word 2 is Td D Ts S in bits 4–15, as AM's (bits 0–3 not checked, as the 99110A's ROM); below |
+| everything else on the DM's MID list (§10.5.18): LMF, the 990/12's other instructions, double precision, the Format VIII codes with bit 11 set, LWPI with bits 12–15 not 0, the CTL group's codes with low bits set, >0C00–>0FFF apart from the ones above | MID |
+
+**MID** (Claude's choice until a Macrostore exists): a MID opcode sets ILLOP in the error register (>1FC0 bit 13) and takes the level-2 trap, which is what a 99000 does with Macrostore off (DM §4.4.2). The saved PC is the word after the opcode. A bad second word is also MID (DM §10.5.16–17): AM and SM need byte count 4 (bits 0–3 = >4); SLAM and SRAM need >4 and bits 4–5 = 0; TMB, TCMB and TSMB need bits 0–5 = 0 and Ts ≠ 3. Then the saved PC points to the second word, as the DM says, and that word runs as an instruction after the return.
+
+**LDS and LDD** (DM B.3): one word, no operand, privileged (in user mode: PRIVOP). The next instruction's source (LDS) or destination (LDD) goes through the other of map files 0 and 1 (the 99110A inverts PSEL), unless it is register direct, and no interrupt is taken before that instruction ends. LDD followed by LDS (or the reverse) makes both operands long distance; LDS after LDS or LDD after LDD is the same as one (DM B.3). The 990 form's map file 2 is not used. (DM Table B.1 swaps the two names; B.3's opcode table and the rest of the manual give LDS >0780 and LDD >07C0.)
+
+**Other rules:**
+- **LREX:** the CRU external instruction only, with no NMI (conflict 10 in `compatibility-modes.md`; the 99000 treats it as a user-defined external instruction).
+- **User-mode RTWP and LST:** load ST bits 0–5 and 10 and clear bit 6, as the 10A already does (conflict 5).
+- **CPU ID** at >7FC0: bits 0 (the DM gives no CPU ID; Claude's choice, in `tomorrow.md`).
+- **Default device map:** the 10A's (decision 69 names no other).
+
+**CR and MM** (DM B.4; Claude's design for the RTL): both load their operands through the multiple-precision engine (§6.7), two words each, word-aligned; mode 3 steps the source by 4 and the destination by 4 (CR) or 8 (MM), and LDS/LDD apply as to any source and destination.
+- **CR** (compare reals): the FPU computes (DA) − (SA) and nothing is stored. L> if the difference is not 0, A> if (SA) > (DA), EQ if equal, C and OV reset (decision 70). When the difference overflows (the FPU then forces its sign +) the operands' signs differ, and SA's sign gives A>.
+- **MM** (multiply multiple): (SA,SA+2) × (DA,DA+2), 32 × 32 unsigned, the 64-bit product to DA…DA+6, one bit a clock. EQ if the product is 0; L>, A>, C and OV reset.
+
+**Floating-point status** (decision 70, the 99110A's ROM):
+
+| Instructions | C, OV |
+|---|---|
+| AR SR MR DR | as the 990/12 |
+| CIR CER | C set, OV reset |
+| CRI CRE | C and OV set when the value is out of range, else both reset |
+| LR STR NEGR | unchanged |
+
 ## 7. Privilege (decision 11, decision 15)
 
 ### 7.1 Privileged instructions in user mode
@@ -766,6 +806,7 @@ After RTL 1 (decision 64; the steps are numbered on from RTL 1's):
 9. **Personality mechanism** (decision 63): the metaregister field with active and pending copies, the setup register at >7FA0, the restart that applies them, the CPU ID that follows the active code, interrupt levels routed by the active map, and the TTY/EIA console interface at CRU >0000 beside the 9902, one of them on the console UART. Tested in the testbench with an RTL-only test program. Register detail in §10.4 and §10.6; design notes in `compatibility-modes.md`, "Personality field".
 10. **First BIOS:** an SPI flash controller in the control block (STARTUPE2 in the board wrapper; done, §10.7, §17.21), the BIOS overlay and boot control, and a BIOS in the overlay with a setup menu, boot entries that name a personality, and settings saved to the flash; it hands over to the resident `boot10a` for the disk boot (done, §10.8, §17.22; `boot-sequence.md`, "Personalities and the BIOS"). Still to come in this step: the board run that writes the flash.
 11. **990/12 instructions** (decision 35 groups): the system features first (illegal opcode instead of MID, LIM, EMD/EINT/DINT, STPC, map protect bits, breakpoint register), then the integer extended instructions, then floating point; each tested against sim990 `-m 12`. First system test: V6's /12 build.
+12. **99115A personality** (decision 69, §6.9): the 99105A and 99110A sets on the /12 logic, MID as an illegal-opcode trap, the 99000 LDS/LDD, CR and MM; tested with RTL-only programs written from the data manual (sim990 has no 99000 model).
 
 ## 15. Out of scope for RTL 1 (interfaces must not preclude them)
 
@@ -1365,3 +1406,12 @@ The 23 floating-point instructions of decision 66 (AR CIR SR MR DR LR STR CRI NE
 - **Unit test:** `tb_fpu` passes 80,011 vectors with 0 errors (one run of 800,011 also gave 0). Mutations checked to fail: no guard digit (472 errors), no divisor scaling (3,803), wrong negate (2,474), the old single/double status bug (850).
 - **Regression:** all passes. Lint is clean. The 11 unit tests pass. The 26 sim990 tests match in Icarus and Verilator at both SRAM speeds (104), and the 15 RTL-only tests pass the same four ways (60). M2 and M3 pass, as do `top` and the 4 BIOS tests; `top-bios`, `top-bios12` and `top-bios10` boot V6 to `Year:` over the pins.
 - **Board, 80 MHz x12:** timing met, worst setup slack +0.563 ns, 12,470 LUTs (60 %). Loaded over JTAG with the /12 card; entry 1 set to the 990/12 (not saved). V6 passes the smoke steps, and `uname -a` prints `TI-990/12`. V6 doesn't use floating point (its assembler has no floating-point mnemonics and its C compiler's float code is an unfinished PDP-11 port), so the board run shows only that nothing else broke.
+
+### 17.27 The 99115A personality, first part (2026-12-16)
+
+Personality code 4 (decision 69) on the /12 logic: rules in §6.9; open points (how 99115A software loads map files, the Macrostore) in `tomorrow.md`.
+
+- **Files:** `rtl/core.v` (input `isa99`; `mid99` from the DM's MID list; the 99000 LDS/LDD with `ldmap`, the other of map files 0 and 1, in place of map file 2; LREX without NMI; CR and MM decode, states `S_CR1`, `S_MM1`); `rtl/core12.vh` (second-word checks for AM SM SLAM SRAM TMB TCMB TSMB; the decision 70 conversion status; CR and MM on the multiple-precision engine); `rtl/tms99k_top.v`, `tb/tb_core.v`, `sim/Makefile`, `board/cmoda7/build.tcl` (`PERS_OK` = >17 in the x12 step and the testbench); `sim/core_diff.py`, `sim/rtl_expect.py` (`* MODEL 99115A`: asm990 `-m 12`, `+pers=4`); `sim/bios_rtl.py` (the refused boot entry is now code 5, reserved, since the testbench accepts code 4); `sw/rtl/t_99dec.asm` (MID traps and saved PCs, bad second words, AM SLAM TMB XIT LREX, FP status, LDD, LDS in user mode) and `sw/rtl/t_99crmm.asm` (CR's status in all sign cases and on overflow, MM's products, status and mode-3 steps). Both are written from the data manual; sim990 has no 99000 model.
+- **Checks:** run as the 990/12, `t_99dec` fails (LREX takes the NMI and the program never ends); with CR's overflow rule taken out, `t_99crmm` fails on the overflow case.
+- **Regression:** all passes. Lint is clean. The 11 unit tests pass. The 26 sim990 tests match in Icarus and Verilator at both SRAM speeds (104), and the 17 RTL-only tests pass the same four ways (68). M2 and M3 pass, as do `top` and the 4 BIOS tests; `top-bios`, `top-bios12` and `top-bios10` boot V6 to `Year:` over the pins.
+- **Board, 80 MHz x12:** timing met, worst setup slack +0.269 ns, 12,730 LUTs (61 %). Not loaded: nothing runs on code 4 yet.

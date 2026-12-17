@@ -7,7 +7,7 @@ Usage: bios_rtl.py [--vl]     (--vl: the Verilator build, build/vl/tb_core)
 Scenarios, each a run that ends where boot10a starts (PC >FC02, its LOAD
 WP >0080) and is checked there:
   defaults  erased flash, no key: defaults, entry 1 boots the 990/10A
-  setup     a key enters setup: delay 1; entry 1 99115A (not in this build),
+  setup     a key enters setup: delay 1; entry 1 code 5 (reserved: not in any build),
             entry 2 990/12, entry 3 990/10 with a map override; saved twice
             (copies A then B), loaded back after each; boot: entry 1 is
             refused, entry 2 boots the /12 (CPU ID >0001 in the error
@@ -44,25 +44,25 @@ SCEN = {
     "defaults": dict(
         conin=b"", flash=None,
         want=["TMS99105A BIOS 0.1", "Copyright 2026 Metaforest", "Core ID >3C1C",
-              "Personalities: 990/10A  990/12   990/10", "Settings: none saved, defaults",
+              "Personalities: 990/10A  990/12   990/10   99115A", "Settings: none saved, defaults",
               " delay 3 s", " 1: 990/10A  from SD card", " 2: -", "Any key for setup ...",
               "Boot 1: 990/10A  from the SD card"],
         err="0002"),
     "setup": dict(
-        conin=b" D1" + b"14\r\r" + b"211\r" + b"3210D85\r" + b"SLSLB", flash=None,
+        conin=b" D1" + b"15\r\r" + b"211\r" + b"3210D85\r" + b"SLSLB", flash=None,
         want=["Any key for setup", "SETUP", "Boot delay, seconds (0-9): 1",
-              " 1: 99115A   from SD card", " 2: 990/12   from SD card",
+              " 1: code 5   from SD card", " 2: 990/12   from SD card",
               " 3: 990/10   from SD card, map >0D85",
               "Saved to copy A", "Settings: A, sequence >0001", " delay 1 s",
               "Saved to copy B", "Settings: B, sequence >0002",
-              "Boot 1: 99115A   - not in this build", "Boot 2: 990/12   from the SD card"],
+              "Boot 1: code 5   - not in this build", "Boot 2: 990/12   from the SD card"],
         err="0001"),
     # a bare return stops the countdown and shows the whole page again; so
     # does one at the setup prompt (for a terminal opened late)
     "page": dict(
         conin=b"\r\rB", flash=None,
         want=["Any key for setup", "TMS99105A BIOS 0.1", "Copyright 2026 Metaforest",
-              "Core ID >3C1C", "Personalities: 990/10A  990/12   990/10", "SETUP",
+              "Core ID >3C1C", "Personalities: 990/10A  990/12   990/10   99115A", "SETUP",
               " 1: 990/10A  from SD card", "B boot, CR page: ",
               "TMS99105A BIOS 0.1", "Copyright 2026 Metaforest", "SETUP",
               " 1: 990/10A  from SD card", "B boot, CR page: B",
@@ -70,9 +70,9 @@ SCEN = {
         err="0002"),
     "saved": dict(
         conin=b"", flash="setup",
-        want=["Settings: B, sequence >0002", " delay 1 s", " 1: 99115A   from SD card",
+        want=["Settings: B, sequence >0002", " delay 1 s", " 1: code 5   from SD card",
               " 3: 990/10   from SD card, map >0D85", "Any key for setup .",
-              "Boot 1: 99115A   - not in this build", "Boot 2: 990/12   from the SD card"],
+              "Boot 1: code 5   - not in this build", "Boot 2: 990/12   from the SD card"],
         err="0001"),
 }
 

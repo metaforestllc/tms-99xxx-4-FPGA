@@ -7,7 +7,7 @@
 #                                       bram: 192 KB block RAM, no ILA, build/<MHZ>mhz_bram/,
 #                                       probe: sw/board/flashprobe.asm as the boot ROM,
 #                                       build/<MHZ>mhz_probe/,
-#                                       x12: 990/12 instructions, codes 0, 1 and 2, build/<MHZ>mhz_x12/)
+#                                       x12: 990/12 and 99115A instructions, codes 0, 1, 2 and 4, build/<MHZ>mhz_x12/)
 #   Builds assemble bios/bios.asm first, so asm990 must be on PATH.
 #   board/cmoda7/build.sh program [CORE_MHZ] [STEP]   load build/<MHZ>mhz[_STEP]/cmoda7.bit over JTAG
 #                                                     (volatile)

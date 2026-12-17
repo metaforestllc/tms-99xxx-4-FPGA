@@ -99,7 +99,11 @@ Things parked on purpose, to pick up when they start to matter. Newest at the bo
   - Whether the core ID word at >7FC0 should also carry the active code.
   - Whether a restart should load per-personality defaults for the per-conflict bits (`CRUIN990` and later ones), and whether software may then still override them one by one. Not needed while only the 990 personalities exist: they all want 0.
   - The device map for the 99115A code (decision 69), and the disk's placement there (decision 31's question).
-  - `tms99k_top` accepts only code 0 (`PERS_OK` = >01) in the normal build. The board's x12 step accepts codes 0, 1 and 2 (`PERS_OK` = >07, `ISA12` = 1) and runs V6 990/12 and V6 990/10 (spec §17.24, §17.25).
+  - `tms99k_top` accepts only code 0 (`PERS_OK` = >01) in the normal build. The board's x12 step accepts codes 0, 1, 2 and 4 (`PERS_OK` = >17, `ISA12` = 1) and runs V6 990/12 and V6 990/10 (spec §17.24, §17.25).
+
+- **99115A personality, open points** (2026-12-16, from §14 step 12; Claude's notes; spec §6.9).
+  - **How 99115A software loads the map files.** LMF is a MID there (DM §10.5.18), so nothing loads map files 0 and 1, and the 99000 LDS/LDD (which use the other of those two files) can only be tested with mapping off. A 99110A system pairs the CPU's PSEL pin with an external mapper (a 74LS610 or TI's 99610) loaded through memory or CRU addresses. Options: memory-mapped map-file registers in the control block, the 10A's map-chip registers at parallel CRU >9F80–>9FFE (`compatibility-modes.md`, conflict 2), or LMF kept as an extension. Ties into decision 37's mapper options and the open "99000 personality mapping" question in the decision log.
+  - MID opcodes trap as ILLOP at level 2 (the 99000 with Macrostore off). A Macrostore (MID RAM, entry table, the >1000 = >AAAA pass-on) is later work.
 
 - **First BIOS, open points** (parked 2026-12-15, from §14 step 10; Claude's notes; spec §10.8, `bios/README.md`).
   - Recovery: a hard reset always shows the setup window, but with the delay set to 0 the only way into setup is a fresh settings record. A recovery key at any delay (or a held button) is still to do.

@@ -226,14 +226,14 @@ $(BUILD)/vl/tb_top_bios: $(TB_TOP_SRC) ../tb/models/sram8_fast.v $(wildcard $(RT
 top-bios: $(BUILD)/vl/tb_top_bios
 	python3 top_rtl.py --date --bin $(BUILD)/vl/tb_top_bios
 
-# The board's x12 step on the system top: ISA12, personality codes 0, 1
-# and 2. The console types CR 1 1 CR CR B into the BIOS (entry 1 becomes the
+# The board's x12 step on the system top: ISA12, personality codes 0, 1,
+# 2 and 4. The console types CR 1 1 CR CR B into the BIOS (entry 1 becomes the
 # 990/12 from the SD card, then boot) and V6 990/12 runs to "Year:";
 # top-bios10 types CR 1 2 CR CR B and runs V6 990/10 the same way.
 $(BUILD)/vl/tb_top_x12: $(TB_TOP_SRC) ../tb/models/sram8_fast.v $(wildcard $(RTL)/*.vh) $(BUILD)/bios/bios.hex
 	mkdir -p $(BUILD)/vl/obj_top_x12
 	$(VL_BUILD:tb_core=tb_top) -GBIOS_EN=1 -GBIOS='"$(abspath $(BUILD)/bios/bios.hex)"' -GRTC_DIV=100000 \
-	  -GISA12=1 -GPERS_OK=7 \
+	  -GISA12=1 -GPERS_OK=23 \
 	  -Mdir $(BUILD)/vl/obj_top_x12 -o tb_top $(TB_TOP_SRC) ../tb/models/sram8_fast.v >$(BUILD)/vl_top_x12.log 2>&1 || (tail -20 $(BUILD)/vl_top_x12.log; exit 1)
 	cp $(BUILD)/vl/obj_top_x12/tb_top $@
 

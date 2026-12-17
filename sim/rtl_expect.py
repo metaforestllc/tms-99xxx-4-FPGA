@@ -12,6 +12,7 @@ Each test ends with IDLE at mask 0 and carries comment lines:
   * MODEL 12                assemble for the 990/12 and start in personality
                             code 1 (+pers=1), as in core_diff.py
   * MODEL 10                the 990/10, personality code 2 (+pers=2)
+  * MODEL 99115A            the 99115A, code 4 (+pers=4), assembled as the 990/12
   * CONIN text              console input (C escapes such as \r \n)
   * CONOUT text             expected console output, all of it
 Labels resolve from the assembler listing's symbol table.

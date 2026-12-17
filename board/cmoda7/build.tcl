@@ -13,7 +13,7 @@
 # sw/board/flashprobe.asm as the boot ROM, a read-only test of the
 # configuration flash, in build/<CORE_MHZ>mhz_probe/, ROM image made there
 # by build.sh; x12: a normal build with the 990/12 instructions, ISA12 = 1,
-# and personality codes 0, 1 and 2 accepted (990/10A, 990/12, 990/10), in build/<CORE_MHZ>mhz_x12/)
+# and personality codes 0, 1, 2 and 4 accepted (990/10A, 990/12, 990/10, 99115A), in build/<CORE_MHZ>mhz_x12/)
 # probes file cmoda7.ltx; state machines are kept as written so the probes
 # show the RTL's state numbers).
 # Output in build/<CORE_MHZ>mhz/: cmoda7.bit, reports (utilization, timing
@@ -49,7 +49,7 @@ if {$step eq "ila"} { set extra {-fsm_extraction off} }
 if {$step eq "perf"} { set extra {-generic PERF=1} }
 if {$step eq "perfbram"} { set extra {-generic PERF=1 -generic MEM_KB=128} }
 if {$step eq "bram"} { set extra {-generic MEM_KB=192} }
-if {$step eq "x12"} { set extra {-generic ISA12=1 -generic PERS_OK=7} }
+if {$step eq "x12"} { set extra {-generic ISA12=1 -generic PERS_OK=23} }
 synth_design -top cmoda7_top -part $part -include_dirs $root/rtl \
     -generic CORE_MHZ=$mhz -generic "BOOTROM_FILE=\"$rom\"" \
     -generic "BIOS_FILE=\"$bios\"" -generic BIOS_EN=$biosen {*}$extra

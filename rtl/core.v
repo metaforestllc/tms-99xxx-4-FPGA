@@ -23,7 +23,8 @@
 module core #(
     // 990/12 instruction set (decision 66): 0 leaves it out of the build; with
     // 1 it runs while isa12 is high (personality code 1), otherwise its
-    // opcodes stay illegal.
+    // opcodes stay illegal. The 99115A personality (isa99) uses the same
+    // logic, so it needs ISA12 = 1 too.
     parameter ISA12 = 0
 ) (
     input  wire        clk,
@@ -74,6 +75,9 @@ module core #(
     // personality (§10.4): 990/10 active (code 2): the set-B instructions
     // (BIND DIVS MPYS LST LWP; Asm Ref §3.5.3) take the illegal-opcode error
     input  wire        isa10,
+    // personality (§10.4): 99115A active (code 4; decision 69, spec §6.9):
+    // the 99105A and 99110A instruction sets, other opcodes MID
+    input  wire        isa99,
     // mapper load (staging words, then commit)
     output reg         ml_we,
     output reg  [2:0]  ml_idx,
@@ -151,7 +155,8 @@ module core #(
         S_LS7   = 8'd124, S_LS8  = 8'd125, S_LS9  = 8'd126,
         S_SGP   = 8'd127,                   // registers the stack check before S_SGO
         // 990/12 floating point
-        S_FP1   = 8'd128, S_FP2  = 8'd129, S_FP3  = 8'd130, S_FP4  = 8'd131;
+        S_FP1   = 8'd128, S_FP2  = 8'd129, S_FP3  = 8'd130, S_FP4  = 8'd131,
+        S_CR1   = 8'd132, S_MM1  = 8'd133;
 
     // Instruction classes
     localparam [4:0]
@@ -180,7 +185,9 @@ module core #(
         // list searches (format 20)
         X_SLSL  = 6'd41, X_SLSP  = 6'd42,
         // floating point: format 6 (AR..STD), format 7 (CRI..CED, XIT)
-        X_FPS   = 6'd43, X_FPR   = 6'd44;
+        X_FPS   = 6'd43, X_FPR   = 6'd44,
+        // 99115A only (the 99110A's CR, MM; spec §6.9)
+        X_CR    = 6'd45, X_MM    = 6'd46;
 
     // Format VI sub-operations (ir[9:6])
     localparam [3:0]
@@ -306,7 +313,13 @@ module core #(
     reg        int_en;                  // 990/12 EINT/DINT: levels 1-15 enabled
 
     wire       user   = st[8];
+    wire       x12_on = (ISA12 != 0) && isa12;   // the 990/12 instruction set is active
+    wire       x99_on = (ISA12 != 0) && isa99;   // the 99115A (spec §6.9)
     wire [1:0] curmap = {1'b0, st[7]};
+    // The map a long-distance operand goes through: the 990's map file 2
+    // (LDS and LDD load it), or on the 99115A the other of files 0 and 1,
+    // as the 99110A inverts PSEL (DM B.3).
+    wire [1:0] ldmap  = x99_on ? {1'b0, !st[7]} : 2'd2;
 
     assign c_priv     = user;
     assign idle       = idling;
@@ -347,12 +360,15 @@ module core #(
     // Format 7 (X_FPR): ir[0] double, ir[2:1] CRI NEGR CRE CER.
     reg          fp_start;
     wire         fp_f6  = (x12op == X_FPS);
-    wire         fp_dbl = fp_f6 ? ir[9] : ir[0];
+    wire         fp_cr  = (x12op == X_CR);                  // 99115A CR: DA - SA, single
+    wire         fp_dbl = fp_cr ? 1'b0 : fp_f6 ? ir[9] : ir[0];
     wire         fp_cir = fp_f6 && (ir[8:6] == 3'd2);       // CIR CID: a word operand
     wire         fp_str = fp_f6 && (ir[8:6] == 3'd7);       // STR STD
     reg  [3:0]   fp_op;                                     // fpu.v's OP_ codes
     always @(*) begin
-        if (fp_f6)
+        if (fp_cr)
+            fp_op = 4'd1;                   // CR: SUB
+        else if (fp_f6)
             case (ir[8:6])
                 3'd1:    fp_op = 4'd0;      // AR AD
                 3'd2:    fp_op = 4'd6;      // CIR CID
@@ -370,7 +386,8 @@ module core #(
                 default: fp_op = 4'd6;      // CER CED: R0-R1
             endcase
     end
-    wire [63:0]  fp_b = !fp_f6 ? {mbb[127:96], 32'h0} :
+    wire [63:0]  fp_b = fp_cr  ? {mba[127:96], 32'h0} :
+                        !fp_f6 ? {mbb[127:96], 32'h0} :
                         fp_cir ? {{16{mba[127]}}, mba[127:112], 32'h0} : mba[127:64];
     wire         fp_done, fp_lgt, fp_agt, fp_eq, fp_c, fp_ov;
     wire [63:0]  fp_r;
@@ -411,7 +428,7 @@ module core #(
     function [1:0] s_map;
         input sel;
         begin
-            s_map = ((sel ? md_m2 : ms_m2) && !(sel ? md_reg : ms_reg)) ? 2'd2 : curmap;
+            s_map = ((sel ? md_m2 : ms_m2) && !(sel ? md_reg : ms_reg)) ? ldmap : curmap;
         end
     endfunction
 
@@ -520,9 +537,44 @@ module core #(
         end
     endfunction
 
-    wire       x12_on = (ISA12 != 0) && isa12;   // the 990/12 instruction set is active
     wire       setb   = !isa10;                  // set B (10A, /12): not on the 990/10
-    wire [5:0] x12_ir = x12_on ? x12dec(ir) : X_NONE;
+    // On the 99115A, x12dec covers its subset of the 990/12 set: mid99 has
+    // already turned away every opcode it doesn't have.
+    wire [5:0] x12_ir = (x99_on && ir == 16'h0301) ? X_CR :
+                        (x99_on && ir == 16'h0302) ? X_MM :
+                        (x12_on || x99_on) ? x12dec(ir) : X_NONE;
+
+    // 99115A (spec §6.9): the opcodes that are MID on it, after the DM's
+    // list (§10.5.18) less those the 99110A's Macrostore ROM supplies and the
+    // 99115A has in hardware. With no Macrostore yet, a MID opcode sets
+    // ILLOP and traps to level 2, as a 99000 with Macrostore off does (DM
+    // §4.4.2).
+    function mid99;
+        input [15:0] o;
+        begin
+            if (o[15:12] != 4'h0 || o[11:10] == 2'b10)
+                mid99 = 1'b0;                       // >1000 up; shifts >0800->0BFF
+            else if (o[11:10] == 2'b01)             // >0400->07FF: format VI, LDS LDD
+                mid99 = (o[9:7] == 3'b111) && !(o == 16'h0780 || o == 16'h07C0);
+            else if (o[11:10] == 2'b11)             // >0C00->0FFF
+                mid99 = !(o == 16'h0C00 || o == 16'h0C02 ||       // CRI NEGR
+                          o == 16'h0C04 || o == 16'h0C06 ||       // CRE CER
+                          (o >= 16'h0C09 && o <= 16'h0C0B) ||     // TMB TCMB TSMB
+                          o == 16'h0C0E || o == 16'h0C0F ||       // XIT
+                          (o >= 16'h0C40 && o <= 16'h0DFF));      // AR CIR SR MR DR LR STR
+            else if (o[9:8] == 2'b11)               // >0300->03FF
+                mid99 = !(o == 16'h0300 || o == 16'h0301 || o == 16'h0302 ||  // LIMI CR MM
+                          o == 16'h0340 || o == 16'h0360 || o == 16'h0380 ||
+                          o == 16'h03A0 || o == 16'h03C0 || o == 16'h03E0);
+            else if (o[9:8] == 2'b10)               // >0200->02FF: bit 11 0; LWPI exact
+                mid99 = o[4] || (o[7:5] == 3'b111 && o[3:0] != 4'h0);
+            else                                    // >0000->01FF
+                mid99 = !(o == 16'h001C || o == 16'h001D || o == 16'h0029 || o == 16'h002A ||
+                          o[9:5] == 5'b00100 ||                    // LST LWP >0080->009F
+                          o[9:4] == 6'b001011 ||                   // BLSK >00B0->00BF
+                          o[9:6] >= 4'h5);                         // BIND DIVS MPYS
+        end
+    endfunction
 
     // Multiple-precision engine (core12.vh).
     wire [15:0]  mbase = msel ? mda : msa;
@@ -530,7 +582,7 @@ module core #(
     wire [15:0]  madr  = mbase + {11'b0, mi};
     wire         mreg  = msel ? md_reg : ms_reg;
     wire [3:0]   mkind = mreg ? K_WS : (msel ? K_DOP : K_SOP);
-    wire [1:0]   mmap  = ((msel ? md_m2 : ms_m2) && !mreg) ? 2'd2 : curmap;
+    wire [1:0]   mmap  = ((msel ? md_m2 : ms_m2) && !mreg) ? ldmap : curmap;
 
     // String engine (core12.vh). Step sj walks the string: forward it is
     // the byte offset (a tagged string's tag at offset 0); MVSR and PSHS
@@ -617,6 +669,8 @@ module core #(
     wire         mpair = !madr[0] && (mi + 5'd1 < mn);      // a whole word of the field
     wire [15:0]  mtop  = msel ? mbb[127:112] : mba[127:112];
     wire [128:0] m_add = {1'b0, mbb} + {1'b0, mba};
+    // MM step: the high half plus the multiplicand if the multiplier's bit is 1
+    wire [32:0]  mm_sum = {1'b0, mbb[127:96]} + (mbb[64] ? {1'b0, mba[127:96]} : 33'd0);
     wire [128:0] m_sub = {1'b0, mbb} - {1'b0, mba};
     wire [127:0] mlsb  = mmask & ~(mmask << 1);             // the source field's last bit
     // Field instructions: bit positions P (msc) to P+W-1 of the word, or of
@@ -772,7 +826,7 @@ module core #(
         input [7:0] ret;
         begin
             mem_call(1'b0, {ea[15:1], 1'b0}, 16'h0000, ea_reg ? K_WS : kind,
-                     (ea_m2 && !ea_reg) ? 2'd2 : curmap, ea_byte, ret);
+                     (ea_m2 && !ea_reg) ? ldmap : curmap, ea_byte, ret);
         end
     endtask
 
@@ -783,7 +837,7 @@ module core #(
         input [7:0]  ret;
         begin
             mem_call(1'b1, {ea[15:1], 1'b0}, d, ea_reg ? K_WS : kind,
-                     (ea_m2 && !ea_reg) ? 2'd2 : curmap, ea_byte, ret);
+                     (ea_m2 && !ea_reg) ? ldmap : curmap, ea_byte, ret);
         end
     endtask
 
@@ -1085,7 +1139,11 @@ module core #(
                 f_ill  <= 1'b0;
                 f_af   <= 1'b0;
                 abort  <= 1'b0;
-                if (ir[15:14] != 2'b00) begin
+                if (x99_on && mid99(ir)) begin
+                    cls   <= CL_ILL;                // 99115A: MID, here ILLOP (§6.9)
+                    f_ill <= 1'b1;
+                    state <= S_END;
+                end else if (ir[15:14] != 2'b00) begin
                     // Format I
                     cls <= CL_F1;
                     ea_start(ir[5:4], ir[3:0], ir[12], lds_cur, S_F1S);
@@ -1140,6 +1198,21 @@ module core #(
                         acnt <= ir[7:4];
                         reg_read({1'b0, ir[3:0]}, S_SH2);
                     end
+                end else if (x99_on && ir[15:7] == 9'b000001111) begin
+                    // 99115A LDS >0780, LDD >07C0 (DM B.3): no operand; the next
+                    // instruction's source or destination goes through the
+                    // other map; privileged; no interrupt before it is done.
+                    cls <= CL_F6;
+                    if (user)
+                        f_priv <= 1'b1;
+                    else begin
+                        // a flag still active carries on: LDD then LDS (or
+                        // LDS then LDD) make both operands long distance
+                        ldd_nxt <= ir[6] || ldd_cur;
+                        lds_nxt <= !ir[6] || lds_cur;
+                        inh <= 1'b1;
+                    end
+                    state <= S_END;
                 end else if (ir[15:10] == 6'b000001) begin  // Format VI
                     cls <= CL_F6;
                     ea_start(ir[5:4], ir[3:0], 1'b0,
@@ -1536,7 +1609,9 @@ module core #(
                         st[3:0] <= 4'd0;
                         int_en  <= 1'b1;
                     end
-                    3'd7: lrex_nmi <= 1'b1;                 // LREX (conflict 10: NMI)
+                    3'd7: if (!x99_on)
+                              lrex_nmi <= 1'b1;             // LREX (conflict 10: NMI; the
+                                                            // 99115A: the CRU write only)
                     default: ;                              // CKON, CKOF: devices see the CRU write
                 endcase
                 state <= S_END;

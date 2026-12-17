@@ -1,4 +1,5 @@
-// core12.vh - 990/12 instruction states of core.v (decision 66, spec §6.9).
+// core12.vh - 990/12 instruction states of core.v (decision 66, spec §6.7,
+// §6.8), also used by the 99115A personality (decision 69, spec §6.9).
 // Included in a case on the core's state under the main case's default,
 // only when ISA12 != 0: each item is a case branch.
 // The decode is in core.v S_DECODE (x12dec); ir2 holds the second word.
@@ -6,6 +7,19 @@
             // ---------------- second word arrived ----------------
             S_XW: begin
                 ir2 <= mdr;
+                if (x99_on && (((x12op == X_AM || x12op == X_SM) && mdr[15:12] != 4'd4) ||
+                               ((x12op == X_SLAM || x12op == X_SRAM) &&
+                                (mdr[15:12] != 4'd4 || mdr[11:10] != 2'd0)) ||
+                               ((x12op == X_TMB || x12op == X_TCMB || x12op == X_TSMB) &&
+                                (mdr[15:10] != 6'd0 || mdr[5:4] == 2'd3)))) begin
+                    // 99115A: the 99000 forms only (DM §10.5.16, §10.5.17):
+                    // 4-byte AM SM SLAM SRAM, bit 0-15 and no autoincrement
+                    // for TMB TCMB TSMB. Anything else is MID, with the PC
+                    // at the second word (DM §7.3.1).
+                    f_ill <= 1'b1;
+                    pc    <= pc - 16'd2;
+                    state <= S_END;
+                end else
                 case (x12op)
                     X_MOVA:                                 // Format 19: xxxx Td D Ts S
                         ea_start(mdr[5:4], mdr[3:0], 1'b0, lds_cur, S_MOVA1);
@@ -123,7 +137,14 @@
             // Counts: C (word 2 bits 0-3) or R0 bits 12-15, 0 = 16 bytes; EP's
             // destination count DC (word 1) or R0 bits 4-7; SLAM/SRAM shift
             // count SC (word 2 bits 6-9) or R0 bits 4-7, 0 = no shift.
-            S_MC1: if (mfld) begin
+            S_MC1: if (x12op == X_CR || x12op == X_MM) begin
+                // 99115A CR, MM (DM B.4): word 2 Td D Ts S, two-word operands,
+                // mode 3 steps 4 (MM's destination 8); bits 0-3 not checked
+                // (the 99110A's ROM ignores them)
+                msn <= 5'd4;
+                mdn <= 5'd4;
+                ea_startn(ir2[5:4], ir2[3:0], 16'd4, lds_cur, S_MEA2);
+            end else if (mfld) begin
                 // Field instructions (formats 15, 16): W (word 1 bits 12-15) or
                 // R0 bits 12-15, 0 = 16; P (word 2 bits 0-3) or R0 bits 4-7.
                 // Word operands, a word pair when P+W > 16; autoincrement by 2
@@ -146,7 +167,7 @@
                           lds_cur, S_MEA2);
             end
             S_MEA2: begin
-                msa    <= ea;
+                msa    <= (x12op == X_CR || x12op == X_MM) ? {ea[15:1], 1'b0} : ea;
                 ms_reg <= ea_reg;
                 ms_m2  <= ea_m2;
                 case (x12op)
@@ -156,6 +177,8 @@
                         ea_start(ir2[11:10], ir2[9:6], 1'b0, ldd_cur, S_MEA3);
                     X_INSF:
                         ea_startn(ir2[11:10], ir2[9:6], 16'd2, ldd_cur, S_MEA3);
+                    X_MM:
+                        ea_startn(ir2[11:10], ir2[9:6], 16'd8, ldd_cur, S_MEA3);
                     X_BDC:                                  // BDC writes twice the count
                         ea_startn(ir2[11:10], ir2[9:6], {10'b0, mdn, 1'b0}, ldd_cur, S_MEA3);
                     default:
@@ -163,13 +186,14 @@
                 endcase
             end
             S_MEA3: begin
-                mda    <= ea;
+                mda    <= (x12op == X_CR || x12op == X_MM) ? {ea[15:1], 1'b0} : ea;
                 md_reg <= ea_reg;
                 md_m2  <= ea_m2;
                 if (x12op == X_EP && msn > mdn) begin
                     st[11] <= 1'b1;                         // EP: destination too short
                     state  <= S_END;
                 end else if (x12op == X_AM || x12op == X_SM || x12op == X_ANDM ||
+                             x12op == X_CR || x12op == X_MM ||
                              x12op == X_ORM || x12op == X_XORM || x12op == X_SWPM ||
                              x12op == X_INSF)
                     m_load(1'b0, S_MLDB);
@@ -274,9 +298,11 @@
                              ir[8:6] == 3'd4 || ir[8:6] == 3'd5) : 1'b0)
                     st[12:11] <= {fp_c, fp_ov};             // AR SR MR DR, AD SD MD DD
                 else if (fp_cir || (!fp_f6 && ir[2:1] == 2'd3))
-                    st[12:11] <= 2'b00;                     // CIR CID CER CED: reset
+                    st[12:11] <= x99_on ? 2'b10 : 2'b00;    // CIR CID CER CED: reset;
+                                                            // 99115A: C set (decision 70)
                 else if (!fp_f6 && !ir[1])
-                    st[12:11] <= {1'b1, fp_ov};             // CRI CDI CRE CDE: C set
+                    st[12:11] <= {!x99_on || fp_ov, fp_ov}; // CRI CDI CRE CDE: C set;
+                                                            // 99115A: C, OV out of range
                 if (fp_str) begin
                     mba[127:64] <= fp_r;
                     m_store(1'b0, S_END);
@@ -290,12 +316,41 @@
                 end
             end
 
+            // 99115A CR (decision 70): L> if the difference is not 0, A> if
+            // (SA) > (DA), EQ if equal; C and OV reset. The FPU gives
+            // DA - SA, so A> is its sign negative; if it overflows (its sign
+            // then forced +) the operands' signs differ and SA's decides.
+            S_CR1: if (fp_done) begin
+                st[15:11] <= {fp_lgt, !fp_eq && ((fp_c && fp_ov) ? !mba[127] : fp_r[63]),
+                              fp_eq, 2'b00};
+                state     <= S_END;
+            end
+            // 99115A MM (DM B.4.3): 32 x 32 unsigned multiply, one bit a
+            // clock: mbb[127:96] the high half, mbb[95:64] the multiplier
+            // giving way to the low half. Status: EQ if the product is 0.
+            S_MM1: if (mcnt == 8'd32) begin
+                st[15:11] <= {2'b00, mbb[127:64] == 64'd0, 2'b00};
+                mdn       <= 5'd8;
+                m_store(1'b1, S_END);
+            end else begin
+                mbb[127:64] <= {mm_sum, mbb[95:65]};
+                mcnt        <= mcnt + 8'd1;
+            end
+
             // Operation on the loaded fields.
             S_MOP: begin
                 mcnt   <= 8'd0;
                 mval   <= 8'd0;
                 mfound <= 1'b0;
                 case (x12op)
+                    X_CR: begin                             // the FPU: DA - SA
+                        fp_start <= 1'b1;
+                        state    <= S_CR1;
+                    end
+                    X_MM: begin                             // {high, multiplier}
+                        mbb[127:64] <= {32'd0, mbb[127:96]};
+                        state       <= S_MM1;
+                    end
                     X_AM: begin
                         mbb        <= m_add[127:0];
                         st[15:11]  <= {cmpz(m_add[127:0]), m_add[128],

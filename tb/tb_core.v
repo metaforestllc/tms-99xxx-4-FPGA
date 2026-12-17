@@ -9,8 +9,8 @@
 // SRAM byte cycle; the clock is 100 MHz.
 // CRU: crusys (error register >1FC0, map control >1FA0, front panel >1FE0,
 // setup register >7FA0, core ID >7FC0, metaregister >7FE0, external
-// instructions; PERS_OK sets the personality codes accepted, 990/10A, /12 and
-// /10 by default). Interrupts: intctl, irqroute with the levels of the
+// instructions; PERS_OK sets the personality codes accepted, 990/10A, /12,
+// /10 and 99115A by default). Interrupts: intctl, irqroute with the levels of the
 // active personality, rtclock (RTC_DIV clocks per tick), and a test device
 // (simulation only) at CRU >0C00: writing bit n (1-15) sets or clears a
 // held request on level n; reading returns the requests; LDCR 16 at >0C40
@@ -48,7 +48,7 @@ module tb_core #(
     parameter integer RTC_DIV   = 2000,
     parameter integer RX_HOLD   = 100000,   // 9902: unread character released after this
     parameter integer MEM_KB    = 0,        // memsys: 0 SRAM, else block RAM main memory
-    parameter [7:0]   PERS_OK   = 8'h07,    // crusys: personality codes accepted (0-2)
+    parameter [7:0]   PERS_OK   = 8'h17,    // crusys: personality codes accepted (0-2, 4)
     parameter integer ISA12     = 1         // core: 990/12 instruction set (decision 66)
 );
 
@@ -101,7 +101,7 @@ module tb_core #(
         .irq_lvl(irq_lvl), .irq_pend(irq_pend), .nmi_pend(nmi_pend),
         .irq_ack(irq_ack), .irq_ack_lvl(irq_ack_lvl), .nmi_ack(nmi_ack), .restart(restart), .err_irq(err_irq),
         .err_privop(err_privop), .err_illop(err_illop), .err_map(err_map), .err_af(err_af), .err_so(err_so),
-        .meta_cruin990(metareg[0]), .isa12(pers == 3'd1), .isa10(pers == 3'd2),
+        .meta_cruin990(metareg[0]), .isa12(pers == 3'd1), .isa10(pers == 3'd2), .isa99(pers == 3'd4),
         .ml_we(ml_we), .ml_idx(ml_idx), .ml_data(ml_data), .ml_commit(ml_commit),
         .ml_file(ml_file), .idle(idle),
         .dbg_start(dbg_start), .dbg_retire(dbg_retire), .dbg_pc(dbg_pc), .dbg_ir(dbg_ir),

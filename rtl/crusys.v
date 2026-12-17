@@ -151,6 +151,7 @@ module crusys #(
         case (a_code)
             3'd0:    cpuid = 4'b0010;
             3'd1:    cpuid = 4'b0001;
+            // 3'd4, the 99115A: none (the 99000 has no CPU ID; spec §6.9)
             default: cpuid = 4'b0000;
         endcase
     end

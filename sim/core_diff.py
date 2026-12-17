@@ -55,7 +55,7 @@ def build_rom(asm, out, model="10A"):
     obj = os.path.join(out, name + ".obj")
     rom = os.path.join(out, name + ".rom")
     hexf = os.path.join(out, name + ".hex")
-    subprocess.run([ASM990, "-m", model, "-I", os.path.dirname(os.path.abspath(asm)),
+    subprocess.run([ASM990, "-m", ASM_MODEL.get(model, model), "-I", os.path.dirname(os.path.abspath(asm)),
                     "-l", os.path.join(out, name + ".lst"), "-o", obj, asm],
                    check=True, stdout=subprocess.DEVNULL)
     subprocess.run([sys.executable, os.path.join(REPO, "boot10a", "obj2rom.py"), obj, rom], check=True)
@@ -72,7 +72,9 @@ def build_rom(asm, out, model="10A"):
     return rom, hexf, wp, pc
 
 
-PERS = {"12": 1, "10": 2}      # MODEL -> personality code at the hard reset
+PERS = {"12": 1, "10": 2, "99115A": 4}   # MODEL -> personality code at the hard reset
+# MODEL -> asm990 -m: the 99115A's instructions assemble as the 990/12's
+ASM_MODEL = {"99115A": "12"}
 
 
 def model_of(asm):
