@@ -47,6 +47,24 @@
 // so a frame with bits 11:9 set goes to >100000, where nothing answers (a
 // TILINE timeout). The 990 map files are untouched in this mode.
 //
+// TIM99610 options (decision 83, docs/mapper99.md §6; under p610 only,
+// xm = {LDI, IDS, PROT} from >7F40 bits 6-4):
+//   Each register also keeps TI bits 0 (not valid, >8000) and 1 (write
+//   protect, >4000); they read back only while PROT is on, so a 610
+//   program that writes bits 0-3 still reads 0 there. A second set of 16
+//   registers (written and read with ld_file[1] = 1: CRU >9FA0->9FBE) maps
+//   instruction fetches and immediates (kind IAQ/IOP: ifetch) while IDS is
+//   on, and LDS/LDD operand accesses (ldx) too while LDI is on; everything
+//   else uses the first set.
+//   PROT: a mapped access (mapping on, mf = 1) through a register with
+//   bit 0 set, or a write through one with bit 1 set, is a mapping error
+//   (err; error bit 11, level 2, as the 990 mapper's).
+//   Fault registers (read only; rd_hi = 1: CRU >9FC0 and >9FC2): the
+//   logical address of the last fault, and its status: >8000 not valid,
+//   >4000 write protect, >2000 a write, >1000 an instruction fetch or
+//   immediate, >0800 through the second set, >0400 through the LDS/LDD
+//   map. A hard reset clears them; acc (the core's request) latches them.
+//
 // Readback: rd_idx 0-5 in load order (the 99115A's parallel STCR).
 // Not modelled: the 990/10 mapper's latch registers (sim990 STCR >1FA0
 // selects 6 and 7); V6 doesn't use them.
@@ -70,6 +88,11 @@ module mapper #(
     input  wire        nomap,           // 99115A mapper "none" (decision 73): mapping stays off
     input  wire        nowin,           // 99115A (decision 74): no TPCS window
     input  wire        p610,            // 99115A mapper 1 (decision 81): the TIM99610 mode
+    input  wire [2:0]  xm,              // its options (decision 83): {LDI, IDS, PROT}
+    input  wire        acc,             // the core's request: latch a fault
+    input  wire        we,              // the access is a write
+    input  wire        ifetch,          // an instruction fetch or immediate (IAQ, IOP)
+    input  wire        ldx,             // an operand access through the LDS/LDD map
     // map file load
     input  wire        ld_we,
     input  wire [2:0]  ld_idx,
@@ -80,6 +103,7 @@ module mapper #(
     // readback
     input  wire [1:0]  rd_file,
     input  wire [2:0]  rd_idx,
+    input  wire        rd_hi,           // TIM99610: the fault registers (also stops dw_we)
     output reg  [15:0] rd_data
 );
 
@@ -91,7 +115,10 @@ module mapper #(
     reg [9*16-1:0] biav;    // entry k at [16*k +: 16]
     reg [3*11-1:0] stgl;    // staging limits L1 L2 L3 (bits 15:5)
     reg [3*16-1:0] stgb;    // staging biases B1 B2 B3
-    reg [16*12-1:0] pgv;    // TIM99610 page registers, n at [12*n +: 12]
+    reg [16*14-1:0] pgv;    // TIM99610 page registers, n at [14*n +: 14]: {NV, WP, frame}
+    reg [16*14-1:0] pgi;    // the instruction set (decision 83)
+    reg [15:0]      fadr;   // last fault: logical address
+    reg [5:0]       fst;    // and its status, TI bits 0-5
     integer        f, s;    // direct-write loops (constant bounds)
 
     function [3:0] base;
@@ -108,7 +135,8 @@ module mapper #(
             biav   <= {9*16{1'b0}};
             stgl   <= {3*11{1'b0}};
             stgb   <= {3*16{1'b0}};
-            pgv    <= {16*12{1'b0}};
+            pgv    <= {16*14{1'b0}};
+            pgi    <= {16*14{1'b0}};
         end else begin
             if (men_we)
                 map_en <= men_d;
@@ -140,8 +168,10 @@ module mapper #(
                         else
                             limv[11*(3*f+s) +: 11] <= ld_data[15:5];
                     end
-            if (dw_we && p610)
-                pgv[12*{ld_file[0], ld_idx} +: 12] <= ld_data[11:0];
+            if (dw_we && p610 && !rd_hi && !ld_file[1])
+                pgv[14*{ld_file[0], ld_idx} +: 14] <= {ld_data[15:14], ld_data[11:0]};
+            if (dw_we && p610 && !rd_hi && ld_file[1])
+                pgi[14*{ld_file[0], ld_idx} +: 14] <= {ld_data[15:14], ld_data[11:0]};
         end
     end
 
@@ -155,7 +185,13 @@ module mapper #(
     reg [47:0] fb;          // B1 B2 B3
     reg [15:0] bsel;
     reg        in1, in2, in3;
-    reg [11:0] frame;       // TIM99610: the register la[15:12] selects
+    reg [13:0] ent;         // TIM99610: the register la[15:12] selects
+    wire [11:0] frame = ent[11:0];
+    wire use_i  = xm[1] && (ifetch || (ldx && xm[2]));
+    wire p_on   = p610 && men && mf == 2'd1;    // a mapped 610 access
+    wire pnv    = p_on && xm[0] && ent[13];
+    wire pwp    = p_on && xm[0] && ent[12] && we;
+    wire pfault = pnv || pwp;
 
     always @(*) begin
         case (mf)
@@ -177,11 +213,13 @@ module mapper #(
             else          bsel = fb[32 +: 16];
         end
 
-        frame = pgv[12*la[15:12] +: 12];
+        ent = use_i ? pgi[14*la[15:12] +: 14] : pgv[14*la[15:12] +: 14];
         err = 1'b0;
-        if (p610)
-            pa = (!men || mf != 2'd1) ? {5'b00000, la} :
+        if (p610) begin
+            pa = !p_on ? {5'b00000, la} :
                  (frame[11:9] != 3'd0) ? 21'h100000 : {frame[8:0], la[11:0]};
+            err = pfault;
+        end
         else if (mf3)
             pa = {ph, la};
         else if (tpcs)
@@ -194,13 +232,31 @@ module mapper #(
         end
     end
 
+    // The last fault (decision 83).
+    always @(posedge clk) begin
+        if (rst) begin
+            fadr <= 16'h0000;
+            fst  <= 6'd0;
+        end else if (acc && pfault) begin
+            fadr <= la;
+            fst  <= {pnv, pwp, we, ifetch, use_i, ldx};
+        end
+    end
+
     // Readback.
     wire [3:0] rk = base(rd_file) + {2'b00, rd_idx[2:1]};
+    reg  [13:0] rd_ent;
 
     always @(*) begin
         rd_data = 16'h0000;
-        if (p610)
-            rd_data = {4'h0, pgv[12*{rd_file[0], rd_idx} +: 12]};
+        rd_ent  = 14'd0;
+        if (p610) begin
+            rd_ent  = rd_file[1] ? pgi[14*{rd_file[0], rd_idx} +: 14] : pgv[14*{rd_file[0], rd_idx} +: 14];
+            if (rd_hi)
+                rd_data = rd_idx[0] ? {fst, 10'd0} : fadr;
+            else
+                rd_data = {xm[0] ? rd_ent[13:12] : 2'b00, 2'b00, rd_ent[11:0]};
+        end
         else if (rd_file != 2'd3 && rd_idx < 3'd6) begin
             if (rd_idx[0])
                 rd_data = biav[16*(rk) +: 16];

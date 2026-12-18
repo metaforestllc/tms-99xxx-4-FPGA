@@ -42,6 +42,7 @@ module core #(
     output reg  [3:0]  m_kind,
     output reg  [1:0]  m_map,
     output reg  [4:0]  m_ph,            // m_map = 3: physical address bits 20-16 (990/12 SLSP)
+    output reg         m_ldx,           // an operand access through the LDS/LDD map (decision 83)
     input  wire [15:0] m_rdata,
     input  wire        m_ack,
     input  wire        m_err,
@@ -99,6 +100,7 @@ module core #(
     output reg  [15:0] ml_data,
     output reg         ml_commit,
     output reg  [1:0]  ml_file,
+    output reg         ml_hi,           // 99115A TIM99610 window: CRU >9FC0->9FC2 (decision 83)
     output reg         ml_dw,           // 99115A: write word ml_idx of file ml_file at once
     input  wire [15:0] ml_rdata,        // the mapper's word ml_idx of file ml_file
     // status
@@ -820,8 +822,9 @@ module core #(
     wire        pio     = x99_on && cra[14];
     // map-chip words: the 990 map files (>9F80-, spec §8.6), or with the
     // TIM99610 mapper the 16 page registers >9F80->9F9E (decision 81)
-    wire        pio_map = pio && !crm_byte && cra[14:6] == 9'h13F && !cra[5] &&
-                          (p610 ? !cra[4] : (cra[4:3] != 2'd3 && cra[2:1] != 2'd3));
+    wire        pio_map = pio && !crm_byte && cra[14:6] == 9'h13F &&
+                          (p610 ? !cra[5] || cra[4:1] == 4'd0 :
+                                  (!cra[5] && cra[4:3] != 2'd3 && cra[2:1] != 2'd3));
     wire        pio_inc = (ir[8:6] == 3'b011);                  // CNT 3 or 11
     // a privileged field: its first bit, or (serial) its last
     wire        crm_pv  = user && (cru_privaddr(cra[13:0]) || (!pio && cru_privaddr(cra_last)));
@@ -862,6 +865,8 @@ module core #(
             m_wdata <= wd;
             m_kind  <= kind;
             m_map   <= mp[1:0];
+            m_ldx   <= !mp[2] && mp == ldmap &&
+                       (kind == K_SOP || kind == K_SOPL || kind == K_DOP);
             m_byte  <= byt;
             mret    <= ret;
             state   <= S_MEM;
@@ -1111,7 +1116,7 @@ module core #(
         if (rst) begin
             state   <= S_RESET;
             m_req   <= 1'b0; m_we <= 1'b0; m_byte <= 1'b0; m_la <= 16'h0000;
-            m_wdata <= 16'h0000; m_kind <= K_IAQ; m_map <= 2'd0; m_ph <= 5'd0;
+            m_wdata <= 16'h0000; m_kind <= K_IAQ; m_map <= 2'd0; m_ph <= 5'd0; m_ldx <= 1'b0;
             ms_we   <= 1'b0; ms_a <= 16'h0000; ms_wd <= 16'h0000;
             ms <= 1'b0; msx <= 2'd0; msi <= 4'd0; msop <= 16'h0000; msr3 <= 13'd0;
             ldf <= 3'b111; ld_first <= 16'h0000; ev7ws <= 1'b0; ev8ws <= 1'b0;
@@ -1120,7 +1125,7 @@ module core #(
             c_req   <= 1'b0; c_we <= 1'b0; c_addr <= 15'h0000; c_cnt <= 5'd0;
             c_wdata <= 16'h0000;
             irq_ack_lvl <= 4'd0;
-            ml_idx  <= 3'd0; ml_data <= 16'h0000; ml_file <= 2'd0; r12v <= 16'h0000;
+            ml_idx  <= 3'd0; ml_data <= 16'h0000; ml_file <= 2'd0; ml_hi <= 1'b0; r12v <= 16'h0000;
             pc <= 16'h0000; wp <= 16'h0000; st <= 16'h0000; ir <= 16'h0000;
             ipc <= 16'h0000; ppc <= 16'h0000; mdr <= 16'h0000; cdr <= 16'h0000; cls <= CL_ILL;
             mret <= S_RESET; ea_ret <= S_RESET;
@@ -1583,6 +1588,7 @@ module core #(
             end
             S_CRM3: begin
                 ml_file <= cra[4:3];                        // map-chip word (pio_map)
+                ml_hi   <= cra[5];
                 ml_idx  <= cra[2:0];
                 if (cls == CL_LDCR) begin
                     if (crm_pv) begin

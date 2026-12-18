@@ -145,7 +145,7 @@ module tms99k_top #(
     core #(.ISA12(ISA12), .FPU(FPU)) u_core (
         .clk(clk), .rst(srst),
         .m_req(m_req), .m_we(m_we), .m_byte(m_byte), .m_la(m_la), .m_wdata(m_wdata),
-        .m_kind(m_kind), .m_map(m_map), .m_ph(m_ph), .m_rdata(m_rdata), .m_ack(m_ack), .m_err(m_err),
+        .m_kind(m_kind), .m_map(m_map), .m_ph(m_ph), .m_ldx(m_ldx), .m_rdata(m_rdata), .m_ack(m_ack), .m_err(m_err),
         .m_tlto(m_tlto), .c_req(c_req), .c_we(c_we), .c_addr(c_addr), .c_cnt(c_cnt), .c_wdata(c_wdata),
         .c_priv(c_priv), .c_rdata(c_rdata), .c_ack(c_ack),
         .irq_lvl(irq_lvl), .irq_pend(irq_pend), .nmi_pend(nmi_pend),
@@ -157,7 +157,7 @@ module tms99k_top #(
         .ms_rdata(mst_rdata), .ms_ack(mst_ack),
         .ml_we(ml_we), .ml_idx(ml_idx), .ml_data(ml_data), .ml_commit(ml_commit),
         .ml_dw(ml_dw), .ml_rdata(map_rd),
-        .ml_file(ml_file), .idle(cpu_idle),
+        .ml_file(ml_file), .ml_hi(ml_hi), .idle(cpu_idle),
         .dbg_start(dbg_start), .dbg_retire(dbg_retire), .dbg_pc(dbg_pc), .dbg_ir(dbg_ir),
         .dbg_wp(dbg_wp), .dbg_st(dbg_st));
 
@@ -167,6 +167,9 @@ module tms99k_top #(
     wire        men_we, men_d;
     wire        map_en;
     wire [1:0]  s99_map;                // crusys: 99115A mapper setting (decision 73)
+    wire [2:0]  s99_xm;                 // crusys: its options {LDI, IDS, PROT} (decision 83)
+                                        // ifetch: kinds IAQ (0) and IOP (1), rtl/core_kinds.vh
+    wire        m_ldx, ml_hi;           // core: an LDS/LDD operand access; the 610 fault registers
     // Macrostore (decision 77): the core's port to the RAM in crusys
     wire        mst_on, mst_req, mst_we, mst_ack;
     wire [15:0] mst_a, mst_wd, mst_rdata;
@@ -181,9 +184,10 @@ module tms99k_top #(
     mapper #(.PHYS(ISA12)) u_map (
         .clk(clk), .rst(srst), .la(m_la), .mf(m_map), .ph(m_ph), .pa(pa), .err(perr), .tpcs(tpcs),
         .men_we(men_we), .men_d(men_d), .map_en(map_en), .nomap(s99_map == 2'd2), .nowin(c4), .p610(c4 && s99_map == 2'd1),
+        .xm(s99_xm), .acc(m_req), .we(m_we), .ifetch(m_kind[3:1] == 3'd0), .ldx(m_ldx),
         .ld_we(ml_we), .ld_idx(ml_idx), .ld_data(ml_data),
         .ld_commit(ml_commit), .ld_file(ml_file), .dw_we(ml_dw),
-        .rd_file(ml_file), .rd_idx(ml_idx), .rd_data(map_rd));
+        .rd_file(ml_file), .rd_idx(ml_idx), .rd_hi(ml_hi), .rd_data(map_rd));
 
     wire xi_idle, xi_rset, xi_ckon, xi_ckof, xi_lrex;
 
@@ -294,7 +298,7 @@ module tms99k_top #(
         .err_tlto(tl_timeout), .err_irq(err_irq), .errbits(errbits),
         .men_we(men_we), .men_d(men_d), .map_en(map_en),
         .panel_lights(lights), .meta(metareg),
-        .restart(restart), .ovl_init(BIOS_EN != 0), .pers_init(3'd0), .ovl(ovl), .pers(pers), .eia_sel(eia_sel), .s99_map(s99_map),
+        .restart(restart), .ovl_init(BIOS_EN != 0), .pers_init(3'd0), .ovl(ovl), .pers(pers), .eia_sel(eia_sel), .s99_map(s99_map), .s99_xm(s99_xm),
         .ms_req(mst_req), .ms_we(mst_we), .ms_a(mst_a), .ms_wd(mst_wd), .ms_rdata(mst_rdata),
         .ms_ack(mst_ack), .ms_on(mst_on),
         .dq_req(dq_req), .dq_we(dq_we), .dq_wa(dq_wa), .dq_wdata(dq_wdata),

@@ -30,17 +30,59 @@ module tb_mapper;
     reg  [2:0]  rd_idx = 0;
     wire [15:0] rd_data;
     reg         p610 = 0, dw_we = 0;
+    reg  [2:0]  xm = 0;                 // decision 83: {LDI, IDS, PROT}
+    reg         acc = 0, we = 0, ifetch = 0, ldx = 0, rd_hi = 0;
     reg  [11:0] pg [0:15];              // reference TIM99610 registers
     integer     n6, w6;
     reg  [15:0] a6;
 
     mapper dut (.clk(clk), .rst(rst), .la(la), .mf(mf), .ph(ph), .pa(pa), .err(err), .tpcs(tpcs), .p610(p610),
+                .xm(xm), .acc(acc), .we(we), .ifetch(ifetch), .ldx(ldx),
                 .men_we(men_we), .men_d(men_d), .map_en(map_en), .nomap(1'b0), .nowin(1'b0),
                 .ld_we(ld_we), .ld_idx(ld_idx), .ld_data(ld_data),
                 .ld_commit(ld_commit), .ld_file(ld_file), .dw_we(dw_we),
-                .rd_file(rd_file), .rd_idx(rd_idx), .rd_data(rd_data));
+                .rd_file(rd_file), .rd_idx(rd_idx), .rd_hi(rd_hi), .rd_data(rd_data));
 
     always #5 clk = ~clk;
+
+    // decision 83 helpers
+    task w610(input [1:0] f, input [2:0] i, input [15:0] d);
+        begin
+            @(negedge clk); dw_we = 1; ld_file = f; ld_idx = i; ld_data = d;
+            @(negedge clk); dw_we = 0;
+        end
+    endtask
+    task expect_x(input [15:0] a, input w, input fi, input lx, input [20:0] xp, input xe);
+        begin
+            la = a; mf = 1; we = w; ifetch = fi; ldx = lx;
+            #1;
+            checks = checks + 1;
+            if (pa !== xp || err !== xe) begin
+                errors = errors + 1;
+                $display("X FAIL la=%h we=%b if=%b ldx=%b xm=%b: pa=%h err=%b, expected %h %b",
+                         a, w, fi, lx, xm, pa, err, xp, xe);
+            end
+            we = 0; ifetch = 0; ldx = 0;
+        end
+    endtask
+    task expect_rd(input [1:0] f, input [2:0] i, input h, input [15:0] x);
+        begin
+            rd_file = f; rd_idx = i; rd_hi = h;
+            #1;
+            checks = checks + 1;
+            if (rd_data !== x) begin
+                errors = errors + 1;
+                $display("X READ FAIL f=%0d i=%0d hi=%b: %h, expected %h", f, i, h, rd_data, x);
+            end
+            rd_hi = 0;
+        end
+    endtask
+    task fault(input [15:0] a, input w, input fi, input lx);
+        begin
+            @(negedge clk); la = a; mf = 1; we = w; ifetch = fi; ldx = lx; acc = 1;
+            @(negedge clk); acc = 0; we = 0; ifetch = 0; ldx = 0;
+        end
+    endtask
 
     integer errors = 0;
     integer checks = 0;
@@ -327,6 +369,52 @@ module tb_mapper;
         @(negedge clk); dw_we = 1; ld_file = 0; ld_idx = 5; ld_data = 16'h0E00;
         @(negedge clk); dw_we = 0;
         expect_pa(16'h5ABC, 1, 21'h100000, 0);     // frame past the 21-bit space
+        // ---- TIM99610 options (decision 83) ----
+        // D page 5: valid, frame >020; I page 5: frame >031; page 6: not
+        // valid; page 7: write protected
+        w610(2'd0, 3'd5, 16'h0020);
+        w610(2'd2, 3'd5, 16'h0031);
+        w610(2'd0, 3'd6, 16'h8040);
+        w610(2'd0, 3'd7, 16'h4050);
+        // options off: the plain 610 (bits 0-1 stored, not used, read 0)
+        expect_x(16'h5ABC, 0, 0, 0, 21'h020ABC, 0);
+        expect_x(16'h5ABC, 0, 1, 0, 21'h020ABC, 0);
+        expect_x(16'h6000, 0, 0, 0, 21'h040000, 0);
+        expect_x(16'h7000, 1, 0, 0, 21'h050000, 0);
+        expect_rd(2'd0, 3'd6, 1'b0, 16'h0040);
+        // PROT
+        xm = 3'b001;
+        expect_rd(2'd0, 3'd6, 1'b0, 16'h8040);
+        expect_rd(2'd0, 3'd7, 1'b0, 16'h4050);
+        expect_x(16'h6000, 0, 0, 0, 21'h040000, 1);
+        expect_x(16'h7000, 0, 0, 0, 21'h050000, 0);
+        expect_x(16'h7000, 1, 0, 0, 21'h050000, 1);
+        expect_x(16'h5ABC, 1, 1, 0, 21'h020ABC, 0);    // IDS off: fetch from the D set
+        mf = 0; la = 16'h6000; #1;                      // unmapped: no fault
+        checks = checks + 1;
+        if (err !== 1'b0) begin errors = errors + 1; $display("X FAIL: fault while unmapped"); end
+        // the fault registers: a write to page 7, then a fetch from page 6
+        fault(16'h7123, 1, 0, 0);
+        expect_rd(2'd0, 3'd0, 1'b1, 16'h7123);
+        expect_rd(2'd0, 3'd1, 1'b1, 16'h6000);         // >4000 WP + >2000 write
+        fault(16'h6FFE, 0, 1, 0);
+        expect_rd(2'd0, 3'd0, 1'b1, 16'h6FFE);
+        expect_rd(2'd0, 3'd1, 1'b1, 16'h9000);         // >8000 NV + >1000 fetch
+        // IDS: fetches from the I set, data from the D set
+        xm = 3'b011;
+        expect_x(16'h5ABC, 0, 1, 0, 21'h031ABC, 0);
+        expect_x(16'h5ABC, 0, 0, 0, 21'h020ABC, 0);
+        expect_x(16'h5ABC, 0, 0, 1, 21'h020ABC, 0);    // LDS/LDD, LDI off: D set
+        expect_rd(2'd2, 3'd5, 1'b0, 16'h0031);
+        expect_x(16'h6000, 0, 1, 0, 21'h000000, 0);    // I page 6 is valid (all zero)
+        // LDI: LDS/LDD operands reach the I set
+        xm = 3'b111;
+        expect_x(16'h5ABC, 0, 0, 1, 21'h031ABC, 0);
+        expect_x(16'h5ABC, 0, 0, 0, 21'h020ABC, 0);
+        xm = 3'b001;                                    // without IDS, LDS/LDD use the D set
+        fault(16'h6004, 0, 0, 1);
+        expect_rd(2'd0, 3'd1, 1'b1, 16'h8400);         // >8000 NV + >0400 long distance
+        xm = 3'b000;
         // back to the 990 mode: map file 1 is as it was
         p610 = 0;
         expect_pa(16'h1100, 1, 21'h0322E0, 0);

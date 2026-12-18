@@ -126,8 +126,12 @@ A group's row counts only its own logic: what the groups share stays until all a
 | The same without the FPU (`x12nf`) | 19,163 | 97 % |
 | Block volumes and the TIM99610 mapper (decisions 80, 81; spec §17.40, §17.42), 2026-12-17 | 23,439 | 119 % |
 | The same without the FPU (`x12nf`) | 19,314 | 98 % |
+| TIM99610 protection and I/D separation (decision 83; spec §17.45), 2026-12-17 | 24,170 | 123 % |
+| The same without the FPU (`x12nf`) | 21,288 | 108 % |
 
 The 2026-12-17 run, by module (x12, LUT4 / FFs, against the table above): the mapper went from 497 / 325 to 793 / 517, which is the 16 × 12-bit TIM99610 page registers and their read and translate multiplexers; disk from 608 / 386 to 724 / 427 for the block number and block mode. sdbus is unchanged at 1,408 / 572: the 256-word buffer still fits in one RAM block. The 10A build is 8,811 LEs (45 %); it has no block mode or 610 mapper, so the change from the old 8,502 comes from earlier work. The x12 rose 898 LEs and the x12nf 151; the module changes account for about 450, and the rest is within run variation (about ±200) plus differences in how the FPU build packs.
+
+The decision 83 run (2026-12-17; x12 1,676 ADD and 22,494 LUT4, x12nf 1,315 and 19,973, 10A 503 and 8,166, 8,669 LEs, 44 %): the mapper went from 793 / 517 to 1,146 / 795 (x12, LUT4 / FFs), which is the second set of 16 registers, bits 0–1 kept in every register, the fault registers and the wider readback multiplexer. crusys is 1,349 / 207. The x12 rose 731 LEs, about half of it in the mapper. The x12nf rose 1,974; its mapper is 1,635 LUT4 (it packs differently without the FPU) and its core 13,164. The x12nf no longer fits the T20 (108 %); the T20 is a reference water line only, so nothing is trimmed for it.
 
 ## To do
 

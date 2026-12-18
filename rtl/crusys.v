@@ -31,7 +31,10 @@
 //                a write sets the pending value, a restart applies it;
 //                reads the pending value; bit 3 the Macrostore lock (decision
 //                82): a 1 sets it at once, only a hard reset clears it, and
-//                load-port writes are dropped while it is set; s99_map is the active mapper
+//                load-port writes are dropped while it is set; bits 4-6
+//                the mapper options of decision 83 (protection, I/D
+//                separation, LDS/LDD to I space), read/write, acting at once,
+//                cleared only by a hard reset; s99_map is the active mapper
 //                field under code 4 and 0 under any other code
 //   >3FD0->3FDF  setup register, CRU >7FA0 (§10.4): the pending device map
 //                (bits 0-12, read/write) and the pending personality code
@@ -121,6 +124,7 @@ module crusys #(
     output wire [2:0]  pers,        // active code
     output wire        eia_sel,     // active console model
     output wire [1:0]  s99_map,     // 99115A mapper setting (0 under other codes)
+    output wire [2:0]  s99_xm,      // 99115A mapper options (decision 83): {LDI, IDS, PROT}
     // Macrostore (decision 77, spec §6.10): the core's port (one-cycle
     // request, ms_ack one cycle later with the data) and the MID mode
     input  wire        ms_req,
@@ -189,6 +193,10 @@ module crusys #(
     // effect at once, cleared only by a hard reset; load-port writes are
     // dropped while it is set
     reg        ms_lock;
+    // Mapper options (decision 83): >7F40 bit 4 protection, bit 5 I/D
+    // separation, bit 6 LDS/LDD to I space; act at once, kept over a
+    // restart, cleared by a hard reset; used by mapper setting 1 only
+    reg [2:0]  xm;
     assign ovl = a_ovl;
 
     function [12:0] defmap;                 // {model, disk, console, clock}
@@ -218,6 +226,7 @@ module crusys #(
     assign clk_lvl = a_map[3:0];
     wire [15:0] setup = {p_code, p_map};
     assign s99_map = (a_code == 3'd4) ? a_s2[2:1] : 2'd0;
+    assign s99_xm  = (a_code == 3'd4) ? xm : 3'd0;
 
     // ---------------- Macrostore RAM (decision 77) ----------------
     // One port, the core's request or the load port's: they never meet, as
@@ -260,11 +269,11 @@ module crusys #(
         input [15:0] m;
         input [15:0] su;
         input [1:0]  bc;
-        input [3:0]  s2;
+        input [6:0]  s2;
         input [15:0] la;
         begin
             case (a[14:4])
-                A_SET2[14:4]: rbit = (a[3:2] == 2'd0) ? s2[a[1:0]] : 1'b0;
+                A_SET2[14:4]: rbit = (!a[3] && a[2:0] != 3'd7) ? s2[a[2:0]] : 1'b0;
                 A_MSA[14:4]:  rbit = MS_EN && la[a[3:0]];
                 A_BOOT[14:4]: rbit = (a[3:1] == 3'd0) ? bc[a[0]] : 1'b0;
                 A_SET[14:4]:  rbit = su[a[3:0]];
@@ -281,7 +290,7 @@ module crusys #(
     genvar g;
     generate
         for (g = 0; g < 16; g = g + 1) begin : rd
-            assign ifield[g] = rbit(c_addr + g, errbits, map_en, meta, setup, {p_ovl, a_ovl}, {ms_lock, p_s2}, lp_a);
+            assign ifield[g] = rbit(c_addr + g, errbits, map_en, meta, setup, {p_ovl, a_ovl}, {xm, ms_lock, p_s2}, lp_a);
         end
     endgenerate
 
@@ -325,6 +334,7 @@ module crusys #(
             a_s2         <= 3'd0;
             p_s2         <= 3'd0;
             ms_lock      <= 1'b0;
+            xm           <= 3'd0;
             wa           <= 15'd0;
             wd           <= 16'h0000;
             wn           <= 5'd0;
@@ -399,9 +409,12 @@ module crusys #(
                         A_BOOT[14:4]:
                             if (wa[3:0] == 4'd0) p_ovl <= wd[0];
                         A_SET2[14:4]:
-                            if (wa[3:2] == 2'd0) begin
-                                if (wa[1:0] != 2'd3) p_s2[wa[1:0]] <= wd[0];
-                                else if (MS_EN && wd[0]) ms_lock <= 1'b1;
+                            if (!wa[3]) begin
+                                if (wa[2:0] <= 3'd2) p_s2[wa[1:0]] <= wd[0];
+                                else if (wa[2:0] == 3'd3) begin
+                                    if (MS_EN && wd[0]) ms_lock <= 1'b1;
+                                end else if (wa[2:0] != 3'd7)
+                                    xm[wa[1:0]] <= wd[0];   // bits 4-6
                             end
                         A_MSA[14:4]:
                             lp_a[wa[3:0]] <= wd[0];
