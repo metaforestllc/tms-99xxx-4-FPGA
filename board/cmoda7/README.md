@@ -120,3 +120,5 @@ The SRAM, UART, SD and button pins are not timed by Vivado (false paths in `cmod
 | Netlist simulation | PASS: `netlist_sim.sh` runs the routed netlist in xsim with the V6 card; "Mem." on the UART pin at 116.5 ms of board time, 142 card reads, no violations (about 2.5 hours) |
 
 First run on the board (2026-12-14): the 100 MHz bitstream, loaded over JTAG, booted V6 from the SD card (written with `tools/sdimg.py`) to the date prompt: `Mem........512KB`, `Initialize Date/Time`, `Year:` on `/dev/ttyUSB1` at 115,200 baud. Not yet done on the board: answering the prompts and running V6 further.
+
+x12 with the FPU again (decision 88, 2026-12-18): `build.sh 80 x12` (15,176 LUTs, slack +0.667 ns), loaded over JTAG, booted V6 990/12 (`v6unix12.dsk`) from the BIOS with entry 1 set to the 990/12 for that boot only (not saved): date prompts, login as root, `date`, `ls -l /`, `ps`, `sync`. The flash still holds x12nf (decision 76).
