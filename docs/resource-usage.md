@@ -12,6 +12,10 @@ From Efinix's T35 product page and data sheet (DST35 v3.6): 31,680 logic element
 |---|---|---|---|---|---|---|---|
 | x12, FPU included (2026-12-17, after decision 83) | 1,676 | 22,494 | 24,170 | 76 % | 5,174 | 38 | 5 |
 | 10A | 503 | 8,166 | 8,669 | 27 % | 2,977 | 22 | 4 |
+| x12, after decision 85 (2026-12-17) | 1,676 | 23,640 | 25,316 | 80 % | 5,585 | 38 | 5 |
+| 10A, after decision 85 | 503 | 8,107 | 8,610 | 27 % | 2,977 | 22 | 4 |
+
+Decision 85 added 1,146 LEs and 411 FFs to the x12: the mapper's supervisor set went from 1,146 LUT4 / 795 FFs to 1,805 / 1,020, the core from 16,174 / 2,335 to 16,492 / 2,518 (the undo log, 4 × 32 bits, and the saved WP and ST), crusys by 25 LUT4. The 10A build has none of it (the restart logic sits under `ISA12`, the supervisor set under the TIM99610).
 
 Place and route waits for a T35 board design.
 

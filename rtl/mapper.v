@@ -59,11 +59,16 @@
 //   PROT: a mapped access (mapping on, mf = 1) through a register with
 //   bit 0 set, or a write through one with bit 1 set, is a mapping error
 //   (err; error bit 11, level 2, as the 990 mapper's).
+//   MSV (decision 85, xm[3]): a third set of 16 registers (rd_hi and
+//   ld_file[1]: CRU >9FE0->9FFE) maps supervisor accesses (mapping on,
+//   mf = 0), except vector fetches (vec: kind INTA), which pass through so
+//   reset and interrupts work before the kernel loads it. PROT checks it
+//   too. Restartable faults (decision 85, >7F40 bit 8) are the core's.
 //   Fault registers (read only; rd_hi = 1: CRU >9FC0 and >9FC2): the
 //   logical address of the last fault, and its status: >8000 not valid,
 //   >4000 write protect, >2000 a write, >1000 an instruction fetch or
 //   immediate, >0800 through the second set, >0400 through the LDS/LDD
-//   map. A hard reset clears them; acc (the core's request) latches them.
+//   map, >0200 through the supervisor set. A hard reset clears them; acc (the core's request) latches them.
 //
 // Readback: rd_idx 0-5 in load order (the 99115A's parallel STCR).
 // Not modelled: the 990/10 mapper's latch registers (sim990 STCR >1FA0
@@ -88,7 +93,8 @@ module mapper #(
     input  wire        nomap,           // 99115A mapper "none" (decision 73): mapping stays off
     input  wire        nowin,           // 99115A (decision 74): no TPCS window
     input  wire        p610,            // 99115A mapper 1 (decision 81): the TIM99610 mode
-    input  wire [2:0]  xm,              // its options (decision 83): {LDI, IDS, PROT}
+    input  wire [3:0]  xm,              // its options (decisions 83, 85): {MSV, LDI, IDS, PROT}
+    input  wire        vec,             // a vector fetch (kind INTA): never through the supervisor set
     input  wire        acc,             // the core's request: latch a fault
     input  wire        we,              // the access is a write
     input  wire        ifetch,          // an instruction fetch or immediate (IAQ, IOP)
@@ -103,7 +109,7 @@ module mapper #(
     // readback
     input  wire [1:0]  rd_file,
     input  wire [2:0]  rd_idx,
-    input  wire        rd_hi,           // TIM99610: the fault registers (also stops dw_we)
+    input  wire        rd_hi,           // TIM99610: the fault registers, or with file bit 1 the supervisor set
     output reg  [15:0] rd_data
 );
 
@@ -117,8 +123,9 @@ module mapper #(
     reg [3*16-1:0] stgb;    // staging biases B1 B2 B3
     reg [16*14-1:0] pgv;    // TIM99610 page registers, n at [14*n +: 14]: {NV, WP, frame}
     reg [16*14-1:0] pgi;    // the instruction set (decision 83)
+    reg [16*14-1:0] pgs;    // the supervisor set (decision 85)
     reg [15:0]      fadr;   // last fault: logical address
-    reg [5:0]       fst;    // and its status, TI bits 0-5
+    reg [6:0]       fst;    // and its status, TI bits 0-6
     integer        f, s;    // direct-write loops (constant bounds)
 
     function [3:0] base;
@@ -137,6 +144,7 @@ module mapper #(
             stgb   <= {3*16{1'b0}};
             pgv    <= {16*14{1'b0}};
             pgi    <= {16*14{1'b0}};
+            pgs    <= {16*14{1'b0}};
         end else begin
             if (men_we)
                 map_en <= men_d;
@@ -172,6 +180,8 @@ module mapper #(
                 pgv[14*{ld_file[0], ld_idx} +: 14] <= {ld_data[15:14], ld_data[11:0]};
             if (dw_we && p610 && !rd_hi && ld_file[1])
                 pgi[14*{ld_file[0], ld_idx} +: 14] <= {ld_data[15:14], ld_data[11:0]};
+            if (dw_we && p610 && rd_hi && ld_file[1])
+                pgs[14*{ld_file[0], ld_idx} +: 14] <= {ld_data[15:14], ld_data[11:0]};
         end
     end
 
@@ -187,8 +197,9 @@ module mapper #(
     reg        in1, in2, in3;
     reg [13:0] ent;         // TIM99610: the register la[15:12] selects
     wire [11:0] frame = ent[11:0];
-    wire use_i  = xm[1] && (ifetch || (ldx && xm[2]));
-    wire p_on   = p610 && men && mf == 2'd1;    // a mapped 610 access
+    wire s_on   = p610 && men && mf == 2'd0 && xm[3] && !vec;  // the supervisor set
+    wire use_i  = !s_on && xm[1] && (ifetch || (ldx && xm[2]));
+    wire p_on   = p610 && men && (mf == 2'd1 || s_on);  // a mapped 610 access
     wire pnv    = p_on && xm[0] && ent[13];
     wire pwp    = p_on && xm[0] && ent[12] && we;
     wire pfault = pnv || pwp;
@@ -213,7 +224,7 @@ module mapper #(
             else          bsel = fb[32 +: 16];
         end
 
-        ent = use_i ? pgi[14*la[15:12] +: 14] : pgv[14*la[15:12] +: 14];
+        ent = s_on ? pgs[14*la[15:12] +: 14] : use_i ? pgi[14*la[15:12] +: 14] : pgv[14*la[15:12] +: 14];
         err = 1'b0;
         if (p610) begin
             pa = !p_on ? {5'b00000, la} :
@@ -236,10 +247,10 @@ module mapper #(
     always @(posedge clk) begin
         if (rst) begin
             fadr <= 16'h0000;
-            fst  <= 6'd0;
+            fst  <= 7'd0;
         end else if (acc && pfault) begin
             fadr <= la;
-            fst  <= {pnv, pwp, we, ifetch, use_i, ldx};
+            fst  <= {pnv, pwp, we, ifetch, use_i, ldx, s_on};
         end
     end
 
@@ -251,9 +262,10 @@ module mapper #(
         rd_data = 16'h0000;
         rd_ent  = 14'd0;
         if (p610) begin
-            rd_ent  = rd_file[1] ? pgi[14*{rd_file[0], rd_idx} +: 14] : pgv[14*{rd_file[0], rd_idx} +: 14];
-            if (rd_hi)
-                rd_data = rd_idx[0] ? {fst, 10'd0} : fadr;
+            rd_ent  = (rd_hi && rd_file[1]) ? pgs[14*{rd_file[0], rd_idx} +: 14] :
+                      rd_file[1] ? pgi[14*{rd_file[0], rd_idx} +: 14] : pgv[14*{rd_file[0], rd_idx} +: 14];
+            if (rd_hi && !rd_file[1])
+                rd_data = rd_idx[0] ? {fst, 9'd0} : fadr;
             else
                 rd_data = {xm[0] ? rd_ent[13:12] : 2'b00, 2'b00, rd_ent[11:0]};
         end

@@ -152,7 +152,7 @@ module tms99k_top #(
         .irq_ack(irq_ack), .irq_ack_lvl(irq_ack_lvl), .nmi_ack(nmi_ack), .restart(restart),
         .err_irq(err_irq),
         .err_privop(err_privop), .err_illop(err_illop), .err_map(err_map), .err_af(err_af), .err_so(err_so),
-        .meta_cruin990(metareg[0]), .isa12(pers == 3'd1), .isa10(pers == 3'd2), .isa99(pers == 3'd4), .p610(c4 && s99_map == 2'd1),
+        .meta_cruin990(metareg[0]), .isa12(pers == 3'd1), .isa10(pers == 3'd2), .isa99(pers == 3'd4), .p610(c4 && s99_map == 2'd1), .rf_on(s99_xm[4]),
         .ms_on(mst_on), .ms_req(mst_req), .ms_we(mst_we), .ms_a(mst_a), .ms_wd(mst_wd),
         .ms_rdata(mst_rdata), .ms_ack(mst_ack),
         .ml_we(ml_we), .ml_idx(ml_idx), .ml_data(ml_data), .ml_commit(ml_commit),
@@ -167,8 +167,8 @@ module tms99k_top #(
     wire        men_we, men_d;
     wire        map_en;
     wire [1:0]  s99_map;                // crusys: 99115A mapper setting (decision 73)
-    wire [2:0]  s99_xm;                 // crusys: its options {LDI, IDS, PROT} (decision 83)
-                                        // ifetch: kinds IAQ (0) and IOP (1), rtl/core_kinds.vh
+    wire [4:0]  s99_xm;                 // crusys: its options {RST, MSV, LDI, IDS, PROT} (decisions 83, 85)
+                                        // ifetch: kinds IAQ (0) and IOP (1); vec: INTA (6), rtl/core_kinds.vh
     wire        m_ldx, ml_hi;           // core: an LDS/LDD operand access; the 610 fault registers
     // Macrostore (decision 77): the core's port to the RAM in crusys
     wire        mst_on, mst_req, mst_we, mst_ack;
@@ -184,7 +184,7 @@ module tms99k_top #(
     mapper #(.PHYS(ISA12)) u_map (
         .clk(clk), .rst(srst), .la(m_la), .mf(m_map), .ph(m_ph), .pa(pa), .err(perr), .tpcs(tpcs),
         .men_we(men_we), .men_d(men_d), .map_en(map_en), .nomap(s99_map == 2'd2), .nowin(c4), .p610(c4 && s99_map == 2'd1),
-        .xm(s99_xm), .acc(m_req), .we(m_we), .ifetch(m_kind[3:1] == 3'd0), .ldx(m_ldx),
+        .xm(s99_xm[3:0]), .vec(m_kind == 4'd6), .acc(m_req), .we(m_we), .ifetch(m_kind[3:1] == 3'd0), .ldx(m_ldx),
         .ld_we(ml_we), .ld_idx(ml_idx), .ld_data(ml_data),
         .ld_commit(ml_commit), .ld_file(ml_file), .dw_we(ml_dw),
         .rd_file(ml_file), .rd_idx(ml_idx), .rd_hi(ml_hi), .rd_data(map_rd));

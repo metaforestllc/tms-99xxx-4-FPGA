@@ -68,7 +68,7 @@ What it does not give: protection. A user program can't reach the registers (CRU
 
 ## 6. Later mapper modes (notes, at the user's request)
 
-**Decided (decision 83):** protection (6.1, without restartable faults and without the mapped supervisor) and instruction/data separation (6.2, with an "LDS/LDD to I space" bit) are options of mapper setting 1, at >7F40 bits 4–6; the design as built is in `rtl1-core-spec.md` §8.7. Restartable faults and a mapped supervisor stay open (`tomorrow.md`). The notes below are the proposals the decision was made from.
+**Decided (decision 83):** protection (6.1, without restartable faults and without the mapped supervisor) and instruction/data separation (6.2, with an "LDS/LDD to I space" bit) are options of mapper setting 1, at >7F40 bits 4–6; the design as built is in `rtl1-core-spec.md` §8.7. Restartable faults and a mapped supervisor followed as decision 85 (BIOS-selectable options, >7F40 bits 7 and 8; spec §8.7, §8.8). The notes below are the proposals the decision was made from.
 
 Both would be new values of the mapper setting (bits 1–2 of >7F40 have one value left, 3; a wider field would need a layout change) or options of setting 1. Either way a register whose new bits are 0 must behave as the 610's, so 610 software keeps running.
 

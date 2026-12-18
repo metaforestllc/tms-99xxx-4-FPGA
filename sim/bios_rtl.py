@@ -21,8 +21,9 @@ WP >0080) and is checked there:
             and enters it there
   x99d      a 99115A entry from the SD card: the boot image of
             sw/board/hello99.asm in sectors 0-1 of the disk; the BIOS loads
-            it by DMA and the image prints its line (decision 74); mapper
-            options 5 (decision 83) are listed and applied at the boot
+            it by DMA and the image prints its line (decision 74); options
+            hex 11 (protection, decision 83, and restartable faults,
+            decision 85) are listed and applied at the boot
   x99f      the same image from the configuration flash at >3C0000 (offset 0
             of the 64 KB flash model), with mapper field 1 (setup value 2)
   x99m      a 99115A entry from the SD card with MID mode 1: the boot image of
@@ -127,10 +128,10 @@ SCEN = {
               "Boot 1: 99115A   from the boot ROM"],
         err="0003", s99=(4, 4)),
     "x99d": dict(
-        conin=b" 141\r005B", flash=None, disk="hello99",
-        want=[" 1: 99115A   from SD card, MID 0, mapper 0, options 5",
+        conin=b" 141\r0011\rB", flash=None, disk="hello99",
+        want=[" 1: 99115A   from SD card, MID 0, mapper 0, options 11",
               "Boot 1: 99115A   from the SD card", "Hello from the 99115A boot image"],
-        err="0003", s99=(4, 0), opts=5, end=("IDLE", None, "3000")),
+        err="0003", s99=(4, 0), opts=17, end=("IDLE", None, "3000")),
     "x99f": dict(
         conin=b" 142\r01\rB", flash=None, flashimg=True,
         want=[" 1: 99115A   from flash image, MID 0, mapper 1", "Boot 1: 99115A   from the flash image",

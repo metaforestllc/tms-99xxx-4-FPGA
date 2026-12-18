@@ -1123,3 +1123,18 @@
                 else
                     mem_call(1'b1, sl_dst + 16'd2, slim, s_kind(1'b1), s_map(1'b1), 1'b0, S_SI0);
             end
+
+            // Restartable fault (decision 85): undo the logged autoincrements,
+            // newest first (errors ignored), then abandon the instruction;
+            // the level-2 trap saves the restart PC set in S_MEM.
+            S_UNDO: begin
+                if (ul_n == 3'd0) begin
+                    undo  <= 1'b0;
+                    abort <= 1'b1;
+                    state <= S_END;
+                end else begin
+                    ul_n <= ul_n - 3'd1;
+                    mem_call(1'b1, ul_a[{ul_top, 4'd0} +: 16], ul_v[{ul_top, 4'd0} +: 16],
+                             K_WS, curmap, 1'b0, S_UNDO);
+                end
+            end

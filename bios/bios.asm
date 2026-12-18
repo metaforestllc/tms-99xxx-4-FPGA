@@ -48,8 +48,9 @@
 *         only); map: >8000 + the 13-bit setup register
 *         value, or 0 for the personality's default map
 *   12-13 bytes 24-27: each entry's 99115A setup value for CRU >7F40
-*         (decision 73: bit 0 MID mode, bits 1-2 mapper; decision 83: bits
-*         4-6 mapper 1 options; bit 3 kept 0; 0 = defaults),
+*         (decision 73: bit 0 MID mode, bits 1-2 mapper; decisions 83, 85:
+*         bits 4-7 the mapper 1 options PROT, IDS, LDI, MSV, bit 3 the
+*         restartable faults, which go to >7F40 bit 8; 0 = defaults),
 *         applied under personality 4 only; records saved before these
 *         bytes existed hold 0 there
 *   14-20 0    21  CRC-16/CCITT (>1021, initial >FFFF) of bytes 0-41
@@ -236,7 +237,7 @@ ED4	CB	*R9,@KC4		a 99115A entry: MID mode and mapper
 	JH	ED5
 	MOVB	*R7,R3
 	SRL	R3,8
-	ANDI	R3,>0076		keep the mapper and its options
+	ANDI	R3,>00FE		keep the mapper and the options
 	SOC	R0,R3
 	SWPB	R3
 	MOVB	R3,*R7
@@ -249,17 +250,22 @@ ED5	LI	R1,MEMAPR
 	SLA	R0,1
 	MOVB	*R7,R3
 	SRL	R3,8
-	ANDI	R3,>0071		keep the MID mode and the options
+	ANDI	R3,>00F9		keep the MID mode and the options
 	SOC	R0,R3
 	SWPB	R3
 	MOVB	R3,*R7
-ED5A	LI	R1,MEOPT		mapper 1's options (decision 83)
+ED5A	LI	R1,MEOPT		the options (decisions 83, 85)
 	BL	@PUTS
-	BL	@GETDIG
+	BL	@GETHEX
 	JNE	ED6
-	CI	R0,7
+	CI	R0,>1F
 	JH	ED6
+	MOV	R0,R1			>10, restartable faults: stored bit 3
+	ANDI	R1,>0010
+	SRL	R1,1
+	ANDI	R0,>000F		the rest: stored bits 4-7
 	SLA	R0,4
+	SOC	R1,R0
 	MOVB	*R7,R3
 	SRL	R3,8
 	ANDI	R3,>0007		keep the MID mode and the mapper
@@ -327,9 +333,14 @@ BT4A	EQU	$
 	LI	R12,METAF
 	LDCR	R0,3
 	MOVB	@SET+23(R8),R0		99115A setup value (R8 = entry number)
-	ANDI	R0,>7700		bits 0-2 and 4-6; bit 3, the lock, as 0
+	SRL	R0,8
+	MOV	R0,R1			stored bit 3: >7F40 bit 8
+	ANDI	R1,>0008
+	SLA	R1,5
+	ANDI	R0,>00F7		bits 0-2 and 4-7; bit 3, the lock, as 0
+	SOC	R1,R0
 	LI	R12,S99R
-	LDCR	R0,7			the options act at once (decision 83)
+	LDCR	R0,9			the options act at once (decisions 83, 85)
 	MOV	@2(R9),R0
 	JEQ	BT5
 	LI	R12,SETUPR
@@ -730,14 +741,18 @@ SH3	CB	*R9,@KC4		99115A: the setup value, if not 0
 	SRL	R0,1
 	ANDI	R0,3
 	BL	@PDIG
-	MOV	R7,R0			mapper options, if not 0
-	SRL	R0,4
+	MOV	R7,R0			the options, if not 0, as entered (hex)
+	ANDI	R0,>00F8
 	JEQ	SH4
 	LI	R1,MSOPT
 	BL	@PUTS
 	MOV	R7,R0
 	SRL	R0,4
-	BL	@PDIG
+	MOV	R7,R1
+	ANDI	R1,>0008
+	SLA	R1,1
+	SOC	R1,R0
+	BL	@PHEX2
 SH4	BL	@CRLF
 	AI	R9,4
 	INC	R8
@@ -970,6 +985,14 @@ PH1	MOV	R2,R1
 	MOV	*R10+,R11
 	RT
 *
+* PHEX2: print the low byte of R0 as 2 hex digits
+PHEX2	DECT	R10
+	MOV	R11,*R10
+	MOV	R0,R2
+	SLA	R2,8
+	LI	R3,2
+	JMP	PH1
+*
 * PDIG: print R0 (0-9) as a digit
 PDIG	SWPB	R0
 	AI	R0,>3000
@@ -1124,7 +1147,7 @@ MSMID	TEXT	', MID '
 	BYTE	0
 MSMAP	TEXT	', mapper '
 	BYTE	0
-MEOPT	TEXT	'Mapper 1 options (0-7: 1 protect, 2 I/D, 4 LDS/LDD to I; CR keeps): '
+MEOPT	TEXT	'Options (hex: 1 protect, 2 I/D, 4 LDS/LDD to I, 8 mapped supervisor (mapper 1); 10 restartable faults; CR keeps): '
 	BYTE	0
 MSOPT	TEXT	', options '
 	BYTE	0

@@ -30,14 +30,15 @@ module tb_mapper;
     reg  [2:0]  rd_idx = 0;
     wire [15:0] rd_data;
     reg         p610 = 0, dw_we = 0;
-    reg  [2:0]  xm = 0;                 // decision 83: {LDI, IDS, PROT}
+    reg  [3:0]  xm = 0;                 // decisions 83, 85: {MSV, LDI, IDS, PROT}
+    reg         vec = 0;                // a vector fetch
     reg         acc = 0, we = 0, ifetch = 0, ldx = 0, rd_hi = 0;
     reg  [11:0] pg [0:15];              // reference TIM99610 registers
     integer     n6, w6;
     reg  [15:0] a6;
 
     mapper dut (.clk(clk), .rst(rst), .la(la), .mf(mf), .ph(ph), .pa(pa), .err(err), .tpcs(tpcs), .p610(p610),
-                .xm(xm), .acc(acc), .we(we), .ifetch(ifetch), .ldx(ldx),
+                .xm(xm), .vec(vec), .acc(acc), .we(we), .ifetch(ifetch), .ldx(ldx),
                 .men_we(men_we), .men_d(men_d), .map_en(map_en), .nomap(1'b0), .nowin(1'b0),
                 .ld_we(ld_we), .ld_idx(ld_idx), .ld_data(ld_data),
                 .ld_commit(ld_commit), .ld_file(ld_file), .dw_we(dw_we),
@@ -75,6 +76,25 @@ module tb_mapper;
                 $display("X READ FAIL f=%0d i=%0d hi=%b: %h, expected %h", f, i, h, rd_data, x);
             end
             rd_hi = 0;
+        end
+    endtask
+    task w610s(input i3, input [2:0] i, input [15:0] d);   // the supervisor set (decision 85)
+        begin
+            @(negedge clk); dw_we = 1; rd_hi = 1; ld_file = {1'b1, i3}; ld_idx = i; ld_data = d;
+            @(negedge clk); dw_we = 0; rd_hi = 0;
+        end
+    endtask
+    task expect_s(input [15:0] a, input w, input fi, input v, input [20:0] xp, input xe);
+        begin
+            la = a; mf = 0; we = w; ifetch = fi; vec = v;
+            #1;
+            checks = checks + 1;
+            if (pa !== xp || err !== xe) begin
+                errors = errors + 1;
+                $display("S FAIL la=%h we=%b if=%b vec=%b xm=%b: pa=%h err=%b, expected %h %b",
+                         a, w, fi, v, xm, pa, err, xp, xe);
+            end
+            we = 0; ifetch = 0; vec = 0; mf = 1;
         end
     endtask
     task fault(input [15:0] a, input w, input fi, input lx);
@@ -383,7 +403,7 @@ module tb_mapper;
         expect_x(16'h7000, 1, 0, 0, 21'h050000, 0);
         expect_rd(2'd0, 3'd6, 1'b0, 16'h0040);
         // PROT
-        xm = 3'b001;
+        xm = 4'b0001;
         expect_rd(2'd0, 3'd6, 1'b0, 16'h8040);
         expect_rd(2'd0, 3'd7, 1'b0, 16'h4050);
         expect_x(16'h6000, 0, 0, 0, 21'h040000, 1);
@@ -401,20 +421,44 @@ module tb_mapper;
         expect_rd(2'd0, 3'd0, 1'b1, 16'h6FFE);
         expect_rd(2'd0, 3'd1, 1'b1, 16'h9000);         // >8000 NV + >1000 fetch
         // IDS: fetches from the I set, data from the D set
-        xm = 3'b011;
+        xm = 4'b0011;
         expect_x(16'h5ABC, 0, 1, 0, 21'h031ABC, 0);
         expect_x(16'h5ABC, 0, 0, 0, 21'h020ABC, 0);
         expect_x(16'h5ABC, 0, 0, 1, 21'h020ABC, 0);    // LDS/LDD, LDI off: D set
         expect_rd(2'd2, 3'd5, 1'b0, 16'h0031);
         expect_x(16'h6000, 0, 1, 0, 21'h000000, 0);    // I page 6 is valid (all zero)
         // LDI: LDS/LDD operands reach the I set
-        xm = 3'b111;
+        xm = 4'b0111;
         expect_x(16'h5ABC, 0, 0, 1, 21'h031ABC, 0);
         expect_x(16'h5ABC, 0, 0, 0, 21'h020ABC, 0);
-        xm = 3'b001;                                    // without IDS, LDS/LDD use the D set
+        xm = 4'b0001;                                    // without IDS, LDS/LDD use the D set
         fault(16'h6004, 0, 0, 1);
         expect_rd(2'd0, 3'd1, 1'b1, 16'h8400);         // >8000 NV + >0400 long distance
-        xm = 3'b000;
+        // MSV (decision 85): the supervisor set, at >9FE0 (rd_hi, file 2-3)
+        w610s(1'b0, 3'd0, 16'h0123);
+        w610s(1'b0, 3'd5, 16'h8077);                   // page 5: not valid
+        w610s(1'b1, 3'd7, 16'h40FF);                   // page 15: write protected
+        xm = 4'b0000;
+        expect_s(16'h0ABC, 0, 0, 0, 21'h000ABC, 0);    // MSV off: unmapped
+        expect_rd(2'd2, 3'd0, 1'b1, 16'h0123);         // the readback is there anyway
+        expect_rd(2'd0, 3'd0, 1'b1, 16'h6004);         // file 0 with rd_hi: still the fault address
+        expect_rd(2'd2, 3'd0, 1'b0, 16'h0000);         // the I set's register 0 is unchanged
+        xm = 4'b1000;
+        expect_s(16'h0ABC, 0, 0, 0, 21'h123ABC, 0);
+        expect_s(16'h0ABC, 0, 1, 0, 21'h123ABC, 0);
+        expect_s(16'h0004, 0, 0, 1, 21'h000004, 0);    // a vector fetch passes through
+        expect_s(16'h5000, 0, 0, 0, 21'h077000, 0);    // NV ignored without PROT
+        expect_x(16'h5ABC, 0, 0, 0, 21'h020ABC, 0);    // the user still has the D set
+        xm = 4'b1011;                                   // with PROT and IDS
+        expect_s(16'h5000, 0, 0, 0, 21'h077000, 1);
+        expect_s(16'hF000, 0, 0, 0, 21'h0FF000, 0);
+        expect_s(16'hF000, 1, 0, 0, 21'h0FF000, 1);
+        expect_s(16'h0ABC, 0, 1, 0, 21'h123ABC, 0);    // supervisor fetches: not the I set
+        expect_rd(2'd3, 3'd7, 1'b1, 16'h40FF);
+        @(negedge clk); la = 16'hF002; mf = 0; we = 1; acc = 1;
+        @(negedge clk); acc = 0; we = 0; mf = 1;
+        expect_rd(2'd0, 3'd1, 1'b1, 16'h6200);         // >4000 WP + >2000 write + >0200 supervisor
+        xm = 4'b0000;
         // back to the 990 mode: map file 1 is as it was
         p610 = 0;
         expect_pa(16'h1100, 1, 21'h0322E0, 0);

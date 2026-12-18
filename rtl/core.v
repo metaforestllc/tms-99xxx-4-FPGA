@@ -84,6 +84,7 @@ module core #(
     // the 99105A and 99110A instruction sets, other opcodes MID
     input  wire        isa99,
     input  wire        p610,            // 99115A mapper 1: the TIM99610's registers (decision 81)
+    input  wire        rf_on,           // 99115A restartable faults, >7F40 bit 8 (decision 85)
     // Macrostore (decision 77, spec §6.10): ms_on is MID mode 1 under code
     // 4; the Macrostore RAM sits in crusys, one-cycle request, ms_ack one
     // cycle later with the data
@@ -183,7 +184,7 @@ module core #(
         S_EV0   = 8'd146, S_EV1  = 8'd147, S_EV2  = 8'd148, S_EVF  = 8'd149,
         S_EVR   = 8'd150, S_EVP  = 8'd151, S_EVP2 = 8'd152, S_EVP3 = 8'd153,
         S_EVP4  = 8'd154, S_EVN  = 8'd155, S_EVW1 = 8'd156, S_EVW2 = 8'd157,
-        S_EVW3  = 8'd158, S_EVW4 = 8'd159;
+        S_EVW3  = 8'd158, S_EVW4 = 8'd159, S_UNDO = 8'd160;
 
     // Instruction classes
     localparam [4:0]
@@ -254,6 +255,15 @@ module core #(
     reg [12:0] msr3;                    // R3 bits 3-15 (two-word opcodes)
     reg [2:0]  ldf;                     // long-distance flags as R3 bits 0-2 (DM §8.3.x)
     reg [15:0] ld_first;                // the first LDS/LDD of a sequence
+    // Restartable faults (decision 85, spec §8.8): WP and ST at the start of
+    // the instruction (or its LDS/LDD prefix), and up to four autoincrements
+    // as {register address, old value}, undone in reverse order on a fault
+    reg [15:0] iwp, ist;
+    reg [63:0] ul_a, ul_v;
+    reg [2:0]  ul_n;
+    reg        undo;
+    wire [1:0] ul_top = ul_n[1:0] - 2'd1;  // the newest entry
+    reg        itrap;                   // in a trap's or reset's context switch: not restartable
     reg        ev7ws, ev8ws;            // EVAD: R7, R8 address the user's workspace
     reg        ev_sel;                  // EVAD: 0 source, 1 destination field
     reg [15:0] ev_v, ev_x, ev_sa, ev_sra;
@@ -821,9 +831,11 @@ module core #(
     // port as one field of 8 or 16 bits.
     wire        pio     = x99_on && cra[14];
     // map-chip words: the 990 map files (>9F80-, spec §8.6), or with the
-    // TIM99610 mapper the 16 page registers >9F80->9F9E (decision 81)
+    // TIM99610 mapper the 16 page registers >9F80->9F9E (decision 81), the I
+    // set >9FA0->9FBE and fault registers >9FC0->9FC2 (decision 83) and the
+    // supervisor set >9FE0->9FFE (decision 85)
     wire        pio_map = pio && !crm_byte && cra[14:6] == 9'h13F &&
-                          (p610 ? !cra[5] || cra[4:1] == 4'd0 :
+                          (p610 ? !cra[5] || cra[4] || cra[3:1] == 3'd0 :
                                   (!cra[5] && cra[4:3] != 2'd3 && cra[2:1] != 2'd3));
     wire        pio_inc = (ir[8:6] == 3'b011);                  // CNT 3 or 11
     // a privileged field: its first bit, or (serial) its last
@@ -1120,6 +1132,7 @@ module core #(
             ms_we   <= 1'b0; ms_a <= 16'h0000; ms_wd <= 16'h0000;
             ms <= 1'b0; msx <= 2'd0; msi <= 4'd0; msop <= 16'h0000; msr3 <= 13'd0;
             ldf <= 3'b111; ld_first <= 16'h0000; ev7ws <= 1'b0; ev8ws <= 1'b0;
+            iwp <= 16'h0000; ist <= 16'h0000; ul_a <= 64'd0; ul_v <= 64'd0; ul_n <= 3'd0; undo <= 1'b0; itrap <= 1'b1;
             ev_sel <= 1'b0; ev_v <= 16'h0000; ev_x <= 16'h0000; ev_sa <= 16'h0000;
             ev_sra <= 16'h0000; ea_mm <= 1'b1; ms_mm <= 1'b1; md_mm <= 1'b1;
             c_req   <= 1'b0; c_we <= 1'b0; c_addr <= 15'h0000; c_cnt <= 5'd0;
@@ -1164,11 +1177,13 @@ module core #(
             // ---------------- reset: LOAD through >FFFC (§5.3) ----------------
             S_RESET: begin
                 st <= 16'h0000;
+                itrap <= 1'b1;
                 cs_start(CS_RESET, 16'hFFFC, K_INTA, 3'd0, 4'd0);
             end
 
             // ---------------- instruction boundary (§6.4) ----------------
             S_BOUND: begin
+                itrap <= 1'b1;
                 if (!inh && !ms && (nmi_pend || lrex_nmi)) begin
                     idling <= 1'b0;
                     restart <= 1'b1;
@@ -1193,6 +1208,12 @@ module core #(
                     inh <= 1'b0;
                     ipc <= pc;
                     ppc <= ipc;
+                    itrap <= 1'b0;
+                    if (!lds_cur && !ldd_cur) begin     // a new restart point
+                        iwp  <= wp;
+                        ist  <= st;
+                        ul_n <= 3'd0;
+                    end
                     mem_call(1'b0, pc, 16'h0000, K_IAQ, curmap, 1'b0, S_IF);
                     pc  <= pc + 16'd2;
                 end
@@ -1207,13 +1228,28 @@ module core #(
             S_MEM: if (m_ack || ms_ack) begin
                 m_req <= 1'b0;
                 mdr   <= ms_ack ? ms_rdata : m_rdata;
-                if (!ms_ack && (m_err || m_tlto)) begin
+                if (!ms_ack && (m_err || m_tlto) && !undo) begin
                     // Mapping error (§8.4) or no memory (§9): abandon the
                     // instruction; no later writes. memsys flags the TILINE
                     // timeout in the error register itself.
                     if (m_err) err_map <= 1'b1;
-                    abort <= 1'b1;
-                    state <= S_END;
+                    if (x99_on && rf_on && m_err && !ms && !itrap) begin
+                        // Restartable (decision 85): back to the start of
+                        // the instruction or its LDS/LDD prefix, with WP,
+                        // ST and the autoincrements as they were there
+                        pc      <= (lds_cur || ldd_cur) ? ld_first : ipc;
+                        wp      <= iwp;
+                        st      <= ist;
+                        lds_nxt <= 1'b0;
+                        ldd_nxt <= 1'b0;
+                        lds_cur <= 1'b0;
+                        ldd_cur <= 1'b0;
+                        undo    <= 1'b1;
+                        state   <= S_UNDO;
+                    end else begin
+                        abort <= 1'b1;
+                        state <= S_END;
+                    end
                 end else
                     state <= mret;
             end
@@ -1276,6 +1312,11 @@ module core #(
             S_EA3: begin
                 // autoincrement written back before the operand is read (sim990)
                 ea <= mdr;
+                if (x99_on && !ms && !ul_n[2]) begin    // logged for a restart
+                    ul_a[{ul_n[1:0], 4'd0} +: 16] <= radr(wp, {1'b0, ea_r});
+                    ul_v[{ul_n[1:0], 4'd0} +: 16] <= mdr;
+                    ul_n <= ul_n + 3'd1;
+                end
                 reg_write({1'b0, ea_r}, mdr + ea_ai, S_EA3B);
             end
             S_EA3B: state <= ea_ret;
