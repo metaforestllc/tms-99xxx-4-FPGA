@@ -204,6 +204,7 @@ module crusys #(
         begin
             case (code)
                 3'd1, 3'd2: defmap = {1'b1, 4'd13, 4'd6, 4'd5};  // 990/12, 990/10
+                3'd4:       defmap = {1'b0, 4'd13, 4'd8, 4'd5};  // 99115A: the 10A's (decision 84)
                 default:    defmap = {1'b0, 4'd13, 4'd8, 4'd5};  // 990/10A
             endcase
         end

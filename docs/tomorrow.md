@@ -98,7 +98,7 @@ Things parked on purpose, to pick up when they start to matter. Newest at the bo
 - **Personality mechanism, open points** (parked 2026-12-15, from §14 step 9; Claude's notes). Proposals in `compatibility-modes.md`, "Personality field".
   - Whether the core ID word at >7FC0 should also carry the active code.
   - Whether a restart should load per-personality defaults for the per-conflict bits (`CRUIN990` and later ones), and whether software may then still override them one by one. Not needed while only the 990 personalities exist: they all want 0.
-  - The device map for the 99115A code (decision 69): the 10A's for now. The disk's placement there is the CRU (decision 74).
+  - The device map for the 99115A code: **closed 2026-12-17 by decision 84**, the 10A's placements (the disk on the CRU, decision 74).
   - `tms99k_top` accepts only code 0 (`PERS_OK` = >01) in the normal build. The board's x12 step accepts codes 0, 1, 2 and 4 (`PERS_OK` = >17, `ISA12` = 1) and runs V6 990/12 and V6 990/10 (spec §17.24, §17.25).
 
 - **99115A personality, open points** (2026-12-16, from §14 step 12; Claude's notes; spec §6.9).
