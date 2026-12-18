@@ -20,6 +20,7 @@ This repo was exported on 2026-12-11 from the claude.ai Project "TMS99105A in a 
 | `docs/resource-usage.md` | FPGA resources by build and module, measured against the alternate platform, a Trion T35F256 (decision 86; the T20 before it) |
 | `docs/sim990-reference-model.md` | sim990 3.6.0 as the executable reference, its known differences (privilege violations) |
 | `docs/990-family-reference-findings.md`, `docs/tms99000-flowchart-decisions.md`, `docs/lds-ldd-hardware-design-note.md`, `docs/macrostore.md`, `docs/tms99105a-consolidated-design-plan.md` | Background findings and earlier plans (the decision log overrides them where they conflict) |
+| `docs/mid-development.md` | A worked example of decision 87: a MID instruction (CRC16) proved in main memory, then loaded into Macrostore; also checks decision 85. `sw/board/middev.asm`, BIOS scenario `x99v` |
 | `docs/mapper99.md` | Design note for the 99115A's 99000-style mapper (setup field mapper 1): a TIM99610 inside the core; open questions for the user |
 | `docs/99110a-macrorom.md`, `docs/macrorom.bin`, `docs/macrorom.txt` | The 99110A's Macrostore ROM (binary and disassembly) and Claude's reading of it: what the 99115A personality must do in hardware |
 | `boot10a/` | Our 990/10A boot ROM (asm990), ROM converter, V6 patch, sim990 test drivers. See `boot10a/README.md`. |
