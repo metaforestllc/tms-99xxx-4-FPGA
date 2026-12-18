@@ -55,6 +55,35 @@ The 99110A sets C on the conversions to real, and the 990/12 manual sets it on t
 
 ## Still to check
 
-- Rounding and normalization: the MROM works in single precision with a guard digit in R2. Whether its results match `ibmfloat.c` (and so `fpu.v`) bit for bit is not known. Claude's proposal: a small interpreter for the instructions this ROM uses, to run the ROM itself as the reference model for the 99115A's floating point, since there is no 99000 emulator (MAME has none: decision 69).
+- Rounding and normalization: **checked 2026-12-17** (below, "The ROM against the FPU").
+
 - The exact opcode range each entry covers, in the DM's Macrostore section (§7.3.1).
 - The LDS/LDD handler's privilege test (`CZC @>0B1A,R15` tests ST bit 7, >0100) and its `>0384` return.
+
+## The ROM against the FPU (2026-12-17)
+
+`sim/fp99rom.py` runs this ROM on the RTL as the reference for the 99115A's floating point (Claude's harness). `sw/rtl/fp99rom.asm` loads the ROM into Macrostore under MID mode 1. It sends MID opcode >0210 (entry >0804) to a six-word shim at Macrostore >1100, which puts the opcode to test into R5 and branches to the ROM's handler: >0B1C for CR and MM, >0B6E for >0C00–>0C3F, >0B80 for >0C40–>0DFF. Each case runs twice from the same state: in the core's FPU under code 4, and through the ROM. The runner compares the FPA, the status and both operand buffers. Its cases mix normalized values, zeros, unnormalized values, exponents near both ends, values near 1, integers near the conversion limits, and a random C and OV before each case. Command: `cd sim && python3 fp99rom.py [--seed N] [--batches N] [--per N]`; differences go to `build/fp99rom/diffs.txt`.
+
+A first run of 6,000 cases (seed 1, Verilator, 16 s):
+
+| | Cases | Differ |
+|---|---|---|
+| CER, CIR, CR, LR, MM, NEGR, STR | 3,229 | 0 |
+| AR, SR | 922 | 21 |
+| MR | 455 | 93 |
+| DR | 445 | 126 |
+| CRE | 466 | 87 |
+| CRI | 483 | 446 |
+
+Where the result is in range, the status always agrees, so decision 70's status rules hold. The differences are in the values:
+
+- **CRI writes R1.** The ROM leaves through the common exit at >09C6, which stores R0 and R1, so R1 gets a working value: usually a copy of R0, sometimes 0 or something else. The FPU leaves R1 alone, as the 990/12 does. This accounts for every CRI difference that has no overflow.
+- **Small operands in add and subtract.** At >0858 the ROM clears the smaller operand when the exponents differ by 6 digits or more. The FPU (the 990/12 rule, from sim990) keeps that operand's top digit as a guard digit. So when the difference is exactly 6, the last digit can differ by 1. Four of the 922 cases with normalized operands do.
+- **Add to a zero FPA.** At >0822 the ROM returns the operand as it is, without normalizing it. The FPU normalizes. This only matters when the operand is unnormalized.
+- **Divide.** Six of the 445 cases with normalized operands differ by 1 in the last digit. In those six, the ROM's quotient is the nearer one, and the FPU's is truncated. The ROM builds the quotient from two DIVs and a correction (>096C–>09A4). This is Claude's reading of the code; the exact rule is not yet worked out.
+- **Unnormalized operands in MR and DR.** Results differ by 1 in the last digit, and DR's normalization differs in some cases.
+- **Overflow and underflow (AR SR MR DR CRI CRE).** C and OV agree. The ROM then stores whatever R0 and R1 hold when the test fails, so the value differs, and L>, A> and EQ follow that value. The FPU stores the 990/12 result: a wrapped exponent for MR and DR, and the low 16 bits for CRI.
+
+The ROM itself explains the add and subtract cases and CRI. Our own 99000 instructions run the ROM (SLAM, SRAM, AM, SM, EVAD, BIND), so an error in them could show up here as a difference. The differences found are rare, one digit, and follow the ROM's code, which suggests the instructions are correct, but it doesn't prove it. `t_99dec` and `t_99ms` test these instructions only lightly.
+
+**Open, for the user:** should the 99115A's floating point give the ROM's values bit for bit, or keep the 990/12's values and follow the ROM only for status (decision 70, as built)?
