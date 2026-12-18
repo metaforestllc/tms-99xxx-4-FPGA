@@ -145,7 +145,8 @@ def cmd_make(a):
         if src.lower().endswith(".asm"):
             obj = os.path.join(d, "img.obj")
             asm = os.environ.get("ASM990", "asm990")
-            r = subprocess.run([asm, "-m", "12", "-o", obj, src],
+            r = subprocess.run([asm, "-m", "12", "-I", os.path.dirname(os.path.abspath(src)),
+                                "-o", obj, src],          # COPY files beside SRC
                                capture_output=True, text=True)
             if r.returncode:
                 raise Bad(f"asm990 failed on {src}:\n{r.stdout}{r.stderr}")

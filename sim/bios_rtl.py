@@ -42,6 +42,9 @@ WP >0080) and is checked there:
             MID mode 0, loaded into Macrostore, LREX, the same words from
             Macrostore under MID mode 1 after LOAD (+nmi_at); then the
             decision 85 options
+  x99fp     sw/board/fp99brd.asm, the board check of decision 88: the
+            floating point against the 99110A ROM, natively and through the
+            ROM in Macrostore (MID mode 1), 1200 cases (sim/fp99brd.py)
   x99n      a 99115A entry from an SD card with no boot image: refused,
             nothing else to boot
 Scenarios that don't reach boot10a give their own end (stop kind, PC, WP;
@@ -75,10 +78,11 @@ def build():
     # the 99115A boot images: assembled, then made by tools/bootimg.py (the
     # header's length in words, plus the Macrostore section's, checked as the
     # BIOS checks them)
-    for name in ("hello99", "hello99ms", "p610board", "protboard", "middev"):
+    for name in ("hello99", "hello99ms", "p610board", "protboard", "middev", "fp99brd"):
         src = os.path.join(REPO, "sw", "board", name + ".asm")
         obj = os.path.join(OUT, name + ".obj")
-        subprocess.run([ASM990, "-m", "12", "-l", os.path.join(OUT, name + ".lst"), "-o", obj, src],
+        subprocess.run([ASM990, "-m", "12", "-I", os.path.dirname(src),
+                        "-l", os.path.join(OUT, name + ".lst"), "-o", obj, src],
                        check=True, stdout=subprocess.DEVNULL)
         if bootimg.main(["make", obj, os.path.join(OUT, name + ".img")]):
             sys.exit(f"bootimg make {name} failed")
@@ -173,6 +177,11 @@ SCEN = {
               "MID development exercise, pass 1: MID mode 0", "pass 2: MID mode 1",
               "29B1 ok   CRC16, MID mode 1 (Macrostore)", "5555 ok   mapped supervisor", "OK"],
         err="0003", s99=(4, 3), opts=17, end=("IDLE", None, "0300"), plus=["+nmi_at=9000000"]),
+    "x99fp": dict(
+        conin=b" 141\r12\rB", flash=None, disk="fp99brd", image="fp99brd", model="BLK",
+        want=[" 1: 99115A   from SD card, MID 1, mapper 2", "Boot 1: 99115A   from the SD card",
+              "Floating point against the 99110A ROM", "cases 04B0  differ 0000", "OK"],
+        err="0003", s99=(4, 5), end=("IDLE", None, "0300")),
     "x99n": dict(
         conin=b" 141\r00\rB", flash=None, disk="plain", stopstr="Nothing to boot",
         want=["Boot 1: 99115A   from the SD card", "   no boot image", "Nothing to boot"],
@@ -253,10 +262,14 @@ def run(name, sim):
 def main():
     vl = "--vl" in sys.argv[1:]
     sim = os.path.join(HERE, "build", "vl", "tb_core") if vl else os.path.join(HERE, "build", "tb_core.vvp")
+    only = [a for a in sys.argv[1:] if not a.startswith("--")]   # scenarios named: only those
     build()
+    names = only or ["defaults", "setup", "page", "x99", "x99d", "x99f", "x99m", "x99mf", "x99b",
+                     "x99p", "x99q", "x99v", "x99fp", "x99n"]
     with ThreadPoolExecutor(7) as ex:
-        res = list(ex.map(lambda n: run(n, sim), ["defaults", "setup", "page", "x99", "x99d", "x99f", "x99m", "x99mf", "x99b", "x99p", "x99q", "x99v", "x99n"]))
-    res.append(run("saved", sim))                  # needs setup's flash
+        res = list(ex.map(lambda n: run(n, sim), names))
+    if not only:
+        res.append(run("saved", sim))              # needs setup's flash
     fails = 0
     for name, bad in res:
         print("bios %s: %s" % (name, "PASS" if not bad else "FAIL: " + "; ".join(bad)))
