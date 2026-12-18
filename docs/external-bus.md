@@ -156,7 +156,7 @@ MEM and BST1–BST3 are valid from ALATCH to the end of every cycle (§3.4), as 
 - I/O cycles: IO.
 - Hold: HOLDA (see §1).
 - Reset: RESET code while the RESET input is held (§3.2.5: with HOLD and RESET both low at power-up, RESET is output before HOLDA, allowing DMA loading of memory after power-up).
-- **Internal-only codes** AUMS, AUMSL, WP, ST, MID: never on the bus, except with the debug empty-cycle flag (proposal in the decision log). An empty debug cycle is recognised as on the 99000: one of these codes with RD and WE/IOCLK both inactive.
+- **Internal-only codes** AUMS, AUMSL, WP, ST, MID: never on the bus (decision 87: no debug empty-cycle flag).
 - **MPILCK and HOLD (decision 46):** the interlocked read-modify-write of ABS, TSMB and TCMB (SOPL read … write-back) is **never broken by HOLD**. The module defers the hold acknowledge until the write-back (or the decision that no write is needed) is complete, in every personality. Because the internal AUMSL cycle doesn't appear on our bus, the SOP write is the bus cycle right after SOPL, and SOPL's own meaning (lock through the next bus cycle) covers it (see §4, Fig. 17). This matches the 990, where the CPU asserted TLHOLD- for the whole ABS operation so no other master could get at the location (990/10 HW Ref §3, TILINE Hold; Asm Ref: ABS, TSMB and TCMB keep control of memory). It is stricter than the 99000, which does honour HOLD during MPILCK by replacing the code with HOLDA (§3.4.4), so 99000 DMA hardware had to avoid asserting HOLD while it saw MPILCK; such hardware still works unchanged here.
 
 Platforms use the codes to split instruction and data memory, steer vector fetches (INTA), protect workspaces, or watch the bus.
@@ -283,5 +283,4 @@ An optional SRAM on the module board, on the FPGA side of the external bus pins.
 - HOLDA pin assertion edge (proposal above vs the earlier "as ALATCH falls").
 - External-master access to internal memory: targets, window address, reset default (decision 39 open item); snoop details: which caches exist, invalidate vs update, how a platform declares its masters' address width (decision 45).
 - CLKOUT range per build; core-clock ratio (4 proposed).
-- Debug empty-cycle flag: stall vs best effort (decision log).
 - Interrupt level-code polarity and encoding per the 99105A §4 (to check).
