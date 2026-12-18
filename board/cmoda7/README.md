@@ -122,3 +122,5 @@ The SRAM, UART, SD and button pins are not timed by Vivado (false paths in `cmod
 First run on the board (2026-12-14): the 100 MHz bitstream, loaded over JTAG, booted V6 from the SD card (written with `tools/sdimg.py`) to the date prompt: `Mem........512KB`, `Initialize Date/Time`, `Year:` on `/dev/ttyUSB1` at 115,200 baud. Not yet done on the board: answering the prompts and running V6 further.
 
 x12 with the FPU again (decision 88, 2026-12-18): `build.sh 80 x12` (15,176 LUTs, slack +0.667 ns), loaded over JTAG, booted V6 990/12 (`v6unix12.dsk`) from the BIOS with entry 1 set to the 990/12 for that boot only (not saved): date prompts, login as root, `date`, `ls -l /`, `ps`, `sync`. The flash still holds x12nf (decision 76).
+
+Decision 88 on the board (2026-12-18): the same x12 bitstream, over JTAG, booted `sw/board/fp99brd.asm` from the SD card (`~/ti990/board/fp99brd.dsk`) with entry 1 set to 99115A, MID 1, mapper 2 for that boot only: 1,200 cases natively and through the 99110A ROM in Macrostore, `cases 04B0  differ 0000`, OK.
