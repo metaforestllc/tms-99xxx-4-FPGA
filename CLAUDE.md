@@ -8,7 +8,7 @@ This repo was exported on 2026-12-11 from the claude.ai Project "TMS99105A in a 
 
 | Path | What |
 |---|---|
-| `docs/design-decision-log.md` | **Read first.** Numbered user decisions (1–84), Claude's unconfirmed proposals, superseded items, open questions. Decisions win over every other doc. |
+| `docs/design-decision-log.md` | **Read first.** Numbered user decisions (1–86), Claude's unconfirmed proposals, superseded items, open questions. Decisions win over every other doc. |
 | `docs/rtl1-core-spec.md` | **Current work item:** specification for the first RTL (990/10A personality, 990 segment mapper, V6 Unix target, Icarus Verilog). Milestones M1–M4 and order of work in §1 and §14. |
 | `docs/tomorrow.md` | Deferred items. Park things here rather than raising them now. |
 | `docs/external-bus.md` | 64-pin module pinout, bus semantics and timing (99000 rules, non-multiplexed), HOLD/snoop, sidecar SRAM |
@@ -17,7 +17,7 @@ This repo was exported on 2026-12-11 from the claude.ai Project "TMS99105A in a 
 | `docs/first-target-platform.md`, `docs/v6-boot-contract.md` | The 990/10A + V6 Unix target and what the boot path must provide |
 | `docs/other-os-support.md` | What DX10, DNOS, TX990 and the floppy systems need beyond V6 (Claude's findings from sim990) |
 | `docs/disk-programming.md` | How software drives the disk controller: registers, memory placement (>F800) and CRU placement (99115A, >9F40), DMA, interrupts, examples, the 99115A boot image |
-| `docs/resource-usage.md` | FPGA resources by build and module, and the estimate against a Trion T20 (BGA256), which the user is weighing |
+| `docs/resource-usage.md` | FPGA resources by build and module, measured against the alternate platform, a Trion T35F256 (decision 86; the T20 before it) |
 | `docs/sim990-reference-model.md` | sim990 3.6.0 as the executable reference, its known differences (privilege violations) |
 | `docs/990-family-reference-findings.md`, `docs/tms99000-flowchart-decisions.md`, `docs/lds-ldd-hardware-design-note.md`, `docs/macrostore.md`, `docs/tms99105a-consolidated-design-plan.md` | Background findings and earlier plans (the decision log overrides them where they conflict) |
 | `docs/mapper99.md` | Design note for the 99115A's 99000-style mapper (setup field mapper 1): a TIM99610 inside the core; open questions for the user |
@@ -32,7 +32,7 @@ This repo was exported on 2026-12-11 from the claude.ai Project "TMS99105A in a 
 | `board/cmoda7/` | Cmod A7 board build (decision 55: Vivado 2022.2 here, `~/settings64.sh`): wrapper, XDC, build and program scripts, netlist simulation. See its `README.md` |
 | `tools/sdimg.py` | SD host tool: writes a sim990 disk image onto a raw SD card in the board's layout (decisions 52, 53; block volumes, decision 80), reads it back, verifies |
 | `tools/bootimg.py` | 99115A boot images: makes them from asm990 source or objects, checks them as the BIOS does, puts them into a disk image (block or legacy volume) or a flash file (`board/cmoda7/build.sh flashimg`) |
-| `tools/efx_synth.sh` | Efinity synthesis (no place and route) of `tms99k_top` for the Trion T20F256, 10A, x12 or x12nf (no FPU); results in `docs/resource-usage.md` |
+| `tools/efx_synth.sh` | Efinity synthesis (no place and route) of `tms99k_top` for the Trion T35F256 (or another Trion device, third argument), 10A, x12 or x12nf (no FPU); results in `docs/resource-usage.md` |
 | `tools/setup-toolchain.sh` | Rebuilds asm990, lnk990, sim990 into `~/ti990/bin` and the boot ROM; `--v6` also builds the V6 Unix 10A disk image, the 990/12 one (personality 1) and the 990/10 one (personality 2) |
 
 The TMS99105A/TMS99110A Preliminary Data Manual (Nov 1982, scan with an OCR text layer) is in `docs/`. Not in the repo: the V6 Unix README (in the V6 source tarball), and the 990 manuals on bitsavers (paths in `docs/990-family-reference-findings.md`).

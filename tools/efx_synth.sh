@@ -1,7 +1,9 @@
 #!/bin/bash
 # Efinity synthesis (efx_map, no place and route) of tms99k_top for the
-# Trion T20F256, to measure resources (docs/resource-usage.md).
-#   tools/efx_synth.sh <outdir> [10a|x12|x12nf]   (x12nf: x12 without the FPU)
+# Trion T35F256, the alternate platform (decision 86), or another Trion
+# device, to measure resources (docs/resource-usage.md).
+#   tools/efx_synth.sh <outdir> [10a|x12|x12nf] [device]
+#   (x12nf: x12 without the FPU; device default T35F256, e.g. T20F256)
 # Needs Efinity; EFINITY_DIR defaults to ~/Public/efinity/2026.1.
 set -e
 E=${EFINITY_DIR:-$HOME/Public/efinity/2026.1}
@@ -20,7 +22,7 @@ case "${2:-10a}" in
     x12nf) params="$params $(p ISA12 1) $(p PERS_OK 23) $(p FPU 0)" ;;
 esac
 cd "$out"
-efx_map --family Trion --device T20F256 --root tms99k_top $files \
+efx_map --family Trion --device ${3:-T35F256} --root tms99k_top $files \
     --output-dir "$out/out" --work-dir "$out/work" --max_threads 4 $params > "$out/map.log" 2>&1
 grep -E "EFX_(ADD|LUT4|FF|RAM_5K|MULT) " "$out/map.log"
 echo "per module: $out/out/tms99k_top.map.rpt"

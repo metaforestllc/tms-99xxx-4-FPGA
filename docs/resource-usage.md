@@ -1,6 +1,19 @@
 # Resource usage
 
-FPGA resources used by the builds, by module, kept current as work proceeds. The user is weighing an Efinix Trion T20 in BGA256 for the module (2026-12-16); this file tracks the design against it. The numbers are Vivado's, on the Cmod A7's Artix-7 35T, after routing (`board/cmoda7/build/<step>/util_hier.rpt`). The T20 estimates are Claude's and need an Efinity synthesis run to be trusted.
+FPGA resources used by the builds, by module, kept current as work proceeds. The alternate platform is an Efinix Trion T35F256 with the x12 build, FPU included (decision 86, 2026-12-17); before that the user weighed a T20 in the same BGA256 (2026-12-16), and the T20 sections below are kept as the record. The numbers are Vivado's, on the Cmod A7's Artix-7 35T, after routing (`board/cmoda7/build/<step>/util_hier.rpt`). The T20 estimates are Claude's and need an Efinity synthesis run to be trusted.
+
+## The T35 (decision 86)
+
+From Efinix's T35 product page and data sheet (DST35 v3.6): 31,680 logic elements, 1,475 Kbit of embedded memory in 288 blocks, 120 multipliers (family figures; the data sheet's package table for the F256 was not checked). The T35F256 is the same 256-ball BGA as the T20F256.
+
+`tools/efx_synth.sh <dir> [10a|x12|x12nf] [device]` defaults to the T35F256. Synthesis maps the design the same on the T35 as on the T20 (the same LUT4, ADD, FF, RAM and multiplier counts), so only the share changes:
+
+| Build | ADD | LUT4 | LEs | Of the T35 | FFs | RAM blocks | Multipliers |
+|---|---|---|---|---|---|---|---|
+| x12, FPU included (2026-12-17, after decision 83) | 1,676 | 22,494 | 24,170 | 76 % | 5,174 | 38 | 5 |
+| 10A | 503 | 8,166 | 8,669 | 27 % | 2,977 | 22 | 4 |
+
+Place and route waits for a T35 board design.
 
 ## The T20
 
