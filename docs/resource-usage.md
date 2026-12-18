@@ -43,6 +43,7 @@ The Artix-7 has 6-input LUTs and the T20 4-input ones. A LUT6 design usually nee
 | Normal, 990/10A only (`build.sh`, `120mhz`) | 5,387 | 236 | 3,062 | 2 × RAMB36 + 1 × RAMB18 | 4 | 120 MHz |
 | x12: /10A, /12, /10, 99115A (`80mhz_t99`, as x12 with another boot ROM) | 13,342 | 236 | 4,655 | the same | 4 | 80 MHz |
 | x12 with the disk on the CRU (decisions 74, 75; `80mhz_x12`) | 13,269 | 236 | 4,668 | the same | 4 | 80 MHz, slack +0.381 ns |
+| x12 after decision 88, the board build again (2026-12-18; `80mhz_x12`) | 15,176 | 104 | — | the same | — | 80 MHz, slack +0.667 ns |
 
 Decisions 74 and 75 cost little: crusys grew by 57 LUTs and 21 FFs (the disk's register port), disk by 6 FFs; memsys came out 118 LUTs smaller after the decode changed, so the build is 73 LUTs smaller than the t99 build (placement varies by tens of LUTs between runs).
 
