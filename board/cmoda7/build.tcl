@@ -35,7 +35,7 @@ set part   xc7a35tcpg236-1
 file mkdir $out
 
 set rtl {
-    core.v alu.v jcond.v muldiv.v fpu.v fpu99.v mapper.v memsys.v sram16.v crusys.v
+    core.v alu.v jcond.v muldiv.v fpu.v mapper.v memsys.v sram16.v crusys.v
     intctl.v rtclock.v tms9902.v eia.v console.v irqroute.v spiflash.v con_uart.v disk.v sdspi.v sdbus.v tms99k_top.v
 }
 foreach f $rtl { read_verilog $root/rtl/$f }

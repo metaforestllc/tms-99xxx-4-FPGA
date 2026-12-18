@@ -15,10 +15,14 @@ From Efinix's T35 product page and data sheet (DST35 v3.6): 31,680 logic element
 | x12, after decision 85 (2026-12-17) | 1,676 | 23,640 | 25,316 | 80 % | 5,585 | 38 | 5 |
 | 10A, after decision 85 | 503 | 8,107 | 8,610 | 27 % | 2,977 | 22 | 4 |
 | x12, after decision 88 (2026-12-18) | 1,819 | 26,150 | 27,969 | 88 % | 5,952 | 38 | 5 |
+| x12, ROM path merged into `fpu` (2026-12-18) | 1,761 | 25,763 | 27,524 | 87 % | 5,716 | 38 | 5 |
+| x12, ROM path removed (decision 89, 2026-12-18) | 1,676 | 23,640 | 25,316 | 80 % | 5,585 | 38 | 5 |
 
 Decision 85 added 1,146 LEs and 411 FFs to the x12: the mapper's supervisor set went from 1,146 LUT4 / 795 FFs to 1,805 / 1,020, the core from 16,174 / 2,335 to 16,492 / 2,518 (the undo log, 4 × 32 bits, and the saved WP and ST), crusys by 25 LUT4. The 10A build has none of it (the restart logic sits under `ISA12`, the supervisor set under the TIM99610).
 
-Decision 88 (the 99110A ROM's floating point, `fpu99.v`) added 2,653 LEs and 367 FFs to the x12. `fpu99` itself is 1,866 LUT4, 143 ADD and 311 FFs. The core with its submodules went from 16,492 to 19,215 LUT4 (+2,723); after `fpu99`, about 860 remain, which is the second unit's operand and result multiplexers, the CR and status changes, and run variation (about ±200). `fpu` is unchanged at 3,138 LUT4. The x12 now leaves 12 % of the T35. Claude's note: `fpu99` could share `fpu`'s shifter and multiply-divide registers to save most of its size, at the cost of mixing the two arithmetic rules in one module; not done.
+Decision 88 (the 99110A ROM's floating point, `fpu99.v`) added 2,653 LEs and 367 FFs to the x12. `fpu99` itself is 1,866 LUT4, 143 ADD and 311 FFs. The core with its submodules went from 16,492 to 19,215 LUT4 (+2,723); after `fpu99`, about 860 remain, which is the second unit's operand and result multiplexers, the CR and status changes, and run variation (about ±200). `fpu` is unchanged at 3,138 LUT4. The x12 now leaves 12 % of the T35. Merging `fpu99` into `fpu` (spec §17.48, at the user's request) saved 445 LEs (387 LUT4, 58 ADD) and 236 FFs; the x12 is 27,524 LEs, 87 % of the T35. `fpu` is now 5,196 LUT4, 446 ADD, 642 FFs, against 5,004 / 504 / 868 for the two units; the rest of the saving is the core's output and status multiplexers. Most of `fpu99`'s size was its own align, add, normalize and DR correction datapaths, which the 990/12 path cannot share because the two round and normalize differently, and on Efinix a shared register saves no LE.
+
+Decision 89 removed the ROM path: the x12 is back to 25,316 LEs (80 % of the T35), the same as after decision 85; `fpu` is 3,196 LUT4, 361 ADD, 557 FFs.
 
 Place and route waits for a T35 board design.
 

@@ -2,10 +2,10 @@
 """fp99model.py - the 99110A Macrostore ROM's single-precision floating point,
 CR and MM, step for step as Claude reads docs/macrorom.txt (2026-12-17).
 
-The reference for the 99115A's floating point under code 4: the user asked
-for the ROM's results bit for bit, in hardware (decision 88). sim/fp99rom.py
---model checks this model against the ROM itself running on the RTL; the
-hardware (rtl/fpu99.v) follows the model.
+A reference for where the ROM's results differ from the core's (fpu.v):
+under decision 89 the 99115A follows the data manual's definitions, not the
+ROM's exact results. sim/fp99rom.py --model checks this model against the
+ROM itself running on the RTL.
 
 step(op, op2, st, a0, a1, b0, b1, c0, c1) gives the nine words fp99rom.asm
 saves: R0 R1 ST, the source buffer (2 words) and the destination buffer (4

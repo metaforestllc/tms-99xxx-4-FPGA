@@ -456,11 +456,7 @@
             // rest to the FPA (CRI CDI: R0; CRE CDE: R0-R1).
             S_FP4: if (fp_done) begin
                 st[15:13] <= {fp_lgt, fp_agt, fp_eq};
-                if (fp_rom) begin                           // 99115A: the ROM's (decision 88)
-                    if (fp_rop[3:1] != 3'b011)
-                        st[12:11] <= {fp_c, fp_ov};         // not LR STR NEGR
-                end
-                else if (fp_f6 ? (ir[8:6] == 3'd1 || ir[8:6] == 3'd3 ||
+                if (fp_f6 ? (ir[8:6] == 3'd1 || ir[8:6] == 3'd3 ||
                              ir[8:6] == 3'd4 || ir[8:6] == 3'd5) : 1'b0)
                     st[12:11] <= {fp_c, fp_ov};             // AR SR MR DR, AD SD MD DD
                 else if (fp_cir || (!fp_f6 && ir[2:1] == 2'd3))
@@ -475,7 +471,7 @@
                 end else begin
                     mbb[127:64] <= fp_r;
                     if (!fp_f6 && ir[2:1] == 2'd0)
-                        mdn <= fp_rom ? 5'd4 : 5'd2;        // CRI CDI; 99115A CRI: R0-R1
+                        mdn <= 5'd2;                        // CRI CDI
                     else if (!fp_f6 && ir[2:1] == 2'd2)
                         mdn <= 5'd4;                        // CRE CDE
                     m_store(1'b1, S_END);
@@ -483,10 +479,12 @@
             end
 
             // 99115A CR (decision 70): L> if the difference is not 0, A> if
-            // (SA) > (DA), EQ if equal; C and OV reset. fpu99 gives the
-            // ROM's aligned SA - DA (decision 88): its status is CR's.
+            // (SA) > (DA), EQ if equal; C and OV reset. The FPU gives
+            // DA - SA, so A> is its sign negative; if it overflows (its sign
+            // then forced +) the operands' signs differ and SA's decides.
             S_CR1: if (fp_done) begin
-                st[15:11] <= {fp_lgt, fp_agt, fp_eq, 2'b00};
+                st[15:11] <= {fp_lgt, !fp_eq && ((fp_c && fp_ov) ? !mba[127] : fp_r[63]),
+                              fp_eq, 2'b00};
                 state     <= S_END;
             end
             // 99115A MM (DM B.4.3): 32 x 32 unsigned multiply, one bit a

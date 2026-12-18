@@ -342,7 +342,7 @@ Personality code 4 (decision 69): the TMS99105A instruction set and the TMS99110
 | 990 base set, set B (BIND DIVS MPYS LST LWP), LIMI, IDLE…LREX | as the 10A |
 | BLSK >00B0–>00BF, TMB TCMB TSMB >0C09–>0C0B | the /12's states |
 | AM >002A, SM >0029, SLAM >001D, SRAM >001C | the /12's states with a byte count of 4 |
-| AR CIR SR MR DR LR STR, CRI NEGR CRE CER | single precision; the 99110A ROM's values and status bit for bit (decisions 70, 88), below |
+| AR CIR SR MR DR LR STR, CRI NEGR CRE CER | the /12's single-precision forms (§6.8); status per decision 70 below (decision 89) |
 | XIT >0C0E, >0C0F | a no-op |
 | LDS >0780, LDD >07C0 | the 99000 form, below |
 | CR >0301, MM >0302 | two words; word 2 is Td D Ts S in bits 4–15, as AM's (bits 0–3 not checked, as the 99110A's ROM); below |
@@ -380,16 +380,7 @@ Personality code 4 (decision 69): the TMS99105A instruction set and the TMS99110
 | CRI CRE | C and OV set when the value is out of range, else both reset |
 | LR STR NEGR | unchanged |
 
-**Floating-point values** (decision 88): the 99110A ROM's, bit for bit. AR SR MR DR CRI CRE LR STR NEGR CR go to `rtl/fpu99.v` (Claude's design), which follows `sim/fp99model.py`, Claude's step-for-step reading of the ROM; CIR and CER use `fpu.v`, whose results already were the ROM's; MM is the core's. Where the ROM differs from the 990/12 (`99110a-macrorom.md`):
-
-- AR SR CR: an operand 6 or more digits below the other is dropped; a 0 FPA (high word 0) returns the operand as it is, unnormalized; a 0 operand returns the FPA as it is; the guard digit is the last digit shifted out in alignment.
-- MR: the operands are not normalized first. DR: two 32/16 divides and a correction, then one or two digits right without normalizing.
-- Overflow and underflow leave what the ROM's registers hold at that point, and the status is computed from it.
-- CR: the status of the ROM's aligned difference (SA) − (DA), as above.
-- CRI writes R0 and R1 (the ROM's common exit); R1 is the low word of the ROM's shifted fraction, or 0 out of range.
-- L> A> EQ come from both result words: a word with a zero fraction but a sign or exponent is L>, not EQ.
-
-`fpu99` works a digit of shift or a bit of multiply or divide a clock, at most 154 clocks (an underflowing normalize). It is built with the FPU (`FPU` = 1).
+**Floating-point values** (decision 89, which replaces decision 88's bit-for-bit rule): the instructions as the data manual defines them (DM Appendix B.4, Table B.3), computed by `fpu.v`, the 990/12's arithmetic. The 99110A ROM's results differ from them in some cases (`99110a-macrorom.md`, "The ROM against the FPU"); those differences are accepted. `sw/board/fp99brd.asm` and `sim/fp99rom.py` report them.
 
 ### 6.10 99115A Macrostore (decision 77)
 
@@ -1678,10 +1669,10 @@ On the board (2026-12-17): `sw/board/protboard.asm` is `t_99prot` as a boot imag
 
 The MID development example (2026-12-17; `docs/mid-development.md`, `sw/board/middev.asm`, BIOS scenario `x99v`) runs a CRC-16 instruction as a level-2 routine under MID mode 0 and then, after LOAD, from Macrostore under MID mode 1, and checks RST and MSV behind the BIOS. All 21 checks pass in simulation and on the board (x12nf, 80 MHz, worst setup slack +0.470 ns; LOAD pressed by hand).
 
-### 17.47 The 99110A ROM's floating point, bit for bit (decision 88)
+### 17.47 The 99110A ROM's floating point (decisions 88, 89)
 
-2026-12-18. `sim/fp99rom.py` runs the 99110A's Macrostore ROM on the core (MID mode, the ROM loaded into Macrostore) and compares its results with the core's own instructions; `--model` compares `sim/fp99model.py` instead. The model gave 0 differences with the ROM in 66,000 cases. `rtl/fpu99.v` (new, §6.9) follows the model, and the core sends AR SR MR DR CRI CRE LR STR NEGR CR to it under code 4 (`fp_rom`, `fp_rop` in `core.v`; C and OV from it except for LR STR NEGR; CRI stores R0–R1; CR's status in `S_CR1` is fpu99's). Tests: `tb_fpu99` (27,000 vectors from `sim/fp99vec.py`, in `make unit`); `fp99rom.py` with the hardware path: 0 differences in 60,000 cases. `fpu99.v` is in the core's file lists (`sim/Makefile`, `board/cmoda7/build.tcl`, `tools/efx_synth.sh`). The case generator gained values with a zero fraction but a sign or exponent, and with a zero high word; they found the LR STR NEGR and CR status differences.
+2026-12-18. `sim/fp99rom.py` runs the 99110A's Macrostore ROM on the core (MID mode, the ROM loaded into Macrostore) and compares its results with the core's own instructions; `--model` compares `sim/fp99model.py`, Claude's step-for-step reading of the ROM, instead (0 differences with the ROM in 66,000 cases). Under decision 88 the core had a second unit, `fpu99.v`, built from the model, that gave the ROM's results bit for bit; it was later merged into `fpu.v` (27,524 LEs for the x12 on the T35, against 27,969 with two units). The user then removed it (decision 89): the instructions are to behave as the manual defines them, not copy the ROM, and the hardware arithmetic is the faster one. The core, `fpu.v` and the tests are back as they were before decision 88; `fpu99.v`, `tb_fpu99` and `sim/fp99vec.py` are gone. The model and `fp99rom.py` stay as reference tools.
 
-The board build goes back to x12, with the FPU (decision 88); x12nf stays a build step.
+The board build goes back to x12, with the FPU (decision 88, kept by decision 89); x12nf stays a build step.
 
-The board check (2026-12-18; Claude's design): `sw/board/fp99brd.asm`, a 99115A boot image for an entry with MID mode 1 and mapper 2, carries the ROM and 1,200 cases (`sw/board/fp99brd.inc`, written by `sim/fp99brd.py`). It loads the ROM into Macrostore itself, runs each case natively and through the ROM, compares the nine result words and prints the first eight that differ, the counts and OK or FAIL. BIOS scenario `x99fp` (` 141\r12\rB`): `cases 04B0  differ 0000`, OK. `tools/bootimg.py make` and `bios_rtl.py` now pass the source's directory to asm990 with `-I`, for COPY files beside it; `bios_rtl.py` runs only the scenarios named on its command line, if any.
+The board check (2026-12-18; Claude's design): `sw/board/fp99brd.asm`, a 99115A boot image for an entry with MID mode 1 and mapper 2, carries the ROM and 1,200 cases (`sw/board/fp99brd.inc`, written by `sim/fp99brd.py`). It loads the ROM into Macrostore itself, runs each case natively and through the ROM, compares the nine result words and prints the first eight that differ, the counts, and OK when every case ran. Under decision 88 it gave 0 differences on the board; after decision 89 it gives 219 (`differ 00DB`), which BIOS scenario `x99fp` (` 141\r12\rB`) checks. `tools/bootimg.py make` and `bios_rtl.py` pass the source's directory to asm990 with `-I`, for COPY files beside it; `bios_rtl.py` runs only the scenarios named on its command line, if any.

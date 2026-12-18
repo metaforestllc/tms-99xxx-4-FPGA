@@ -459,41 +459,16 @@ module core #(
     wire [63:0]  fp_b = fp_cr  ? {mba[127:96], 32'h0} :
                         !fp_f6 ? {mbb[127:96], 32'h0} :
                         fp_cir ? {{16{mba[127]}}, mba[127:112], 32'h0} : mba[127:64];
-    // The 99115A's AR SR MR DR CRI CRE: the 99110A ROM's arithmetic, bit
-    // for bit (fpu99.v, decision 88), and LR STR NEGR, whose status the
-    // ROM takes from both words, and CR. Its C and OV replace the status's
-    // (not for LR STR NEGR), and CRI writes R1 as well as R0.
-    wire         fp_rom = x99_on && (fp_cr || (!fp_dbl &&
-                          (fp_f6 ? (ir[8:6] != 3'd2) : (ir[2:1] != 2'd3))));
-    wire [2:0]   fp_rop3 = fp_f6 ? ((ir[8:6] == 3'd6 || ir[8:6] == 3'd7) ? 3'd6 :
-                                   {1'b0, ir[8:7] == 2'b10, ir[8:6] == 3'd3 || ir[8:6] == 3'd5})
-                                : ir[1] ? 3'd7 : {2'b10, ir[2]};
-                                // AR SR MR DR, LR STR; CRI CRE, NEGR
-    wire [3:0]   fp_rop = fp_cr ? 4'd8 : {1'b0, fp_rop3};
     wire         fp_done, fp_lgt, fp_agt, fp_eq, fp_c, fp_ov;
     wire [63:0]  fp_r;
     generate
         if (ISA12 != 0 && FPU != 0) begin : g_fpu
-            wire        f1_done, f1_lgt, f1_agt, f1_eq, f1_c, f1_ov;
-            wire [63:0] f1_r;
-            wire        f2_done, f2_lgt, f2_agt, f2_eq, f2_c, f2_ov;
-            wire [31:0] f2_r;
-            fpu u_fp (.clk(clk), .rst(rst), .start(fp_start && !fp_rom), .op(fp_op), .dbl(fp_dbl),
-                      .a(mbb[127:64]), .b(fp_b), .done(f1_done), .r(f1_r),
-                      .lgt(f1_lgt), .agt(f1_agt), .eq(f1_eq), .c(f1_c), .ov(f1_ov));
-            fpu99 u_fp99 (.clk(clk), .rst(rst), .start(fp_start && fp_rom), .op(fp_rop),
-                          .a(fp_cr ? mba[127:96] : mbb[127:96]),
-                          .b(fp_cr ? mbb[127:96] : fp_str ? mbb[127:96] : fp_b[63:32]),
-                          .done(f2_done), .r(f2_r),
-                          .lgt(f2_lgt), .agt(f2_agt), .eq(f2_eq), .c(f2_c), .ov(f2_ov));
-            assign fp_done = f1_done || f2_done;
-            assign fp_r    = fp_rom ? {f2_r, 32'h0} : f1_r;
-            assign {fp_lgt, fp_agt, fp_eq, fp_c, fp_ov} =
-                fp_rom ? {f2_lgt, f2_agt, f2_eq, f2_c, f2_ov}
-                       : {f1_lgt, f1_agt, f1_eq, f1_c, f1_ov};
+            fpu u_fp (.clk(clk), .rst(rst), .start(fp_start), .op(fp_op), .dbl(fp_dbl),
+                      .a(mbb[127:64]), .b(fp_b), .done(fp_done), .r(fp_r),
+                      .lgt(fp_lgt), .agt(fp_agt), .eq(fp_eq), .c(fp_c), .ov(fp_ov));
         end else begin : g_nofpu
             /* verilator lint_off UNUSEDSIGNAL */
-            wire fp_unused = &{1'b0, fp_start, fp_op, fp_b, fp_rom, fp_rop};   // no floating point
+            wire fp_unused = &{1'b0, fp_start, fp_op, fp_b};   // no floating point
             /* verilator lint_on UNUSEDSIGNAL */
             assign fp_done = 1'b0;
             assign fp_r    = 64'd0;
