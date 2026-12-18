@@ -1899,9 +1899,14 @@ module core #(
                 f_af   <= 1'b0;
                 f_so   <= 1'b0;
                 f_ill  <= 1'b0;
-                // LDS/LDD apply to the next instruction only.
-                lds_cur <= lds_nxt;
-                ldd_cur <= ldd_nxt;
+                // LDS/LDD apply to the next instruction only. In Macrostore
+                // that instruction is the MID being emulated, so the flags
+                // hold until the routine leaves (DM §8.3: >0380 and >0382
+                // clear them, >0384 carries them on, in S_RT3).
+                if (!ms) begin
+                    lds_cur <= lds_nxt;
+                    ldd_cur <= ldd_nxt;
+                end
                 lds_nxt <= 1'b0;
                 ldd_nxt <= 1'b0;
                 // An error pulse reaches the error register's level-2

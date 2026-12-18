@@ -102,7 +102,7 @@ Things parked on purpose, to pick up when they start to matter. Newest at the bo
   - `tms99k_top` accepts only code 0 (`PERS_OK` = >01) in the normal build. The board's x12 step accepts codes 0, 1, 2 and 4 (`PERS_OK` = >17, `ISA12` = 1) and runs V6 990/12 and V6 990/10 (spec §17.24, §17.25).
 
 - **99115A personality, open points** (2026-12-16, from §14 step 12; Claude's notes; spec §6.9).
-  - Macrostore is built (decision 77, spec §6.10). Loading at boot: decision 78. The lock bit is decision 82 (>7F40 bit 3). Still open: writes to R3 changing the long-distance flags, and the debug empty-cycle flag.
+  - Macrostore is built (decision 77, spec §6.10). Loading at boot: decision 78. The lock bit is decision 82 (>7F40 bit 3). Writes to R3 leave the long-distance flags alone, as in the DM (closed 2026-12-17, spec §17.44). Still open: the debug empty-cycle flag.
   - The setup fields of decision 73 are built (spec §6.9, §10.4): mapper "none" works; the 99000-style mapper is a TIM99610 (decision 81, spec §8.7). The BIOS sets them per boot entry (spec §17.31). The 99000-style mapper needs a design: TI's was an external 74LS610/612 on PSEL and the top address bits, with its registers wherever the board put them. Built as a faithful TIM99610 (decision 81); later modes for protection and instruction/data separation are noted in `docs/mapper99.md` section 6.
 
 - **First BIOS, open points** (parked 2026-12-15, from §14 step 10; Claude's notes; spec §10.8, `bios/README.md`).
