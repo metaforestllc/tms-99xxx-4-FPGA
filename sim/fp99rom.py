@@ -9,7 +9,10 @@ the ROM's handler. This script makes the cases, runs batches on the
 Verilator tb_core in parallel and compares all nine result words (FPA,
 status, the operand buffers).
 
-Usage: fp99rom.py [--seed N] [--batches N] [--per N] [--vvp FILE]
+Usage: fp99rom.py [--seed N] [--batches N] [--per N] [--vvp FILE] [--model]
+
+--model compares sim/fp99model.py (the ROM as Claude reads it) with the ROM
+instead of the FPU.
 """
 import os, random, subprocess, sys
 from collections import Counter, defaultdict
@@ -19,6 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 from core_diff import build_rom, simcmd  # noqa: E402
+import fp99model  # noqa: E402
 
 ASM = os.path.join(REPO, "sw", "rtl", "fp99rom.asm")
 ROM = os.path.join(REPO, "docs", "macrorom.bin")
@@ -37,6 +41,10 @@ def real(r, kind):
     s = r.getrandbits(1) << 15
     if kind == "zero":
         return 0, 0
+    if kind == "dirty":                             # fraction 0, sign or exponent not
+        return s | (r.randrange(128) << 8), 0
+    if kind == "hionly":                            # high word 0, low word not
+        return 0, r.getrandbits(16)
     if kind == "unnorm":
         f = r.getrandbits(20) | (r.getrandbits(1) << r.randrange(20))
         e = r.randrange(128)
@@ -68,7 +76,7 @@ def int32(r):
     return v >> 16, v & 0xFFFF
 
 
-KINDS = ["normal"] * 6 + ["zero", "unnorm", "big", "small", "one", "one"]
+KINDS = ["normal"] * 6 + ["zero", "unnorm", "big", "small", "one", "one", "dirty", "hionly"]
 
 
 def case(r, op):
@@ -128,6 +136,7 @@ def main():
     seed = int(args[args.index("--seed") + 1]) if "--seed" in args else 1
     nb = int(args[args.index("--batches") + 1]) if "--batches" in args else 10
     per = int(args[args.index("--per") + 1]) if "--per" in args else 600
+    model = "--model" in args
     vvp = args[args.index("--vvp") + 1] if "--vvp" in args else os.path.join(HERE, "build", "vl", "tb_core")
     os.makedirs(OUT, exist_ok=True)
     _, prog_hex, _, _ = build_rom(ASM, OUT, "99115A")
@@ -145,6 +154,8 @@ def main():
         for c, (nat, rom) in zip(allc[i], res):
             name = NAMES.get(c[0]) or NAMES[c[0] & 0xFFC0]
             total[name] += 1
+            if model:
+                nat = fp99model.step(*c[:9])
             if nat != rom:
                 bad[name].append((c, nat, rom))
     nbad = sum(len(v) for v in bad.values())

@@ -86,4 +86,10 @@ Where the result is in range, the status always agrees, so decision 70's status 
 
 The ROM itself explains the add and subtract cases and CRI. Our own 99000 instructions run the ROM (SLAM, SRAM, AM, SM, EVAD, BIND), so an error in them could show up here as a difference. The differences found are rare, one digit, and follow the ROM's code, which suggests the instructions are correct, but it doesn't prove it. `t_99dec` and `t_99ms` test these instructions only lightly.
 
-**Open, for the user:** should the 99115A's floating point give the ROM's values bit for bit, or keep the 990/12's values and follow the ROM only for status (decision 70, as built)?
+**Decided:** the user asked for the ROM's values bit for bit, in hardware (decision 88, 2026-12-18). `sim/fp99model.py` is Claude's step-for-step reading of the ROM's AR SR MR DR CRI CRE LR STR NEGR CIR CER CR MM; `sim/fp99rom.py --model` checks it against the ROM running on the core (0 differences in 66,000 cases, seeds 1–3 and 11–18). `rtl/fpu99.v` follows the model (`tb_fpu99`, 27,000 vectors in the regression; 600,000 more for the first six instructions by hand, 0 errors), and the core uses it under code 4 for AR SR MR DR CRI CRE LR STR NEGR CR. Three more findings came out of the model, with test values that have a zero fraction but a sign or exponent, or a zero high word:
+
+- LR, STR and NEGR set the status from both words (>09B4): a value with a zero fraction but a sign or exponent is L> (and A> if +), not EQ. NEGR of a zero high word returns 0 in both words (>08E4 to >09A6). fpu.v looks at the fraction.
+- Every overflow exit through >0A22 keeps R1 as it is; only CRI's out-of-range exit at >0A20 clears it first.
+- CR drops an operand 6 or more digits below the other, as AR and SR do, so a value with a zero fraction compares equal to a much smaller one (EQ), where the FPU's subtract gave L>.
+
+After the change, `fp99rom.py` (the ROM against the core's own instructions) gives 0 differences in 60,000 cases (seeds 24, 25, 31–38).

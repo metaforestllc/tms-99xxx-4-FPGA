@@ -342,7 +342,7 @@ Personality code 4 (decision 69): the TMS99105A instruction set and the TMS99110
 | 990 base set, set B (BIND DIVS MPYS LST LWP), LIMI, IDLE…LREX | as the 10A |
 | BLSK >00B0–>00BF, TMB TCMB TSMB >0C09–>0C0B | the /12's states |
 | AM >002A, SM >0029, SLAM >001D, SRAM >001C | the /12's states with a byte count of 4 |
-| AR CIR SR MR DR LR STR, CRI NEGR CRE CER | the /12's single-precision forms (§6.8); status per decision 70 below |
+| AR CIR SR MR DR LR STR, CRI NEGR CRE CER | single precision; the 99110A ROM's values and status bit for bit (decisions 70, 88), below |
 | XIT >0C0E, >0C0F | a no-op |
 | LDS >0780, LDD >07C0 | the 99000 form, below |
 | CR >0301, MM >0302 | two words; word 2 is Td D Ts S in bits 4–15, as AM's (bits 0–3 not checked, as the 99110A's ROM); below |
@@ -379,6 +379,17 @@ Personality code 4 (decision 69): the TMS99105A instruction set and the TMS99110
 | CIR CER | C set, OV reset |
 | CRI CRE | C and OV set when the value is out of range, else both reset |
 | LR STR NEGR | unchanged |
+
+**Floating-point values** (decision 88): the 99110A ROM's, bit for bit. AR SR MR DR CRI CRE LR STR NEGR CR go to `rtl/fpu99.v` (Claude's design), which follows `sim/fp99model.py`, Claude's step-for-step reading of the ROM; CIR and CER use `fpu.v`, whose results already were the ROM's; MM is the core's. Where the ROM differs from the 990/12 (`99110a-macrorom.md`):
+
+- AR SR CR: an operand 6 or more digits below the other is dropped; a 0 FPA (high word 0) returns the operand as it is, unnormalized; a 0 operand returns the FPA as it is; the guard digit is the last digit shifted out in alignment.
+- MR: the operands are not normalized first. DR: two 32/16 divides and a correction, then one or two digits right without normalizing.
+- Overflow and underflow leave what the ROM's registers hold at that point, and the status is computed from it.
+- CR: the status of the ROM's aligned difference (SA) − (DA), as above.
+- CRI writes R0 and R1 (the ROM's common exit); R1 is the low word of the ROM's shifted fraction, or 0 out of range.
+- L> A> EQ come from both result words: a word with a zero fraction but a sign or exponent is L>, not EQ.
+
+`fpu99` works a digit of shift or a bit of multiply or divide a clock, at most 154 clocks (an underflowing normalize). It is built with the FPU (`FPU` = 1).
 
 ### 6.10 99115A Macrostore (decision 77)
 
@@ -1666,3 +1677,9 @@ On the board (2026-12-17): `sw/board/protboard.asm` is `t_99prot` as a boot imag
 >7F40 bit 7 (MSV) adds the TIM99610's supervisor set at >9FE0–>9FFE (§8.7) and bit 8 (RST) makes mapping errors restartable under code 4 (§8.8); the BIOS sets both per entry with the other options. Files: `rtl/mapper.v`, `rtl/crusys.v`, `rtl/core.v`, `rtl/core12.vh`, `rtl/tms99k_top.v`, `tb/tb_core.v`, `tb/unit/tb_mapper.v`, `sw/rtl/t_99rst.asm`, `sw/rtl/t_99rst0.asm`, `bios/bios.asm`, `sim/bios_rtl.py`. `tb_mapper` checks the supervisor set: unmapped with MSV off, mapped with it on, vector fetches passed through, PROT's faults with status >0200, readback and writes kept apart from the fault registers. `t_99rst` (PROT on, a level-2 handler that maps the faulting page and returns with RTWP): a user `MOV *R1+,*R2+` to a write-protected page restarts at the MOV with R1 and R2 as before, then completes; a supervisor `LDS; MOV *R3+,R4` from a not-valid user page restarts at the LDS; a user fetch from a not-valid page restarts at the fetch address; with RST off the same MOV gives the 990 handling (PC past it, registers incremented, the MOV skipped); the supervisor set maps a supervisor read while MSV is on. BIOS scenario x99d enters options hex 11 (PROT and RST) and checks them in the list and in crusys. Mutations: with no restart, no undo log, the restart at the instruction instead of its LDS prefix, or no supervisor set, `t_99rst` fails. `t_99rst0` does the same with the 10A mapper (setting 0): a user `MOV *R1+,*R2+` past map file 1's limits restarts at the MOV with R1 and R2 as before, the handler raises the limit, and the rerun completes; without RST it fails.
 
 The MID development example (2026-12-17; `docs/mid-development.md`, `sw/board/middev.asm`, BIOS scenario `x99v`) runs a CRC-16 instruction as a level-2 routine under MID mode 0 and then, after LOAD, from Macrostore under MID mode 1, and checks RST and MSV behind the BIOS. All 21 checks pass in simulation and on the board (x12nf, 80 MHz, worst setup slack +0.470 ns; LOAD pressed by hand).
+
+### 17.47 The 99110A ROM's floating point, bit for bit (decision 88)
+
+2026-12-18. `sim/fp99rom.py` runs the 99110A's Macrostore ROM on the core (MID mode, the ROM loaded into Macrostore) and compares its results with the core's own instructions; `--model` compares `sim/fp99model.py` instead. The model gave 0 differences with the ROM in 66,000 cases. `rtl/fpu99.v` (new, §6.9) follows the model, and the core sends AR SR MR DR CRI CRE LR STR NEGR CR to it under code 4 (`fp_rom`, `fp_rop` in `core.v`; C and OV from it except for LR STR NEGR; CRI stores R0–R1; CR's status in `S_CR1` is fpu99's). Tests: `tb_fpu99` (27,000 vectors from `sim/fp99vec.py`, in `make unit`); `fp99rom.py` with the hardware path: 0 differences in 60,000 cases. `fpu99.v` is in the core's file lists (`sim/Makefile`, `board/cmoda7/build.tcl`, `tools/efx_synth.sh`). The case generator gained values with a zero fraction but a sign or exponent, and with a zero high word; they found the LR STR NEGR and CR status differences.
+
+The board build goes back to x12, with the FPU (decision 88); x12nf stays a build step.

@@ -11,7 +11,7 @@ E=${EFINITY_DIR:-$HOME/Public/efinity/2026.1}
 R=$(cd "$(dirname "$0")/.." && pwd)
 out=$(mkdir -p "$1" && cd "$1" && pwd)
 files=""
-for f in core.v alu.v jcond.v muldiv.v fpu.v mapper.v memsys.v sram16.v crusys.v \
+for f in core.v alu.v jcond.v muldiv.v fpu.v fpu99.v mapper.v memsys.v sram16.v crusys.v \
          intctl.v rtclock.v tms9902.v eia.v console.v irqroute.v spiflash.v con_uart.v \
          disk.v sdspi.v sdbus.v tms99k_top.v; do files="$files --v $R/rtl/$f"; done
 # efx_map takes each parameter name and value as separate --top-params options

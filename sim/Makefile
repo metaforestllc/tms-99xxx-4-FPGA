@@ -32,10 +32,11 @@ VVP      := vvp -n
 VERILATOR := verilator --lint-only -Wall -I$(RTL)
 
 # Unit test -> RTL files it needs.
-UNITS        := tb_alu tb_muldiv tb_fpu tb_mapper tb_sram16 tb_con_uart tb_sdspi tb_sdbus tb_disk tb_memsys tb_spiflash
+UNITS        := tb_alu tb_muldiv tb_fpu tb_fpu99 tb_mapper tb_sram16 tb_con_uart tb_sdspi tb_sdbus tb_disk tb_memsys tb_spiflash
 tb_alu_SRC    := $(RTL)/alu.v $(RTL)/jcond.v
 tb_muldiv_SRC := $(RTL)/muldiv.v
 tb_fpu_SRC    := $(RTL)/fpu.v
+tb_fpu99_SRC  := $(RTL)/fpu99.v
 tb_mapper_SRC := $(RTL)/mapper.v
 tb_sram16_SRC := $(RTL)/sram16.v ../tb/models/sram8.v
 tb_con_uart_SRC := $(RTL)/con_uart.v
@@ -46,9 +47,9 @@ tb_memsys_SRC := $(RTL)/memsys.v $(RTL)/sram16.v ../tb/models/sram8.v
 tb_spiflash_SRC := $(RTL)/spiflash.v ../tb/models/spiflash_mx.v
 
 # RTL modules linted on their own (top = file name), and the core with its submodules.
-LINT_MODULES := alu jcond muldiv fpu mapper sram16 crusys intctl rtclock tms9902 eia irqroute con_uart disk sdspi sdbus spiflash
+LINT_MODULES := alu jcond muldiv fpu fpu99 mapper sram16 crusys intctl rtclock tms9902 eia irqroute con_uart disk sdspi sdbus spiflash
 MEM_RTL      := $(RTL)/memsys.v $(RTL)/sram16.v
-CORE_RTL     := $(RTL)/core.v $(RTL)/alu.v $(RTL)/jcond.v $(RTL)/muldiv.v $(RTL)/fpu.v
+CORE_RTL     := $(RTL)/core.v $(RTL)/alu.v $(RTL)/jcond.v $(RTL)/muldiv.v $(RTL)/fpu.v $(RTL)/fpu99.v
 TOP_RTL      := $(RTL)/tms99k_top.v $(CORE_RTL) $(RTL)/mapper.v $(MEM_RTL) $(RTL)/crusys.v \
                 $(RTL)/intctl.v $(RTL)/rtclock.v $(RTL)/tms9902.v $(RTL)/eia.v $(RTL)/console.v \
                 $(RTL)/irqroute.v $(RTL)/spiflash.v $(RTL)/con_uart.v \
@@ -84,6 +85,11 @@ $(BUILD)/fpvec: fpvec.c $(SIM990_SRC)/ibmfloat.c | $(BUILD)
 $(BUILD)/fpu_vec.txt: $(BUILD)/fpvec
 	$< 4000 > $@
 $(BUILD)/tb_fpu.vvp: $(BUILD)/fpu_vec.txt
+
+# fpu99 vectors from the model of the 99110A ROM (decision 88).
+$(BUILD)/fpu99_vec.txt: fp99vec.py fp99model.py | $(BUILD)
+	python3 fp99vec.py 3000 > $@
+$(BUILD)/tb_fpu99.vvp: $(BUILD)/fpu99_vec.txt
 
 lint:
 	@for m in $(LINT_MODULES); do \
