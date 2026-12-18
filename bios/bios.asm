@@ -48,7 +48,8 @@
 *         only); map: >8000 + the 13-bit setup register
 *         value, or 0 for the personality's default map
 *   12-13 bytes 24-27: each entry's 99115A setup value for CRU >7F40
-*         (decision 73: bit 0 MID mode, bits 1-2 mapper; 0 = defaults),
+*         (decision 73: bit 0 MID mode, bits 1-2 mapper; decision 83: bits
+*         4-6 mapper 1 options; bit 3 kept 0; 0 = defaults),
 *         applied under personality 4 only; records saved before these
 *         bytes existed hold 0 there
 *   14-20 0    21  CRC-16/CCITT (>1021, initial >FFFF) of bytes 0-41
@@ -235,20 +236,33 @@ ED4	CB	*R9,@KC4		a 99115A entry: MID mode and mapper
 	JH	ED5
 	MOVB	*R7,R3
 	SRL	R3,8
-	ANDI	R3,6
+	ANDI	R3,>0076		keep the mapper and its options
 	SOC	R0,R3
 	SWPB	R3
 	MOVB	R3,*R7
 ED5	LI	R1,MEMAPR
 	BL	@PUTS
 	BL	@GETDIG
-	JNE	ED6
+	JNE	ED5A
 	CI	R0,3
-	JH	ED6
+	JH	ED5A
 	SLA	R0,1
 	MOVB	*R7,R3
 	SRL	R3,8
-	ANDI	R3,1
+	ANDI	R3,>0071		keep the MID mode and the options
+	SOC	R0,R3
+	SWPB	R3
+	MOVB	R3,*R7
+ED5A	LI	R1,MEOPT		mapper 1's options (decision 83)
+	BL	@PUTS
+	BL	@GETDIG
+	JNE	ED6
+	CI	R0,7
+	JH	ED6
+	SLA	R0,4
+	MOVB	*R7,R3
+	SRL	R3,8
+	ANDI	R3,>0007		keep the MID mode and the mapper
 	SOC	R0,R3
 	SWPB	R3
 	MOVB	R3,*R7
@@ -313,8 +327,9 @@ BT4A	EQU	$
 	LI	R12,METAF
 	LDCR	R0,3
 	MOVB	@SET+23(R8),R0		99115A setup value (R8 = entry number)
+	ANDI	R0,>7700		bits 0-2 and 4-6; bit 3, the lock, as 0
 	LI	R12,S99R
-	LDCR	R0,3
+	LDCR	R0,7			the options act at once (decision 83)
 	MOV	@2(R9),R0
 	JEQ	BT5
 	LI	R12,SETUPR
@@ -713,6 +728,15 @@ SH3	CB	*R9,@KC4		99115A: the setup value, if not 0
 	BL	@PUTS
 	MOV	R7,R0
 	SRL	R0,1
+	ANDI	R0,3
+	BL	@PDIG
+	MOV	R7,R0			mapper options, if not 0
+	SRL	R0,4
+	JEQ	SH4
+	LI	R1,MSOPT
+	BL	@PUTS
+	MOV	R7,R0
+	SRL	R0,4
 	BL	@PDIG
 SH4	BL	@CRLF
 	AI	R9,4
@@ -1099,6 +1123,10 @@ MEMAPR	TEXT	'Mapper (0 10A, 1 99000-style, 2 none; CR keeps): '
 MSMID	TEXT	', MID '
 	BYTE	0
 MSMAP	TEXT	', mapper '
+	BYTE	0
+MEOPT	TEXT	'Mapper 1 options (0-7: 1 protect, 2 I/D, 4 LDS/LDD to I; CR keeps): '
+	BYTE	0
+MSOPT	TEXT	', options '
 	BYTE	0
 MBOOT	TEXT	'Boot '
 	BYTE	0

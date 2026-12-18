@@ -598,7 +598,7 @@ module tb_core #(
         $display("tb_core: %0d instructions, %0d cycles, %s, PC=%04X WP=%04X ST=%04X lights=%04X err=%04X",
                  insts, cycles, stopped == 4 ? "SCRSTALL" : stopped == 3 ? "SCRIPT" : stopped == 2 ? "STOPSTR" : stopped ? "STOPPC" : (cycles >= maxcycles) ? "TIMEOUT" : "IDLE",
                  u_core.pc, u_core.wp, u_core.st, lights, errbits);
-        $display("tb_core: personality %0d, 99115A setup %0d", pers, u_cru.a_s2);
+        $display("tb_core: personality %0d, 99115A setup %0d, options %0d", pers, u_cru.a_s2, u_cru.xm);
         $display("tb_core: speed: %0d cycles in IDLE, %0d with a memory request open, %0d memory accesses, %0d workspace reads, %0d from the cache",
                  idlecyc, reqcyc, nacc, nwsr, nwsh);
         if (conin_n > 0 || ncon_out > 0)
