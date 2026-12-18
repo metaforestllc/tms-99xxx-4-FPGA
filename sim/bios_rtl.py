@@ -17,7 +17,8 @@ WP >0080) and is checked there:
   x99       entry 1 made a 99115A entry from the boot ROM with MID mode 0
             and no mapper (decisions 73, 74): the list shows it; the BIOS
             copies boot10a to RAM >FC00, and the restart applies code 4 and
-            setup value 4 (CPU ID none: error register 0) and enters it there
+            setup value 4 (CPU ID >0003 in the error register, decision 82)
+            and enters it there
   x99d      a 99115A entry from the SD card: the boot image of
             sw/board/hello99.asm in sectors 0-1 of the disk; the BIOS loads
             it by DMA and the image prints its line (decision 74)
@@ -31,7 +32,7 @@ WP >0080) and is checked there:
   x99p      a 99115A entry from a block volume with mapper 1 (decision 81): the
             boot image of sw/board/p610board.asm loads and reads the TIM99610's
             registers and maps through them, as on the board (error register
-            >4000: PRIVOP from its own user-mode LIMI)
+            >4003: PRIVOP from its own user-mode LIMI)
   x99n      a 99115A entry from an SD card with no boot image: refused,
             nothing else to boot
 Scenarios that don't reach boot10a give their own end (stop kind, PC, WP;
@@ -121,37 +122,37 @@ SCEN = {
               "Mapper (0 10A, 1 99000-style, 2 none; CR keeps): 2",
               " 1: 99115A   from boot ROM, MID 0, mapper 2",
               "Boot 1: 99115A   from the boot ROM"],
-        err="0000", s99=(4, 4)),
+        err="0003", s99=(4, 4)),
     "x99d": dict(
         conin=b" 141\r00B", flash=None, disk="hello99",
         want=[" 1: 99115A   from SD card", "Boot 1: 99115A   from the SD card",
               "Hello from the 99115A boot image"],
-        err="0000", s99=(4, 0), end=("IDLE", None, "3000")),
+        err="0003", s99=(4, 0), end=("IDLE", None, "3000")),
     "x99f": dict(
         conin=b" 142\r01B", flash=None, flashimg=True,
         want=[" 1: 99115A   from flash image, MID 0, mapper 1", "Boot 1: 99115A   from the flash image",
               "Hello from the 99115A boot image"],
-        err="0000", s99=(4, 2), end=("IDLE", None, "3000")),
+        err="0003", s99=(4, 2), end=("IDLE", None, "3000")),
     "x99m": dict(
         conin=b" 141\r10B", flash=None, disk="hello99ms", image="hello99ms",
         want=[" 1: 99115A   from SD card, MID 1", "Boot 1: 99115A   from the SD card",
               "Macrostore OK"],
-        err="0000", s99=(4, 1), end=("IDLE", None, "3000")),
+        err="0003", s99=(4, 1), end=("IDLE", None, "3000")),
     "x99mf": dict(
         conin=b" 142\r10B", flash=None, flashimg=True, image="hello99ms",
         want=[" 1: 99115A   from flash image, MID 1", "Boot 1: 99115A   from the flash image",
               "Macrostore OK"],
-        err="0000", s99=(4, 1), end=("IDLE", None, "3000")),
+        err="0003", s99=(4, 1), end=("IDLE", None, "3000")),
     "x99b": dict(
         conin=b" 141\r10B", flash=None, disk="hello99ms", image="hello99ms", model="BLK",
         want=[" 1: 99115A   from SD card, MID 1", "Boot 1: 99115A   from the SD card",
               "Macrostore OK"],
-        err="0000", s99=(4, 1), end=("IDLE", None, "3000")),
+        err="0003", s99=(4, 1), end=("IDLE", None, "3000")),
     "x99p": dict(
         conin=b" 141\r01B", flash=None, disk="p610board", image="p610board", model="BLK",
         want=[" 1: 99115A   from SD card, MID 0, mapper 1", "Boot 1: 99115A   from the SD card",
               "TIM99610: 0000 0013 0013 1111 CAFE 2222 CAFE 8182 5555 OK"],
-        err="4000", s99=(4, 2), end=("IDLE", None, "2E20")),
+        err="4003", s99=(4, 2), end=("IDLE", None, "2E20")),
     "x99n": dict(
         conin=b" 141\r00B", flash=None, disk="plain", stopstr="Nothing to boot",
         want=["Boot 1: 99115A   from the SD card", "   no boot image", "Nothing to boot"],

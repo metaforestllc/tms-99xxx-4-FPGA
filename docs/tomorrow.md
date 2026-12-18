@@ -4,7 +4,7 @@ Things parked on purpose, to pick up when they start to matter. Newest at the bo
 
 ## Deferred until the core is well along
 
-- **99115A personality ID code** (parked 2026-12-13; renamed by decision 69). The 99105A is the other processor we mimic, at least as far as software sees. We don't know of an ID code for it: none is recorded in our docs, and as far as Claude knows the 99000 parts have no CPU ID register (the 990's CPU ID is in bits 0–1 of the error register at >1FC0, a CPU-board feature). Software usually tells a 99105A from a 99110A by trying a 99110A-only instruction.
+- **99115A personality ID code** (parked 2026-12-13; renamed by decision 69). **Resolved 2026-12-17 by decision 82: >0003.** The 99105A is the other processor we mimic, at least as far as software sees. We don't know of an ID code for it: none is recorded in our docs, and as far as Claude knows the 99000 parts have no CPU ID register (the 990's CPU ID is in bits 0–1 of the error register at >1FC0, a CPU-board feature). Software usually tells a 99105A from a 99110A by trying a 99110A-only instruction.
   - Check in the TMS99105A data manual: what bits 0–3 of >1FC0 read in a 99105A system, and whether bits 2–3 are ever set there (the core ID signature >000C, decision 51, assumes not).
   - If the manual gives no ID, choose the code the 99115A personality (decision 69) shows in >1FC0 bits 0–1, distinct from the 990's 00 (/10), 10 (/10A) and 01 (/12), with decision 51's numbering. Our core ID (>7FC0) and metaregister (>7FE0) already let software tell personalities apart; a real 99105A has neither.
   - Affects: spec §10.1, `compatibility-modes.md` conflict 6, and the 99115A preset of the metaregister.
@@ -102,7 +102,7 @@ Things parked on purpose, to pick up when they start to matter. Newest at the bo
   - `tms99k_top` accepts only code 0 (`PERS_OK` = >01) in the normal build. The board's x12 step accepts codes 0, 1, 2 and 4 (`PERS_OK` = >17, `ISA12` = 1) and runs V6 990/12 and V6 990/10 (spec §17.24, §17.25).
 
 - **99115A personality, open points** (2026-12-16, from §14 step 12; Claude's notes; spec §6.9).
-  - Macrostore is built (decision 77, spec §6.10). Loading at boot: decision 78. Still open: a lock bit until hard reset, writes to R3 changing the long-distance flags, and the debug empty-cycle flag.
+  - Macrostore is built (decision 77, spec §6.10). Loading at boot: decision 78. The lock bit is decision 82 (>7F40 bit 3). Still open: writes to R3 changing the long-distance flags, and the debug empty-cycle flag.
   - The setup fields of decision 73 are built (spec §6.9, §10.4): mapper "none" works; the 99000-style mapper is a TIM99610 (decision 81, spec §8.7). The BIOS sets them per boot entry (spec §17.31). The 99000-style mapper needs a design: TI's was an external 74LS610/612 on PSEL and the top address bits, with its registers wherever the board put them. Built as a faithful TIM99610 (decision 81); later modes for protection and instruction/data separation are noted in `docs/mapper99.md` section 6.
 
 - **First BIOS, open points** (parked 2026-12-15, from §14 step 10; Claude's notes; spec §10.8, `bios/README.md`).

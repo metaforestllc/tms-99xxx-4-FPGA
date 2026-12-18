@@ -10,7 +10,8 @@
 //   >0FD0->0FDF  map control, CRU >1FA0 (§8.4): bit 3 map enable
 //                (read/write, held in the mapper), bit 4 SBO clears the
 //                mapping error (error bit 11)
-//   >0FE0->0FEF  error register, CRU >1FC0 (§10.1): bit 1 the 10A CPU ID;
+//   >0FE0->0FEF  error register, CRU >1FC0 (§10.1): bits 0-3 the CPU ID
+//                (>0002 10A, >0001 /12, >0003 99115A, decision 82);
 //                bits 4-15 set by the error pulses; a written bit takes the
 //                written value (SBZ clears, SBO sets, as sim990)
 //   >0FF0->0FFF  front panel, CRU >1FE0 (§10.3): writes latch the lights;
@@ -28,7 +29,9 @@
 //   >3FA0->3FA2  99115A setup fields, CRU >7F40 (§6.9, decision 73): bit 0
 //                MID mode, bits 1-2 mapper (0 10A, 1 99000-style, 2 none);
 //                a write sets the pending value, a restart applies it;
-//                reads the pending value; s99_map is the active mapper
+//                reads the pending value; bit 3 the Macrostore lock (decision
+//                82): a 1 sets it at once, only a hard reset clears it, and
+//                load-port writes are dropped while it is set; s99_map is the active mapper
 //                field under code 4 and 0 under any other code
 //   >3FD0->3FDF  setup register, CRU >7FA0 (§10.4): the pending device map
 //                (bits 0-12, read/write) and the pending personality code
@@ -182,6 +185,10 @@ module crusys #(
     reg [2:0]  a_s2;
     /* verilator lint_on UNUSEDSIGNAL */
     reg [2:0]  p_s2;
+    // Macrostore lock (decision 82): >7F40 bit 3, set by a write of 1, takes
+    // effect at once, cleared only by a hard reset; load-port writes are
+    // dropped while it is set
+    reg        ms_lock;
     assign ovl = a_ovl;
 
     function [12:0] defmap;                 // {model, disk, console, clock}
@@ -198,7 +205,7 @@ module crusys #(
         case (a_code)
             3'd0:    cpuid = 4'b0010;
             3'd1:    cpuid = 4'b0001;
-            // 3'd4, the 99115A: none (the 99000 has no CPU ID; spec §6.9)
+            3'd4:    cpuid = 4'b0011;   // 99115A (decision 82; the 99000 has none)
             default: cpuid = 4'b0000;
         endcase
     end
@@ -253,11 +260,11 @@ module crusys #(
         input [15:0] m;
         input [15:0] su;
         input [1:0]  bc;
-        input [2:0]  s2;
+        input [3:0]  s2;
         input [15:0] la;
         begin
             case (a[14:4])
-                A_SET2[14:4]: rbit = (a[3:2] == 2'd0 && a[1:0] != 2'd3) ? s2[a[1:0]] : 1'b0;
+                A_SET2[14:4]: rbit = (a[3:2] == 2'd0) ? s2[a[1:0]] : 1'b0;
                 A_MSA[14:4]:  rbit = MS_EN && la[a[3:0]];
                 A_BOOT[14:4]: rbit = (a[3:1] == 3'd0) ? bc[a[0]] : 1'b0;
                 A_SET[14:4]:  rbit = su[a[3:0]];
@@ -274,7 +281,7 @@ module crusys #(
     genvar g;
     generate
         for (g = 0; g < 16; g = g + 1) begin : rd
-            assign ifield[g] = rbit(c_addr + g, errbits, map_en, meta, setup, {p_ovl, a_ovl}, p_s2, lp_a);
+            assign ifield[g] = rbit(c_addr + g, errbits, map_en, meta, setup, {p_ovl, a_ovl}, {ms_lock, p_s2}, lp_a);
         end
     endgenerate
 
@@ -317,6 +324,7 @@ module crusys #(
             p_ovl        <= ovl_init;
             a_s2         <= 3'd0;
             p_s2         <= 3'd0;
+            ms_lock      <= 1'b0;
             wa           <= 15'd0;
             wd           <= 16'h0000;
             wn           <= 5'd0;
@@ -342,7 +350,7 @@ module crusys #(
                         state    <= (!c_we || c_cnt == 5'd16) ? C_DSK : C_ACK;
                     end else if (MS_EN && c_addr[14:4] == A_MSD[14:4]) begin
                         // the load port's data register: one word
-                        lp_we   <= c_we && (c_cnt == 5'd16 || c_cnt == 5'd0);
+                        lp_we   <= c_we && !ms_lock && (c_cnt == 5'd16 || c_cnt == 5'd0);
                         dq_byte <= c_cnt != 5'd16 && c_cnt != 5'd0;
                         c_rdata <= 16'h0000;
                         w_touch <= 1'b0;
@@ -391,7 +399,10 @@ module crusys #(
                         A_BOOT[14:4]:
                             if (wa[3:0] == 4'd0) p_ovl <= wd[0];
                         A_SET2[14:4]:
-                            if (wa[3:2] == 2'd0 && wa[1:0] != 2'd3) p_s2[wa[1:0]] <= wd[0];
+                            if (wa[3:2] == 2'd0) begin
+                                if (wa[1:0] != 2'd3) p_s2[wa[1:0]] <= wd[0];
+                                else if (MS_EN && wd[0]) ms_lock <= 1'b1;
+                            end
                         A_MSA[14:4]:
                             lp_a[wa[3:0]] <= wd[0];
                         A_XI[14:4]:

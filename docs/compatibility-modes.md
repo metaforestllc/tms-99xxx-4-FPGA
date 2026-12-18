@@ -80,7 +80,7 @@ Notes:
 | 4 | Privileged-instruction violation | 990 manuals: privileged instruction not executed, PRIVOP set at fetch, level-2 trap. sim990 3.6.0 detail (not confirmed on hardware): non-CRU privileged instructions stop after the opcode word (no operand fetch, no autoincrement, saved PC = word after the opcode); CRU instructions fetch operands; PRIVOP always set, interrupt only if mask ≥ 2 and not raised later | Operand fetches complete; I/O writes suppressed; PRIVOP always set; trap when mask ≥ 2, or later when the mask is raised; saved PC = next instruction (decision 11) | 99000 (decision 11); 990 variant only if software needs it |
 | 4a | User-mode CRU input at ≥ >1C00 | TB and STCR are both violations; the input is suppressed (sim990 3.6.0: TB leaves EQ alone, STCR stores 0) | **TB is not privileged.** STCR is a violation "after execution of the instruction" (§10.5.7): the input completes and is stored, then PRIVOP and the trap follow | **Metaregister bit (decision 15).** The bit decides TB, and whether STCR's input is suppressed or completed. Proposed: set by the 990 presets, clear by the 99105A/99110A presets |
 | 5 | User-mode RTWP | Loads ST0–6, 10 (sim990 3.6.0 agrees) | Loads ST0–5, 10; clears ST6 | 99000 |
-| 6 | CPU ID in >1FC0 bits 0–1 | 00 = /10, 10 = /10A, 01 = /12 (sim990 reads back >0000 / >0002 / >0001 in the low bits) | — | Reflects selected personality; 10A at hard reset |
+| 6 | CPU ID in >1FC0 bits 0–1 | 00 = /10, 10 = /10A, 01 = /12 (sim990 reads back >0000 / >0002 / >0001 in the low bits) | none in the DM; the 99115A reads 11, >0003 (decision 82) | Reflects selected personality; 10A at hard reset |
 | 7 | 990/10A quirk: BLWP after LDS maps source via map 2 | 10A only | — | Off (follow /10 and /12), even in the 10A personality |
 | 8 | Macrostore vs WCS on XOP with ST11 = 1 | 990/12: WCS microcode; 990/10A: Macrostore (no XOP routines) | Macrostore | Macrostore |
 | 9 | CRU address width seen by external devices | /10, /12: 12 bits (wraps above >1FFE). /10A: 15 bits on board, 12 bits off board | 15 bits serial + 15 bits parallel, all external | Per personality; the core control block (>7F00–>7FFE) is never wrapped (decision 23) |
@@ -196,7 +196,7 @@ The reason for the wait: the code that writes the field is usually the boot ROM 
 **Reading it.**
 - An STCR of the metaregister field reads the **active** code. This is the ID of decision 63.
 - The setup register reads the **pending** code and device map. With nothing written since the last restart, pending equals active.
-- Legacy 990 software sees its machine's CPU ID in the error register at >1FC0: >0000 for /10, >0002 for /10A, >0001 for /12 (the values sim990 gives). It follows the active code. The 99000 parts have no CPU ID register.
+- Legacy 990 software sees its machine's CPU ID in the error register at >1FC0: >0000 for /10, >0002 for /10A, >0001 for /12 (the values sim990 gives). It follows the active code. The 99000 parts have no CPU ID register; the 99115A reads >0003 (decision 82).
 - Whether the core ID word at >7FC0 should also carry the active code is open.
 
 **An unbuilt or reserved code is refused:** the write leaves the pending code and map unchanged. Software tests for a personality by writing its code and reading the setup register. Which codes a build accepts is a Verilog parameter (decision 35 decides a build's contents).
@@ -223,7 +223,7 @@ The reason for the wait: the code that writes the field is usually the boot ROM 
 | Console | TMS9902, CRU >1700, level 8 | TTY/EIA, CRU >0000, level 6 | TTY/EIA, >0000, level 6 | open |
 | Disk | TILINE disk at >F800, level 13 | same | same | open: no TPCS window (decision 30) |
 | Line clock | level 5 | level 5 | level 5 | open |
-| CPU ID at >1FC0 | >0002 | >0001 | >0000 | none |
+| CPU ID at >1FC0 | >0002 | >0001 | >0000 | >0003 (decision 82) |
 
 Notes:
 - **Console for the /12 and /10.** Those machines had no on-board 9902. Their console was the TTY/EIA card at CRU >0000, level 6. V6's /12 build (`TI990_12-TTYEIA.cfg`), DX10 and DNOS all use it there. `other-os-support.md` gives the interface's CRU bits. A BIOS boot entry can still put a /12 console on the 9902 by editing the pending map.
