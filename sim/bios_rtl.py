@@ -28,6 +28,10 @@ WP >0080) and is checked there:
             through the load port (decision 78); its MID opcode runs there
   x99mf     the same image from the configuration flash
   x99b      x99m from a block volume (decision 80): the image from block 0 on
+  x99p      a 99115A entry from a block volume with mapper 1 (decision 81): the
+            boot image of sw/board/p610board.asm loads and reads the TIM99610's
+            registers and maps through them, as on the board (error register
+            >4000: PRIVOP from its own user-mode LIMI)
   x99n      a 99115A entry from an SD card with no boot image: refused,
             nothing else to boot
 Scenarios that don't reach boot10a give their own end (stop kind, PC, WP;
@@ -61,7 +65,7 @@ def build():
     # the 99115A boot images: assembled, then made by tools/bootimg.py (the
     # header's length in words, plus the Macrostore section's, checked as the
     # BIOS checks them)
-    for name in ("hello99", "hello99ms"):
+    for name in ("hello99", "hello99ms", "p610board"):
         src = os.path.join(REPO, "sw", "board", name + ".asm")
         obj = os.path.join(OUT, name + ".obj")
         subprocess.run([ASM990, "-m", "12", "-l", os.path.join(OUT, name + ".lst"), "-o", obj, src],
@@ -143,6 +147,11 @@ SCEN = {
         want=[" 1: 99115A   from SD card, MID 1", "Boot 1: 99115A   from the SD card",
               "Macrostore OK"],
         err="0000", s99=(4, 1), end=("IDLE", None, "3000")),
+    "x99p": dict(
+        conin=b" 141\r01B", flash=None, disk="p610board", image="p610board", model="BLK",
+        want=[" 1: 99115A   from SD card, MID 0, mapper 1", "Boot 1: 99115A   from the SD card",
+              "TIM99610: 0000 0013 0013 1111 CAFE 2222 CAFE 8182 5555 OK"],
+        err="4000", s99=(4, 2), end=("IDLE", None, "2E20")),
     "x99n": dict(
         conin=b" 141\r00B", flash=None, disk="plain", stopstr="Nothing to boot",
         want=["Boot 1: 99115A   from the SD card", "   no boot image", "Nothing to boot"],
@@ -220,7 +229,7 @@ def main():
     sim = os.path.join(HERE, "build", "vl", "tb_core") if vl else os.path.join(HERE, "build", "tb_core.vvp")
     build()
     with ThreadPoolExecutor(7) as ex:
-        res = list(ex.map(lambda n: run(n, sim), ["defaults", "setup", "page", "x99", "x99d", "x99f", "x99m", "x99mf", "x99b", "x99n"]))
+        res = list(ex.map(lambda n: run(n, sim), ["defaults", "setup", "page", "x99", "x99d", "x99f", "x99m", "x99mf", "x99b", "x99p", "x99n"]))
     res.append(run("saved", sim))                  # needs setup's flash
     fails = 0
     for name, bad in res:

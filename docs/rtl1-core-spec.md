@@ -1626,3 +1626,5 @@ The disk controller's block mode for 99115A disks, as §11.2 describes it: a vol
 ### 17.42 The TIM99610 mapper (decision 81)
 
 Mapper setting 1 under code 4 is now a faithful TIM99610 (§8.7; `docs/mapper99.md`): 16 page registers on the CRU at >9F80–>9F9E, mapping only when PSEL is low, pass-through otherwise, no protection, no instruction/data split. Files: `rtl/mapper.v`, `rtl/core.v`, `rtl/tms99k_top.v`, `tb/tb_core.v`, `tb/unit/tb_mapper.v`, `sw/rtl/t_99p610.asm`. Later modes for protection and instruction/data separation are noted in `mapper99.md` section 6.
+
+On the board (2026-12-17): `sw/board/p610board.asm` is `t_99p610` as a boot image that prints its results; booted from a block volume with a 99115A entry, mapper 1, on the x12nf 80 MHz build (slack +0.600 ns), it printed `TIM99610: 0000 0013 0013 1111 CAFE 2222 CAFE 8182 5555 OK`. The same image runs in `sim/bios_rtl.py` as scenario `x99p`.
