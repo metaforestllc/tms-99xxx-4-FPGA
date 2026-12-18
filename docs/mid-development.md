@@ -90,14 +90,11 @@ OK
 
 (These are excerpts; the scenario checks every line.)
 
-Board run: not done yet. It needs:
-
-- an x12nf bitstream with the decision 85 RTL;
-- the image on an SD card;
-- a press of LOAD at the prompt.
+On the board (2026-12-17): x12nf at 80 MHz (worst setup slack +0.470 ns), loaded over JTAG, the image on an SD card in a block volume, booted from a BIOS entry with code 4, MID 0, mapper 1 and options 0, and LOAD pressed at the prompt. All 21 checks printed `ok`, then `OK`, the same values as in simulation.
 
 ## Limits found on the way
 
 - **LREX doesn't restart a 99115A** (above). The first draft of the program used LREX, and pass 2 ran under MID mode 0 without any error. The second `CRC16` simply went through the level-2 handler again. The program now counts the level-2 entries, so that case fails.
 - **A mapping fault inside Macrostore** does not trap, and is not restartable: the core takes no traps at an instruction boundary inside Macrostore (spec §8.8). A MID routine that touches the caller's memory therefore has to be given addresses that are mapped. In this program the user's buffer page is valid.
+- **The BIOS options act at once and stay on** (decision 83, 85). A first board try booted the entry with options >0B because a stray key reached the options prompt. With I/D separation on and the I set never loaded, the user program's fetches went astray and took an ILLOP trap. A program that depends on the options should set all of them itself.
 - **Macrostore load port:** `LDCR` with a count of 0 moves 16 bits and doesn't step R12. Every word goes to >7F20, and the address auto-increments.
