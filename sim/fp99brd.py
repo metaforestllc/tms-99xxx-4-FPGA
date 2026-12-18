@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""fp99brd.py - the case table for sw/board/fp99brd.asm, a report of where the
-99115A's floating point differs from the 99110A ROM (decision 89): writes sw/board/fp99brd.inc with the 99110A's Macrostore ROM
+"""fp99brd.py - the case table for sw/board/fp99brd.asm, the board check of
+decision 88: writes sw/board/fp99brd.inc with the 99110A's Macrostore ROM
 (docs/macrorom.bin, 512 words) and N cases from fp99rom.py's generator.
 
 Usage: fp99brd.py [N] [seed]      (default 1200 cases, seed 1)

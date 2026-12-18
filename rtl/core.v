@@ -459,16 +459,31 @@ module core #(
     wire [63:0]  fp_b = fp_cr  ? {mba[127:96], 32'h0} :
                         !fp_f6 ? {mbb[127:96], 32'h0} :
                         fp_cir ? {{16{mba[127]}}, mba[127:112], 32'h0} : mba[127:64];
+    // The 99115A's AR SR MR DR CRI CRE: the 99110A ROM's arithmetic, bit
+    // for bit (fpu.v with rom = 1, decisions 88, 90), and LR STR NEGR, whose status the
+    // ROM takes from both words, and CR. Its C and OV replace the status's
+    // (not for LR STR NEGR), and CRI writes R1 as well as R0.
+    wire         fp_rom = x99_on && (fp_cr || (!fp_dbl &&
+                          (fp_f6 ? (ir[8:6] != 3'd2) : (ir[2:1] != 2'd3))));
+    wire [2:0]   fp_rop3 = fp_f6 ? ((ir[8:6] == 3'd6 || ir[8:6] == 3'd7) ? 3'd6 :
+                                   {1'b0, ir[8:7] == 2'b10, ir[8:6] == 3'd3 || ir[8:6] == 3'd5})
+                                : ir[1] ? 3'd7 : {2'b10, ir[2]};
+                                // AR SR MR DR, LR STR; CRI CRE, NEGR
+    wire [3:0]   fp_rop = fp_cr ? 4'd8 : {1'b0, fp_rop3};
     wire         fp_done, fp_lgt, fp_agt, fp_eq, fp_c, fp_ov;
     wire [63:0]  fp_r;
     generate
         if (ISA12 != 0 && FPU != 0) begin : g_fpu
-            fpu u_fp (.clk(clk), .rst(rst), .start(fp_start), .op(fp_op), .dbl(fp_dbl),
-                      .a(mbb[127:64]), .b(fp_b), .done(fp_done), .r(fp_r),
+            // ROM path: CR's source is a, its destination b; STR's b is the FPA
+            wire [63:0] fa_in = fp_cr ? {mba[127:96], 32'h0} : mbb[127:64];
+            wire [63:0] fb_in = fp_cr ? {mbb[127:96], 32'h0} :
+                                (fp_rom && fp_str) ? {mbb[127:96], 32'h0} : fp_b;
+            fpu u_fp (.clk(clk), .rst(rst), .start(fp_start), .op(fp_rom ? fp_rop : fp_op),
+                      .rom(fp_rom), .dbl(fp_dbl), .a(fa_in), .b(fb_in), .done(fp_done), .r(fp_r),
                       .lgt(fp_lgt), .agt(fp_agt), .eq(fp_eq), .c(fp_c), .ov(fp_ov));
         end else begin : g_nofpu
             /* verilator lint_off UNUSEDSIGNAL */
-            wire fp_unused = &{1'b0, fp_start, fp_op, fp_b};   // no floating point
+            wire fp_unused = &{1'b0, fp_start, fp_op, fp_b, fp_rom, fp_rop};   // no floating point
             /* verilator lint_on UNUSEDSIGNAL */
             assign fp_done = 1'b0;
             assign fp_r    = 64'd0;

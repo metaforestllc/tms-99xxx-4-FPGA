@@ -42,9 +42,9 @@ WP >0080) and is checked there:
             MID mode 0, loaded into Macrostore, LREX, the same words from
             Macrostore under MID mode 1 after LOAD (+nmi_at); then the
             decision 85 options
-  x99fp     sw/board/fp99brd.asm: the floating point against the 99110A
-            ROM, natively and through the ROM in Macrostore (MID mode 1),
-            1200 cases (sim/fp99brd.py); 219 differ (decision 89)
+  x99fp     sw/board/fp99brd.asm, the board check of decision 88: the
+            floating point against the 99110A ROM, natively and through the
+            ROM in Macrostore (MID mode 1), 1200 cases (sim/fp99brd.py)
   x99n      a 99115A entry from an SD card with no boot image: refused,
             nothing else to boot
 Scenarios that don't reach boot10a give their own end (stop kind, PC, WP;
@@ -180,7 +180,7 @@ SCEN = {
     "x99fp": dict(
         conin=b" 141\r12\rB", flash=None, disk="fp99brd", image="fp99brd", model="BLK",
         want=[" 1: 99115A   from SD card, MID 1, mapper 2", "Boot 1: 99115A   from the SD card",
-              "Floating point against the 99110A ROM", "cases 04B0  differ 00DB", "OK"],
+              "Floating point against the 99110A ROM", "cases 04B0  differ 0000", "OK"],
         err="0003", s99=(4, 5), end=("IDLE", None, "0300")),
     "x99n": dict(
         conin=b" 141\r00\rB", flash=None, disk="plain", stopstr="Nothing to boot",

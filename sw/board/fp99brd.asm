@@ -1,20 +1,17 @@
 	IDT	'FP99BRD'
 *
-* fp99brd.asm - the 99115A's floating point (fpu.v, the 990/12's
-* arithmetic, decision 89) against the 99110A's own Macrostore ROM, on
-* the board: a report of where the two differ. A 99115A
+* fp99brd.asm - the board check of decision 88: the 99115A's floating
+* point against the 99110A's own Macrostore ROM, on the board. A 99115A
 * boot image for an entry with MID mode 1 and mapper 2 (none).
 *
 * It loads the ROM (docs/macrorom.bin, carried in the image) into
 * Macrostore >0800->0BFF through the load port, a shim at >1100 and entry
 * word >0804 (MID opcodes >02xx) to the shim, as sw/rtl/fp99rom.asm does.
 * Then each case runs twice from the same state: natively (in hardware,
-* fpu.v) and through the ROM (>0210 with the opcode in R4;
+* rtl/fpu.v) and through the ROM (>0210 with the opcode in R4;
 * the shim branches to the ROM's handler for it). The nine result words
-* (R0 R1 ST, the source and destination buffers) are compared. It prints
-* the first eight cases that differ and the counts (hex); OK if every
-* case ran. Differences are expected (docs/99110a-macrorom.md); with
-* sim/fp99brd.py's default cases there are >00DB.
+* (R0 R1 ST, the source and destination buffers) must agree. It prints
+* the first eight cases that differ, the counts (hex) and OK or FAIL.
 * The design is Claude's.
 *
 * The cases come from sim/fp99brd.py (sw/board/fp99brd.inc). Make the
@@ -129,6 +126,8 @@ NEXT	AI	R9,20
 	BL	@PHEX
 	LI	R2,MNL
 	BL	@PSTR
+	MOV	R13,R13
+	JNE	FAIL
 	C	R14,@NCASE
 	JNE	FAIL
 	LI	R2,MALLOK
@@ -247,7 +246,7 @@ SHIME	EQU	$
 *
 HEX	TEXT	'0123456789ABCDEF'
 MHEAD	BYTE	>0D,>0A
-	TEXT	'Floating point against the 99110A ROM'
+	TEXT	'Floating point against the 99110A ROM (decision 88)'
 	BYTE	>0D,>0A,0
 MNOMID	TEXT	'MID mode 0: boot this image with MID mode 1'
 	BYTE	>0D,>0A,0
