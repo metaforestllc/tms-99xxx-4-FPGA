@@ -26,7 +26,7 @@ This repo was exported on 2026-12-11 from the claude.ai Project "TMS99105A in a 
 | `boot10a/` | Our 990/10A boot ROM (asm990), ROM converter, V6 patch, sim990 test drivers. See `boot10a/README.md`. |
 | `bios/` | The first BIOS (asm990): setup menu, boot entries with a personality, settings in the SPI flash; runs from the BIOS overlay after a hard reset. See `bios/README.md`. |
 | `sim990-tests/` | `privtest.asm` privilege-violation probe and its runner |
-| `reference/` | Scans from the TMS99105A data manual: Figure 4 flowchart pages, timing figures 10–30, privileged-mode textbook pages |
+| `reference/` | Scans from the TMS99105A data manual: Figure 4 flowchart pages, timing figures 10–30, privileged-mode textbook pages. Local only: TI material is kept out of git (`.gitignore`) |
 | `rtl/` | RTL 1 (Verilog-2001); module list and status in `docs/rtl1-core-spec.md` §3 and §17 |
 | `tb/`, `sw/core/`, `sw/rtl/` | Testbench and models, unit tests, test programs (sim990-compared and RTL-only) |
 | `sim/` | Makefile and test runners. **`sim/README.md`: how to run the tests** |
@@ -37,7 +37,7 @@ This repo was exported on 2026-12-11 from the claude.ai Project "TMS99105A in a 
 | `tools/efx_synth.sh` | Efinity synthesis (no place and route) of `tms99k_top` for the Trion T35F256 (or another Trion device, third argument), 10A, x12 or x12nf (no FPU); results in `docs/resource-usage.md` |
 | `tools/setup-toolchain.sh` | Rebuilds asm990, lnk990, sim990 into `~/ti990/bin` and the boot ROM; `--v6` also builds the V6 Unix 10A disk image, the 990/12 one (personality 1) and the 990/10 one (personality 2) |
 
-The TMS99105A/TMS99110A Preliminary Data Manual (Nov 1982, scan with an OCR text layer) is in `docs/`. Not in the repo: the V6 Unix README (in the V6 source tarball), and the 990 manuals on bitsavers (paths in `docs/990-family-reference-findings.md`).
+The TMS99105A/TMS99110A Preliminary Data Manual (Nov 1982, scan with an OCR text layer) is in `docs/`, local only like `reference/`. Not in the repo: the V6 Unix README (in the V6 source tarball), and the 990 manuals on bitsavers (paths in `docs/990-family-reference-findings.md`).
 
 ## Environment
 

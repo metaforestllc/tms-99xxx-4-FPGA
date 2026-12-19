@@ -11,3 +11,7 @@ __pycache__/
 sim/build/
 board/*/build/
 .Xil/
+
+# TI copyrighted material: kept locally, not in the repository
+reference/
+docs/*Data_Manual*.pdf
