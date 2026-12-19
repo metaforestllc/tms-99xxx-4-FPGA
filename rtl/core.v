@@ -360,6 +360,7 @@ module core #(
     reg        illop_trap;              // one-shot level-2 trap for an illegal opcode
     reg        f_priv, f_ill, f_af;     // raised at the end of the instruction
     reg        f_so;                    // stack overflow (990/12 strings)
+    reg        f_cw;                    // a CRU write in this instruction
     reg        abort;                   // mapping error: abandon the instruction
     reg        int_en;                  // 990/12 EINT/DINT: levels 1-15 enabled
 
@@ -478,8 +479,8 @@ module core #(
             wire [63:0] fa_in = fp_cr ? {mba[127:96], 32'h0} : mbb[127:64];
             wire [63:0] fb_in = fp_cr ? {mbb[127:96], 32'h0} :
                                 (fp_rom && fp_str) ? {mbb[127:96], 32'h0} : fp_b;
-            fpu u_fp (.clk(clk), .rst(rst), .start(fp_start), .op(fp_rom ? fp_rop : fp_op),
-                      .rom(fp_rom), .dbl(fp_dbl), .a(fa_in), .b(fb_in), .done(fp_done), .r(fp_r),
+            fpu u_fp (.clk(clk), .rst(rst), .start_i(fp_start), .op_i(fp_rom ? fp_rop : fp_op),
+                      .rom_i(fp_rom), .dbl_i(fp_dbl), .a_i(fa_in), .b_i(fb_in), .done(fp_done), .r(fp_r),
                       .lgt(fp_lgt), .agt(fp_agt), .eq(fp_eq), .c(fp_c), .ov(fp_ov));
         end else begin : g_nofpu
             /* verilator lint_off UNUSEDSIGNAL */
@@ -909,6 +910,7 @@ module core #(
         begin
             c_req   <= 1'b1;
             c_we    <= we;
+            if (we) f_cw <= 1'b1;
             c_addr  <= a;
             c_cnt   <= n;
             c_wdata <= wd & cnt_mask(n);
@@ -1113,11 +1115,22 @@ module core #(
         end
     endtask
 
-    // Interrupt selection at an instruction boundary.
-    wire [3:0] lvl_sel  = (err_irq && (!irq_pend || irq_lvl >= 4'd2)) ? 4'd2 : irq_lvl;
-    wire       lvl_any  = err_irq || irq_pend;
+    // Interrupt selection at an instruction boundary. The controller's
+    // request is registered here (Claude's design, for 100 MHz): a new
+    // request is seen one clock later, which software cannot tell
+    // (decision 47). The mask (st) and the error register's request stay
+    // live, so a mask lowered by LIMI or RTWP takes effect at once and the
+    // S_ERRW wait still suffices.
+    reg  [3:0] irq_lvl_r;
+    reg        irq_pend_r;
+    always @(posedge clk) begin
+        irq_lvl_r  <= rst ? 4'd0 : irq_lvl;
+        irq_pend_r <= !rst && irq_pend;
+    end
+    wire [3:0] lvl_sel  = (err_irq && (!irq_pend_r || irq_lvl_r >= 4'd2)) ? 4'd2 : irq_lvl_r;
+    wire       lvl_any  = err_irq || irq_pend_r;
     wire       lvl_take = lvl_any && (lvl_sel <= st[3:0]) && (lvl_sel != 4'd0);
-    wire       from_ic  = irq_pend && (lvl_sel == irq_lvl) && !(err_irq && irq_lvl == 4'd2);
+    wire       from_ic  = irq_pend_r && (lvl_sel == irq_lvl_r) && !(err_irq && irq_lvl_r == 4'd2);
     // S_BOUND would take an interrupt (990/12 strings stop at a byte for it)
     wire       irq_now  = !inh && !ms && (nmi_pend || lrex_nmi || (ints_on && lvl_take));
     // Macrostore SBO/SBZ: an interrupt is pending (DM §7.3.3.6)
@@ -1184,7 +1197,7 @@ module core #(
             sbot <= 16'h0000; sadr <= 16'h0000; ssel <= 1'b0; sret <= S_END;
             sbyte <= 8'h00; smb <= 8'h00; sdb <= 8'h00; slast <= 8'h00; stag <= 8'h00;
             sb <= 8'h00; scrc <= 16'h0000; spoly <= 16'h0000; sck_out <= 16'hFFFF;
-            sbchk <= 1'b0; sno_inc <= 2'b00; f_so <= 1'b0;
+            sbchk <= 1'b0; sno_inc <= 2'b00; f_so <= 1'b0; f_cw <= 1'b0;
             slk <= 15'd0; scd <= 15'd0; sovf <= 1'b0; stv <= 16'h0000; stm <= 16'h0000; stt <= 16'h0000;
         end else begin
             case (state)
@@ -1960,6 +1973,7 @@ module core #(
                 f_priv <= 1'b0;
                 f_af   <= 1'b0;
                 f_so   <= 1'b0;
+                f_cw   <= 1'b0;
                 f_ill  <= 1'b0;
                 // LDS/LDD apply to the next instruction only. In Macrostore
                 // that instruction is the MID being emulated, so the flags
@@ -1973,8 +1987,9 @@ module core #(
                 ldd_nxt <= 1'b0;
                 // An error pulse reaches the error register's level-2
                 // request (err_irq) one cycle later: wait for it so the
-                // trap is taken at this boundary.
-                state   <= (f_priv || f_af || f_so) ? S_ERRW : S_BOUND;
+                // trap is taken at this boundary. After a CRU write, wait
+                // too: a request it clears reaches irq_pend_r a clock late.
+                state   <= (f_priv || f_af || f_so || f_cw) ? S_ERRW : S_BOUND;
             end
 
             S_ERRW: state <= S_BOUND;

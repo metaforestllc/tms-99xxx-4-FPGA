@@ -1685,3 +1685,13 @@ The MID development example (2026-12-17; `docs/mid-development.md`, `sw/board/mi
 The board build goes back to x12, with the FPU (decision 88); x12nf stays a build step.
 
 The board check (2026-12-18; Claude's design): `sw/board/fp99brd.asm`, a 99115A boot image for an entry with MID mode 1 and mapper 2, carries the ROM and 1,200 cases (`sw/board/fp99brd.inc`, written by `sim/fp99brd.py`). It loads the ROM into Macrostore itself, runs each case natively and through the ROM, compares the nine result words and prints the first eight that differ, the counts and OK or FAIL. BIOS scenario `x99fp` (` 141\r12\rB`): `cases 04B0  differ 0000`, OK; on the board with `fpu99.v` (decision 88) the same. `tools/bootimg.py make` and `bios_rtl.py` pass the source's directory to asm990 with `-I`, for COPY files beside it; `bios_rtl.py` runs only the scenarios named on its command line, if any.
+
+### 17.48 The x12 build at 100 MHz (Claude's design)
+
+2026-12-18, at the user's request ("Do A, B and C and try the 100MHz build"). The routed 80 MHz x12 build of decision 90 had 1,063 paths over 10 ns, worst −2.36 ns: the core's decode into the FPU's first state (599 paths), the interrupt request into the core's next state and memory request, the FPU's 990/12 add, and some of the core's decode and memory paths. Three changes:
+
+- **A. FPU launch stage** (`fpu.v`): the ports are now `start_i op_i rom_i dbl_i a_i b_i`; with `start_i` they are taken into registers, and the operation begins on the next clock. One clock more per floating-point instruction.
+- **B. The FPU's add in two states:** P_ADD registers the sum or difference (`aw`), its sign and the equal-magnitude case; P_ADD2 normalizes. One clock more per AR SR AD SD.
+- **C. The interrupt request registered** (`core.v`): `irq_lvl` and `irq_pend` from the interrupt controller are registered before the selection, so a new request is seen a clock later (decision 47). The mask in ST and the error register's request (`err_irq`) stay live, so LIMI and RTWP take effect at once and the S_ERRW wait still covers errors. An instruction that writes the CRU (flag `f_cw`) also goes through S_ERRW, so a request it clears is gone by the boundary.
+
+Tests: `tb_fpu` 80,011 and `tb_fpu99` 27,000 vectors, 0 errors; `fp99rom.py` 12,000 cases, 0 differences; the full regression passes. Vivado, `build.sh 100 x12`: 15,098 LUTs, worst setup slack +0.018 ns (`sn` to `state`), hold +0.042 ns. On the board over JTAG: `fp99brd`, 1,200 cases, 0 differences. The other decode and memory paths (option D) were not changed; the margin at 100 MHz is small.

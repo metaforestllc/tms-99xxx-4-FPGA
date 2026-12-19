@@ -21,8 +21,8 @@ module tb_fpu99;
     /* verilator lint_on UNUSEDSIGNAL */
     wire        lgt, agt, eq, c, ov;
 
-    fpu dut (.clk(clk), .rst(rst), .start(start), .op(op), .rom(1'b1), .dbl(1'b0),
-             .a({a, 32'h0}), .b({b, 32'h0}),
+    fpu dut (.clk(clk), .rst(rst), .start_i(start), .op_i(op), .rom_i(1'b1), .dbl_i(1'b0),
+             .a_i({a, 32'h0}), .b_i({b, 32'h0}),
              .done(done), .r(r64), .lgt(lgt), .agt(agt), .eq(eq), .c(c), .ov(ov));
 
     always #5 clk = ~clk;

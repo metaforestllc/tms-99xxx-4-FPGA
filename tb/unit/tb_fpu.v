@@ -17,7 +17,7 @@ module tb_fpu;
     wire [63:0] r;
     wire        lgt, agt, eq, c, ov;
 
-    fpu dut (.clk(clk), .rst(rst), .start(start), .op(op), .rom(1'b0), .dbl(dbl), .a(a), .b(b),
+    fpu dut (.clk(clk), .rst(rst), .start_i(start), .op_i(op), .rom_i(1'b0), .dbl_i(dbl), .a_i(a), .b_i(b),
              .done(done), .r(r), .lgt(lgt), .agt(agt), .eq(eq), .c(c), .ov(ov));
 
     always #5 clk = ~clk;

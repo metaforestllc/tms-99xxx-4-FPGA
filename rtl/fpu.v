@@ -69,12 +69,12 @@
 module fpu (
     input  wire        clk,
     input  wire        rst,
-    input  wire        start,
-    input  wire [3:0]  op,
-    input  wire        rom,             // the 99115A: the 99110A's results
-    input  wire        dbl,
-    input  wire [63:0] a,
-    input  wire [63:0] b,
+    input  wire        start_i,
+    input  wire [3:0]  op_i,
+    input  wire        rom_i,           // the 99115A: the 99110A's results
+    input  wire        dbl_i,
+    input  wire [63:0] a_i,
+    input  wire [63:0] b_i,
     output reg         done,            // one clock, with the result
     output reg  [63:0] r,
     output reg         lgt,
@@ -84,13 +84,34 @@ module fpu (
     output reg         ov
 );
 
+    // Launch stage (Claude's design, for 100 MHz): the core's operands and
+    // op are taken into these registers with start, and the operation
+    // begins on the next clock. One clock more per instruction; the core's
+    // decode no longer reaches the first state's arithmetic.
+    reg        start;
+    reg  [3:0] op;
+    reg        rom;
+    reg        dbl;
+    reg [63:0] a, b;
+    always @(posedge clk) begin
+        start <= start_i && !rst;
+        if (start_i) begin
+            op  <= op_i;
+            rom <= rom_i;
+            dbl <= dbl_i;
+            a   <= a_i;
+            b   <= b_i;
+        end
+    end
+
     localparam [3:0] OP_ADD = 4'd0, OP_SUB = 4'd1, OP_MUL = 4'd2, OP_DIV = 4'd3,
                      OP_FIX16 = 4'd4, OP_FIX32 = 4'd5, OP_FLT = 4'd6, OP_NEG = 4'd7,
                      OP_LOAD = 4'd8;          // 9: OP_STORE (the default)
 
     localparam [4:0] P_IDLE = 5'd0, P_ALN = 5'd1, P_ADD = 5'd2, P_NRM = 5'd3,
                      P_FIN = 5'd4, P_MUL = 5'd5, P_DIV = 5'd6, P_FIX = 5'd7,
-                     P_FSH = 5'd8, P_FIX2 = 5'd9, P_FLT = 5'd10, P_MD = 5'd11;
+                     P_FSH = 5'd8, P_FIX2 = 5'd9, P_FLT = 5'd10, P_MD = 5'd11,
+                     P_ADD2 = 5'd24;
     // the ROM path
     localparam [4:0] R_ALN = 5'd12, R_ADD = 5'd13, R_NRM = 5'd14, R_MULX = 5'd15,
                      R_DV1 = 5'd16, R_DV1X = 5'd17, R_DV2 = 5'd18, R_DV2X = 5'd19,
@@ -108,6 +129,9 @@ module fpu (
     reg        nb;                      // P_NRM also normalizes fb
     reg [63:0] wa, wb;                  // add: carry digit, fraction, guard digit
     reg        alnb;                    // P_ALN shifts wb (else wa)
+    reg [63:0] aw;                      // P_ADD2: the sum or difference
+    reg        aws;                     // P_ADD2: its sign
+    reg        awz;                     // P_ADD2: equal magnitudes, opposite signs
     reg [3:0]  dn;                      // digit count
     reg [5:0]  cnt;                     // multiply/divide step
     reg [56:0] hi;                      // multiply: high part
@@ -462,26 +486,34 @@ module fpu (
                     ps <= P_ADD;
             end
 
+            // Add or subtract the aligned fractions (registered for 100 MHz;
+            // P_ADD2 normalizes).
             P_ADD: begin
-                sa <= a_s;
-                if (!a_same && wa == wb) begin
+                aw  <= a_w;
+                aws <= a_s;
+                awz <= !a_same && (wa == wb);
+                ps  <= P_ADD2;
+            end
+            P_ADD2: begin
+                sa <= aws;
+                if (awz) begin
                     xa <= 10'sd0;  fa <= 56'd0;  sa <= 1'b0;   // true zero
                     ps <= P_FIN;
-                end else if (a_w[63:60] != 4'h0) begin
+                end else if (aw[63:60] != 4'h0) begin
                     // carry out: one digit right
-                    fa <= a_w[63:8] & fmask;
+                    fa <= aw[63:8] & fmask;
                     xa <= xa + 10'sd1;
                     if (xa == 10'sd127)
                         sa <= 1'b0;             // sim990: + on overflow
                     ps <= P_FIN;
-                end else if (a_w == 64'd0) begin
+                end else if (aw == 64'd0) begin
                     xa <= 10'sd0;  fa <= 56'd0;  sa <= 1'b0;
                     ps <= P_FIN;
-                end else if (a_w[59:56] != 4'h0) begin
-                    fa <= a_w[59:4] & fmask;    // the guard digit dropped
+                end else if (aw[59:56] != 4'h0) begin
+                    fa <= aw[59:4] & fmask;    // the guard digit dropped
                     ps <= P_FIN;
                 end else begin
-                    fa    <= a_w[55:0] & fmask; // the guard digit kept
+                    fa    <= aw[55:0] & fmask; // the guard digit kept
                     xa    <= xa - 10'sd1;
                     pnext <= P_FIN;
                     ps    <= P_NRM;

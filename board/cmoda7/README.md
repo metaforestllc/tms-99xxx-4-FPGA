@@ -126,3 +126,5 @@ x12 with the FPU again (decision 88, 2026-12-18): `build.sh 80 x12` (15,176 LUTs
 Decision 88 on the board (2026-12-18; with `fpu99.v`, now merged into `fpu.v` under decision 90): the same x12 bitstream, over JTAG, booted `sw/board/fp99brd.asm` from the SD card (`~/ti990/board/fp99brd.dsk`) with entry 1 set to 99115A, MID 1, mapper 2 for that boot only: 1,200 cases natively and through the 99110A ROM in Macrostore, `cases 04B0  differ 0000`, OK.
 
 Decision 90 build, in the flash (2026-12-18): `build.sh 80 x12` of commit a0f037e (15,006 LUTs, worst setup slack +0.143 ns, hold +0.030 ns). Over JTAG, `fp99brd` gave `cases 04B0  differ 0000`, OK. The user asked for the flash to be updated: `build.sh flash 80 x12` wrote and verified it, replacing the x12nf build of decision 76.
+
+x12 at 100 MHz (2026-12-18; spec §17.48): `build.sh 100 x12`, 15,098 LUTs, worst setup slack +0.018 ns, hold +0.042 ns. Over JTAG, `fp99brd` gave `cases 04B0  differ 0000`, OK. V6 not yet run at 100 MHz on the board. Not in the flash.
