@@ -16,7 +16,8 @@
 *   3. A key within the boot delay (line clock ticks, 120 a second) enters
 *      setup. Setup edits up to 4 boot entries (personality, device, an
 *      optional device map) and the delay, and saves them to the copy not
-*      in use.
+*      in use. Every answer in setup, a command key included, ends with a
+*      return (decision 93); the console output fits 80 columns.
 *   4. Boot: the first entry with a device whose personality this build
 *      accepts. Its code is written to the metaregister field (pending, with
 *      its default map), its 99115A setup value to >7F40, its map to the
@@ -42,7 +43,7 @@
 *
 * Settings record (words):
 *   0  >B105 magic     1  version 1       2  sequence number
-*   3  boot delay, seconds (0-9)
+*   3  boot delay, seconds (0-9; 5 by default, decision 93)
 *   4-11  4 entries of 2 words: personality code (left byte), device (right
 *         byte: 0 none, 1 SD card, 2 flash image and 3 boot ROM for code 4
 *         only); map: >8000 + the 13-bit setup register
@@ -67,6 +68,7 @@ PMASK	EQU	>0142		personality codes accepted (bit n, LSB = code 0)
 CURSLT	EQU	>0144		copy in use: 0 none, 1 A, 2 B
 SET	EQU	>0200		the settings record, 44 bytes
 RDBUF	EQU	>0240		a record read back, 44 bytes
+LBUF	EQU	>0280		a console line, up to 8 bytes
 STACK	EQU	>0400		grows down
 *
 TTY	EQU	>1700		9902
@@ -139,23 +141,16 @@ SETUP	LI	R10,STACK
 	BL	@PUTS
 	BL	@SHOW
 SPROMT	LI	R1,MCMD
-	BL	@PUTS
-	BL	@GETC
-	BL	@UPPER
-	CI	R0,>0D00		a bare return: the banner page and the
+	BL	@GETCMD			a key and a return
+	MOV	R0,R0			a bare return: the banner page and the
 	JNE	SC0			list again, for a terminal opened late
-	BL	@CRLF
 SPAGE	LI	R10,STACK
 	BL	@BANNER
 	LI	R1,MSETUP
 	BL	@PUTS
 	BL	@SHOW
 	JMP	SPROMT
-SC0	BL	@PUTC
-	MOV	R0,R8			CRLF changes R0
-	BL	@CRLF
-	MOV	R8,R0
-	CI	R0,>3100		'1'-'4'
+SC0	CI	R0,>3100		'1'-'4'
 	JL	SC1
 	CI	R0,>3400
 	JH	SC1
@@ -163,7 +158,7 @@ SC0	BL	@PUTC
 SC1	CI	R0,>4400		'D'
 	JNE	SC2
 	LI	R1,MDLY
-	BL	@PUTS
+	LI	R2,9
 	BL	@GETDIG
 	JNE	SPROMT			nothing entered
 	MOV	R0,@SET+6
@@ -203,19 +198,18 @@ EDIT	SRL	R0,8
 	AI	R0,SET+8
 	MOV	R0,R9			R9 = the entry
 	LI	R1,MEPERS
-	BL	@PUTS
+	LI	R2,7
 	BL	@GETDIG
 	JNE	ED1
 	SWPB	R0
 	MOVB	R0,*R9
 ED1	LI	R1,MEDEV
-	BL	@PUTS
+	LI	R2,3
 	BL	@GETDIG
 	JNE	ED2
 	SWPB	R0
 	MOVB	R0,@1(R9)
 ED2	LI	R1,MEMAP
-	BL	@PUTS
 	BL	@GETHEX
 	JNE	ED3			nothing entered: the default map
 	ANDI	R0,>1FFF
@@ -230,23 +224,25 @@ ED4	CB	*R9,@KC4		a 99115A entry: MID mode and mapper
 	SRL	R7,2
 	AI	R7,SET+24
 	LI	R1,MEMID
-	BL	@PUTS
+	LI	R2,1
 	BL	@GETDIG
 	JNE	ED5
-	CI	R0,1
-	JH	ED5
 	MOVB	*R7,R3
 	SRL	R3,8
 	ANDI	R3,>00FE		keep the mapper and the options
 	SOC	R0,R3
 	SWPB	R3
 	MOVB	R3,*R7
-ED5	LI	R1,MEMAPR
+ED5	LI	R1,MMAPH		the mapper: a numbered list
 	BL	@PUTS
+	MOVB	*R7,R0
+	SRL	R0,9
+	ANDI	R0,3
+	BL	@PDIG
+	LI	R1,MMAPL
+	LI	R2,2
 	BL	@GETDIG
 	JNE	ED5A
-	CI	R0,3
-	JH	ED5A
 	SLA	R0,1
 	MOVB	*R7,R3
 	SRL	R3,8
@@ -254,22 +250,47 @@ ED5	LI	R1,MEMAPR
 	SOC	R0,R3
 	SWPB	R3
 	MOVB	R3,*R7
-ED5A	LI	R1,MEOPT		the options (decisions 83, 85)
+ED5A	LI	R1,MOPTH		the options (decisions 83, 85): numbered
 	BL	@PUTS
-	BL	@GETHEX
-	JNE	ED6
-	CI	R0,>1F
-	JH	ED6
-	MOV	R0,R1			>10, restartable faults: stored bit 3
-	ANDI	R1,>0010
-	SRL	R1,1
-	ANDI	R0,>000F		the rest: stored bits 4-7
-	SLA	R0,4
-	SOC	R1,R0
-	MOVB	*R7,R3
+	MOVB	*R7,R0
+	SRL	R0,8
+	BL	@POPTS
+	LI	R1,MOPTL
+	BL	@PUTS
+ED5B	LI	R1,MEOPT		numerals for the options on, 0 none
+	LI	R3,5
+	BL	@GETLN
+	JEQ	ED6			a bare return keeps them
+	CLR	R5			R5 = the options, as in the setup byte
+	LI	R2,LBUF
+ED5C	CLR	R0
+	MOVB	*R2+,R0
+	SRL	R0,8
+	AI	R0,->30
+	JLT	ED5E
+	JEQ	ED5D			0: none (with nothing else)
+	CI	R0,5
+	JH	ED5E
+	MOV	R0,R6			(R0 can't index)
+	DEC	R6
+	SLA	R6,1
+	SOC	@ONUM(R6),R5
+	DEC	R4
+	JNE	ED5C
+	JMP	ED5F
+ED5D	CI	R4,1			alone
+	JNE	ED5E
+	MOV	R5,R5
+	JNE	ED5E
+	CLR	R5
+	JMP	ED5F
+ED5E	LI	R1,MHELP
+	BL	@PUTS
+	JMP	ED5B
+ED5F	MOVB	*R7,R3
 	SRL	R3,8
 	ANDI	R3,>0007		keep the MID mode and the mapper
-	SOC	R0,R3
+	SOC	R5,R3
 	SWPB	R3
 	MOVB	R3,*R7
 ED6	BL	@SHOW
@@ -540,7 +561,7 @@ DF1	CLR	*R0+
 	MOV	R0,@SET
 	LI	R0,1
 	MOV	R0,@SET+2
-	LI	R0,3
+	LI	R0,5			5 seconds (decision 93)
 	MOV	R0,@SET+6
 	LI	R0,>0001		entry 1: 990/10A, SD card
 	MOV	R0,@SET+8
@@ -741,24 +762,47 @@ SH3	CB	*R9,@KC4		99115A: the setup value, if not 0
 	SRL	R0,1
 	ANDI	R0,3
 	BL	@PDIG
-	MOV	R7,R0			the options, if not 0, as entered (hex)
+	MOV	R7,R0			the options, if any, as numerals
 	ANDI	R0,>00F8
 	JEQ	SH4
 	LI	R1,MSOPT
 	BL	@PUTS
 	MOV	R7,R0
-	SRL	R0,4
-	MOV	R7,R1
-	ANDI	R1,>0008
-	SLA	R1,1
-	SOC	R1,R0
-	BL	@PHEX2
+	BL	@POPTS
 SH4	BL	@CRLF
 	AI	R9,4
 	INC	R8
 	CI	R8,5
 	JL	SH1
 	MOV	*R10+,R11
+	RT
+*
+* POPTS: print the options set in the setup value R0 (right byte) as
+* numerals 1-5 (ONUM), each after a space; ' none' if there are none.
+* Keeps R7-R9.
+POPTS	DECT	R10
+	MOV	R11,*R10
+	MOV	R0,R5
+	ANDI	R5,>00F8
+	JNE	PO1
+	LI	R1,MNONE3
+	BL	@PUTS
+	JMP	PO3
+PO1	CLR	R6			option - 1
+PO2	MOV	R6,R2
+	SLA	R2,1
+	MOV	@ONUM(R2),R2
+	CZC	R2,R5
+	JEQ	PO2A			not set
+	LI	R0,>2000
+	BL	@PUTC
+	MOV	R6,R0
+	INC	R0
+	BL	@PDIG
+PO2A	INC	R6
+	CI	R6,5
+	JL	PO2
+PO3	MOV	*R10+,R11
 	RT
 *
 * ---------------------------------------------------------------- personalities
@@ -998,70 +1042,121 @@ PDIG	SWPB	R0
 	AI	R0,>3000
 	B	@PUTC
 *
-* GETDIG: read one digit, echoed: EQ and R0 = its value; NE if CR
+* GETLN: print the prompt at R1, then read a line of up to R3 printable
+* characters into LBUF, echoed; backspace or DEL erases one, return ends
+* it (decision 93). R4 = its length, EQ if it is empty. Uses R0-R4.
+GETLN	DECT	R10
+	MOV	R11,*R10
+	BL	@PUTS
+	CLR	R4
+GL1	BL	@GETC
+	CI	R0,>0D00
+	JEQ	GL4
+	CI	R0,>0800
+	JEQ	GL2
+	CI	R0,>7F00
+	JEQ	GL2
+	CI	R0,>2000
+	JL	GL1
+	C	R4,R3
+	JEQ	GL1			full
+	MOVB	R0,@LBUF(R4)
+	INC	R4
+	BL	@PUTC
+	JMP	GL1
+GL2	MOV	R4,R4			erase
+	JEQ	GL1
+	DEC	R4
+	LI	R1,MBS
+	BL	@PUTS
+	JMP	GL1
+GL4	BL	@CRLF
+	MOV	*R10+,R11
+	MOV	R4,R4
+	RT
+*
+* GETCMD: the prompt at R1, one key and a return: R0 = the key in the
+* left byte, upper case; 0 for a bare return. Uses R0-R4.
+GETCMD	DECT	R10
+	MOV	R11,*R10
+	LI	R3,1
+	BL	@GETLN
+	CLR	R0
+	MOV	R4,R4
+	JEQ	GK1
+	MOVB	@LBUF,R0
+	BL	@UPPER
+GK1	MOV	*R10+,R11
+	RT
+*
+* GETDIG: the prompt at R1, a digit from 0 to R2 and a return: EQ and R0 =
+* its value; NE for a bare return. Anything else prints '?' and asks
+* again. Uses R0-R5.
 GETDIG	DECT	R10
 	MOV	R11,*R10
-GD1	BL	@GETC
-	CI	R0,>0D00
-	JEQ	GD2
-	CI	R0,>3000
-	JL	GD1
-	CI	R0,>3900
-	JH	GD1
-	BL	@PUTC
+	MOV	R1,R5
+GD1	MOV	R5,R1
+	LI	R3,1
+	BL	@GETLN
+	JEQ	GD3
+	CLR	R0
+	MOVB	@LBUF,R0
 	SRL	R0,8
 	AI	R0,->30
-	DECT	R10
-	MOV	R0,*R10
-	BL	@CRLF
-	MOV	*R10+,R0
+	JLT	GD2
+	C	R0,R2
+	JH	GD2
 	MOV	*R10+,R11
 	C	R0,R0			EQ
 	RT
-GD2	BL	@CRLF
-	MOV	*R10+,R11
-	LI	R0,1
-	C	R0,@KZERO		NE
+GD2	LI	R1,MHELP
+	BL	@PUTS
+	JMP	GD1
+GD3	MOV	*R10+,R11
+	C	@KONE,@KZERO		NE
 	RT
 *
-* GETHEX: read up to 4 hex digits, echoed, ended by CR: EQ and R0 = the
-* value; NE if none
+* GETHEX: the prompt at R1, up to 4 hex digits and a return: EQ and R0 =
+* the value; NE for a bare return. Anything else prints '?' and asks
+* again. Uses R0-R5.
 GETHEX	DECT	R10
 	MOV	R11,*R10
-	CLR	R4			value
-	CLR	R5			digits
-GH1	BL	@GETC
+	DECT	R10
+	MOV	R1,*R10			the prompt
+GH0	MOV	*R10,R1
+	LI	R3,4
+	BL	@GETLN
+	JEQ	GH9
+	CLR	R5			value
+	LI	R2,LBUF
+GH1	CLR	R0
+	MOVB	*R2+,R0
 	BL	@UPPER
-	CI	R0,>0D00
-	JEQ	GH4
-	C	R5,@KFOUR
-	JEQ	GH1
-	MOV	R0,R6
-	SRL	R6,8
-	AI	R6,->30
-	CI	R6,9
-	JLE	GH3
-	AI	R6,-7			'A'-'F'
-	CI	R6,10
-	JL	GH1
-	CI	R6,15
-	JH	GH1
-GH3	CI	R6,0
-	JLT	GH1
-	BL	@PUTC
-	SLA	R4,4
-	A	R6,R4
-	INC	R5
-	JMP	GH1
-GH4	BL	@CRLF
+	SRL	R0,8
+	AI	R0,->30
+	JLT	GHBAD
+	CI	R0,9
+	JLE	GH2
+	AI	R0,-7			'A'-'F'
+	CI	R0,10
+	JL	GHBAD
+	CI	R0,15
+	JH	GHBAD
+GH2	SLA	R5,4
+	A	R0,R5
+	DEC	R4
+	JNE	GH1
+	MOV	R5,R0
+	INCT	R10			the prompt
 	MOV	*R10+,R11
-	MOV	R4,R0
-	C	R5,@KZERO
-	JNE	GH5
-	LI	R1,1			none: NE
-	C	R1,@KZERO
+	C	R0,R0			EQ
 	RT
-GH5	C	R0,R0
+GHBAD	LI	R1,MHELP
+	BL	@PUTS
+	JMP	GH0
+GH9	INCT	R10
+	MOV	*R10+,R11
+	C	@KONE,@KZERO		NE
 	RT
 *
 * BANNER: the banner, the core ID and the personalities found by PROBE
@@ -1085,6 +1180,7 @@ KMAGIC	DATA	MAGIC
 KONE	DATA	1
 KZERO	DATA	0
 KFOUR	DATA	4
+ONUM	DATA	>0010,>0020,>0040,>0080,>0008	options 1-5 in the setup value
 KSD	BYTE	1			device: SD card
 KC4	BYTE	4			personality: 99115A
 	EVEN
@@ -1105,7 +1201,7 @@ PNAMES	TEXT	'990/10A '
 	TEXT	'code 7  '
 MCRLF	BYTE	>0D,>0A,0
 MBANR	BYTE	>0D,>0A
-	TEXT	'TMS99105A BIOS 0.1'
+	TEXT	'TMS99105A BIOS 0.2'
 	BYTE	>0D,>0A
 	TEXT	'Copyright 2026 Metaforest'
 	BYTE	>0D,>0A
@@ -1125,7 +1221,7 @@ MWAIT	TEXT	'Any key for setup '
 MSETUP	BYTE	>0D,>0A
 	TEXT	'SETUP'
 	BYTE	>0D,>0A,0
-MCMD	TEXT	'1-4 edit, D delay, S save, L load, R defaults, P show, B boot, CR page: '
+MCMD	TEXT	'1-4 edit, D delay, S save, L load, R defaults, P show, B boot; CR page: '
 	BYTE	0
 MHELP	TEXT	'?'
 	BYTE	>0D,>0A,0
@@ -1141,15 +1237,44 @@ MEMAP	TEXT	'Device map, hex (CR: the default): '
 	BYTE	0
 MEMID	TEXT	'MID (0 trap, 1 Macrostore first; CR keeps): '
 	BYTE	0
-MEMAPR	TEXT	'Mapper (0 10A, 1 99000-style, 2 none; CR keeps): '
+MMAPH	TEXT	'Mapper'
+	BYTE	>0D,>0A
+	TEXT	' 0 990/10A'
+	BYTE	>0D,>0A
+	TEXT	' 1 99000-style (TIM99610)'
+	BYTE	>0D,>0A
+	TEXT	' 2 none'
+	BYTE	>0D,>0A
+	TEXT	'Now: '
 	BYTE	0
+MMAPL	BYTE	>0D,>0A
+	TEXT	'Mapper, 0-2 (CR keeps): '
+	BYTE	0
+MOPTH	TEXT	'Options'
+	BYTE	>0D,>0A
+	TEXT	' 1 protection          (mapper 1)'
+	BYTE	>0D,>0A
+	TEXT	' 2 I/D separation      (mapper 1)'
+	BYTE	>0D,>0A
+	TEXT	' 3 LDS/LDD to I space  (mapper 1)'
+	BYTE	>0D,>0A
+	TEXT	' 4 mapped supervisor   (mapper 1)'
+	BYTE	>0D,>0A
+	TEXT	' 5 restartable faults'
+	BYTE	>0D,>0A
+	TEXT	'Now:'
+	BYTE	0
+MOPTL	BYTE	>0D,>0A,0
+MNONE3	TEXT	' none'
+	BYTE	0
+MBS	BYTE	>08,>20,>08,0
 MSMID	TEXT	', MID '
 	BYTE	0
 MSMAP	TEXT	', mapper '
 	BYTE	0
-MEOPT	TEXT	'Options (hex: 1 protect, 2 I/D, 4 LDS/LDD to I, 8 mapped supervisor (mapper 1); 10 restartable faults; CR keeps): '
+MEOPT	TEXT	'Options on, as numerals (0 none; CR keeps): '
 	BYTE	0
-MSOPT	TEXT	', options '
+MSOPT	TEXT	', options'
 	BYTE	0
 MBOOT	TEXT	'Boot '
 	BYTE	0

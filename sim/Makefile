@@ -246,9 +246,9 @@ top-bios: $(BUILD)/vl/tb_top_bios
 	python3 top_rtl.py --date --bin $(BUILD)/vl/tb_top_bios
 
 # The board's x12 step on the system top: ISA12, personality codes 0, 1,
-# 2 and 4. The console types CR 1 1 CR CR B into the BIOS (entry 1 becomes the
+# 2 and 4. The console types CR, 1 CR, 1 CR, CR, CR, B CR into the BIOS (entry 1 becomes the
 # 990/12 from the SD card, then boot) and V6 990/12 runs to "Year:";
-# top-bios10 types CR 1 2 CR CR B and runs V6 990/10 the same way.
+# top-bios10 types CR, 1 CR, 2 CR, CR, CR, B CR and runs V6 990/10 the same way.
 $(BUILD)/vl/tb_top_x12: $(TB_TOP_SRC) ../tb/models/sram8_fast.v $(wildcard $(RTL)/*.vh) $(BUILD)/bios/bios.hex
 	mkdir -p $(BUILD)/vl/obj_top_x12
 	$(VL_BUILD:tb_core=tb_top) -GBIOS_EN=1 -GBIOS='"$(abspath $(BUILD)/bios/bios.hex)"' -GRTC_DIV=100000 \
@@ -257,10 +257,10 @@ $(BUILD)/vl/tb_top_x12: $(TB_TOP_SRC) ../tb/models/sram8_fast.v $(wildcard $(RTL
 	cp $(BUILD)/vl/obj_top_x12/tb_top $@
 
 top-bios12: $(BUILD)/vl/tb_top_x12
-	python3 top_rtl.py --date --bin $(BUILD)/vl/tb_top_x12 --keys '\r11\r\rB' $(HOME)/ti990/v6/v6unix12.dsk
+	python3 top_rtl.py --date --bin $(BUILD)/vl/tb_top_x12 --keys '\r1\r1\r\r\rB\r' $(HOME)/ti990/v6/v6unix12.dsk
 
 top-bios10: $(BUILD)/vl/tb_top_x12
-	python3 top_rtl.py --date --bin $(BUILD)/vl/tb_top_x12 --keys '\r12\r\rB' $(HOME)/ti990/v6/v6unix10.dsk
+	python3 top_rtl.py --date --bin $(BUILD)/vl/tb_top_x12 --keys '\r1\r2\r\r\rB\r' $(HOME)/ti990/v6/v6unix10.dsk
 
 clean:
 	rm -rf $(BUILD)
