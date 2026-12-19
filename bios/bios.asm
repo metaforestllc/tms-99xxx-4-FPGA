@@ -66,6 +66,7 @@ WPCLK	EQU	>0120
 TICKS	EQU	>0140		line clock ticks
 PMASK	EQU	>0142		personality codes accepted (bit n, LSB = code 0)
 CURSLT	EQU	>0144		copy in use: 0 none, 1 A, 2 B
+BTEND	EQU	>0146		BOOT: the entry number after the last to try
 SET	EQU	>0200		the settings record, 44 bytes
 RDBUF	EQU	>0240		a record read back, 44 bytes
 LBUF	EQU	>0280		a console line, up to 8 bytes
@@ -125,7 +126,8 @@ WT1	BL	@KEYQ
 	LIMI	0
 	CKOF
 	BL	@CRLF
-BOOTGO	BL	@BOOT			returns only if nothing boots
+BOOTGO	CLR	R0			all the entries
+	BL	@BOOT			returns only if nothing boots
 	JMP	SETUP
 WT3	LIMI	0
 	CKOF
@@ -181,7 +183,12 @@ SC4	CI	R0,>5200		'R'
 	JMP	SPROMT
 SC5	CI	R0,>4200		'B'
 	JNE	SC6
-	BL	@BOOT
+	LI	R1,MBWHI		which entry (decision 95)
+	LI	R2,4
+	BL	@GETDIG
+	JEQ	SC5A
+	CLR	R0			a bare return: the first that boots
+SC5A	BL	@BOOT
 	JMP	SPROMT
 SC6	CI	R0,>5000		'P'
 	JNE	SC7
@@ -209,14 +216,7 @@ ED1	LI	R1,MEDEV
 	JNE	ED2
 	SWPB	R0
 	MOVB	R0,@1(R9)
-ED2	LI	R1,MEMAP
-	BL	@GETHEX
-	JNE	ED3			nothing entered: the default map
-	ANDI	R0,>1FFF
-	ORI	R0,>8000
-	MOV	R0,@2(R9)
-	JMP	ED4
-ED3	CLR	@2(R9)
+ED2	BL	@EDMAP			the device map: a numbered list
 ED4	CB	*R9,@KC4		a 99115A entry: MID mode and mapper
 	JNE	ED6
 	MOV	R9,R7			R7 = its setup byte, SET+24+entry
@@ -298,10 +298,21 @@ ED6	BL	@SHOW
 *
 * ---------------------------------------------------------------- boot
 * BOOT: try the entries in order; returns if none can be booted
+* (R0: the entry, 1-4, or 0 for all of them in order)
 BOOT	DECT	R10
 	MOV	R11,*R10
 	LI	R9,SET+8
 	LI	R8,1			entry number
+	LI	R1,5
+	MOV	R0,R0
+	JEQ	BT0
+	MOV	R0,R8			one entry
+	MOV	R0,R1
+	INC	R1
+	DEC	R0
+	SLA	R0,2
+	A	R0,R9
+BT0	MOV	R1,@BTEND
 BT1	MOVB	@1(R9),R0		device
 	JEQ	BTNXT
 	LI	R1,MBOOT
@@ -374,7 +385,7 @@ BT6	TB	23			XSRE
 	LREX
 BTNXT	AI	R9,4
 	INC	R8
-	CI	R8,5
+	C	R8,@BTEND
 	JL	BT1
 	LI	R1,MNONE
 	BL	@PUTS
@@ -777,6 +788,128 @@ SH4	BL	@CRLF
 	MOV	*R10+,R11
 	RT
 *
+* EDMAP: the device map of entry R9 (setup register >7FA0, value bits 0-12)
+* as a numbered list of its fields, with their values now; a field number
+* asks for its value (decision 95). A change stores >8000 + the value.
+* Keeps R8, R9.
+EDMAP	DECT	R10
+	MOV	R11,*R10
+EM1	LI	R1,MMH
+	BL	@PUTS
+	LI	R1,MMDEF
+	MOV	@2(R9),R0
+	JEQ	EM2
+	LI	R1,MMSET
+EM2	BL	@PUTS
+	BL	@CRLF
+	BL	@MAPV			R6 = the map
+	LI	R1,MM1
+	BL	@PUTS
+	LI	R1,MM9902
+	MOV	R6,R0
+	ANDI	R0,>1000
+	JEQ	EM3
+	LI	R1,MMEIA
+EM3	BL	@PUTS
+	LI	R1,MM2			console level, value bits 4-7
+	MOV	R6,R0
+	SRL	R0,4
+	BL	@PLVL
+	LI	R1,MM3			disk level, bits 8-11
+	MOV	R6,R0
+	SRL	R0,8
+	BL	@PLVL
+	LI	R1,MM4			line clock level, bits 0-3
+	MOV	R6,R0
+	BL	@PLVL
+	LI	R1,MM5
+	BL	@PUTS
+EM4	LI	R1,MMCHG
+	LI	R2,5
+	BL	@GETDIG
+	JNE	EMX			a bare return: done
+	MOV	R0,R0
+	JEQ	EM4
+	CI	R0,5
+	JNE	EM5
+	CLR	@2(R9)			the default
+	JMP	EM1
+EM5	BL	@MAPV
+	CI	R0,1
+	JNE	EM6
+	LI	R1,MMCON
+	LI	R2,1
+	BL	@GETDIG
+	JNE	EM1
+	ANDI	R6,>EFFF
+	SLA	R0,12
+	SOC	R0,R6
+	JMP	EM9
+EM6	MOV	R0,R7			R7 = the field's shift: 4, 8 or 0
+	SLA	R7,2
+	AI	R7,-4
+	CI	R7,12
+	JNE	EM7
+	CLR	R7
+EM7	LI	R1,MMLVL
+	LI	R2,15
+	BL	@GETDEC
+	JNE	EM1
+	BL	@MAPV			(GETDEC changes R6)
+	LI	R1,>000F		clear the field: >000F shifted
+	MOV	R7,R7
+	JEQ	EM8
+	MOV	R7,R2
+EM7A	SLA	R1,1
+	SLA	R0,1
+	DEC	R2
+	JNE	EM7A
+EM8	SZC	R1,R6
+	SOC	R0,R6
+EM9	ANDI	R6,>1FFF
+	ORI	R6,>8000
+	MOV	R6,@2(R9)
+	JMP	EM1
+EMX	MOV	*R10+,R11
+	RT
+*
+* MAPV: R6 = the device map of entry R9: its own, or its personality's
+* default (codes 1 and 2 >1D65, the others >0D85; spec 10.4)
+MAPV	MOV	@2(R9),R6
+	JEQ	MV1
+	ANDI	R6,>1FFF
+	RT
+MV1	LI	R6,>0D85
+	CB	*R9,@KC1
+	JEQ	MV2
+	CB	*R9,@KC2
+	JNE	MV3
+MV2	LI	R6,>1D65
+MV3	RT
+*
+* PLVL: print the text at R1, the level in R0's low 4 bits (0 'off'), CRLF.
+* Keeps R6-R9.
+PLVL	DECT	R10
+	MOV	R11,*R10
+	ANDI	R0,>000F
+	MOV	R0,R5
+	BL	@PUTS
+	MOV	R5,R0
+	JNE	PL4
+	LI	R1,MOFF
+	BL	@PUTS
+	JMP	PL6
+PL4	CI	R0,10
+	JL	PL5
+	LI	R0,1
+	BL	@PDIG
+	MOV	R5,R0
+	AI	R0,-10
+PL5	BL	@PDIG
+PL6	BL	@CRLF
+	MOV	*R10+,R11
+	RT
+*
 * POPTS: print the options set in the setup value R0 (right byte) as
 * numerals 1-5 (ONUM), each after a space; ' none' if there are none.
 * Keeps R7-R9.
@@ -1116,46 +1249,42 @@ GD3	MOV	*R10+,R11
 	C	@KONE,@KZERO		NE
 	RT
 *
-* GETHEX: the prompt at R1, up to 4 hex digits and a return: EQ and R0 =
-* the value; NE for a bare return. Anything else prints '?' and asks
-* again. Uses R0-R5.
-GETHEX	DECT	R10
+* GETDEC: the prompt at R1, a number from 0 to R2 (one or two digits) and
+* a return: EQ and R0 = its value; NE for a bare return. Anything else
+* prints '?' and asks again. Uses R0-R6.
+GETDEC	DECT	R10
 	MOV	R11,*R10
-	DECT	R10
-	MOV	R1,*R10			the prompt
-GH0	MOV	*R10,R1
-	LI	R3,4
+	MOV	R1,R5
+GE1	MOV	R5,R1
+	LI	R3,2
 	BL	@GETLN
-	JEQ	GH9
-	CLR	R5			value
-	LI	R2,LBUF
-GH1	CLR	R0
-	MOVB	*R2+,R0
-	BL	@UPPER
+	JEQ	GE4
+	CLR	R6			value
+	LI	R3,LBUF
+GE2	CLR	R0
+	MOVB	*R3+,R0
 	SRL	R0,8
 	AI	R0,->30
-	JLT	GHBAD
+	JLT	GE3
 	CI	R0,9
-	JLE	GH2
-	AI	R0,-7			'A'-'F'
-	CI	R0,10
-	JL	GHBAD
-	CI	R0,15
-	JH	GHBAD
-GH2	SLA	R5,4
-	A	R0,R5
+	JH	GE3
+	MOV	R6,R1			R6 x 10 + the digit
+	SLA	R6,2
+	A	R1,R6
+	SLA	R6,1
+	A	R0,R6
 	DEC	R4
-	JNE	GH1
-	MOV	R5,R0
-	INCT	R10			the prompt
+	JNE	GE2
+	C	R6,R2
+	JH	GE3
+	MOV	R6,R0
 	MOV	*R10+,R11
 	C	R0,R0			EQ
 	RT
-GHBAD	LI	R1,MHELP
+GE3	LI	R1,MHELP
 	BL	@PUTS
-	JMP	GH0
-GH9	INCT	R10
-	MOV	*R10+,R11
+	JMP	GE1
+GE4	MOV	*R10+,R11
 	C	@KONE,@KZERO		NE
 	RT
 *
@@ -1179,10 +1308,11 @@ KTPS	DATA	TPS
 KMAGIC	DATA	MAGIC
 KONE	DATA	1
 KZERO	DATA	0
-KFOUR	DATA	4
 ONUM	DATA	>0010,>0020,>0040,>0080,>0008	options 1-5 in the setup value
 KSD	BYTE	1			device: SD card
 KC4	BYTE	4			personality: 99115A
+KC1	BYTE	1			990/12
+KC2	BYTE	2			990/10
 	EVEN
 KIMAG	DATA	IMAGIC
 KIMAGM	DATA	IMAGM
@@ -1201,7 +1331,7 @@ PNAMES	TEXT	'990/10A '
 	TEXT	'code 7  '
 MCRLF	BYTE	>0D,>0A,0
 MBANR	BYTE	>0D,>0A
-	TEXT	'TMS99105A BIOS 0.2'
+	TEXT	'TMS99105A BIOS 0.3'
 	BYTE	>0D,>0A
 	TEXT	'Copyright 2026 Metaforest'
 	BYTE	>0D,>0A
@@ -1233,7 +1363,35 @@ MEPERS	TEXT	'Personality (0 10A, 1 /12, 2 /10, 4 99115A; CR keeps): '
 	BYTE	0
 MEDEV	TEXT	'Device (0 none, 1 SD card, 2 flash image, 3 boot ROM; CR keeps): '
 	BYTE	0
-MEMAP	TEXT	'Device map, hex (CR: the default): '
+MMH	TEXT	'Device map (setup register >7FA0), now '
+	BYTE	0
+MMDEF	TEXT	'the default'
+	BYTE	0
+MMSET	TEXT	'set for this entry'
+	BYTE	0
+MM1	TEXT	' 1 console            '
+	BYTE	0
+MM9902	TEXT	'9902 at >1700'
+	BYTE	>0D,>0A,0
+MMEIA	TEXT	'EIA at >0000'
+	BYTE	>0D,>0A,0
+MM2	TEXT	' 2 console level      '
+	BYTE	0
+MM3	TEXT	' 3 disk level         '
+	BYTE	0
+MM4	TEXT	' 4 line clock level   '
+	BYTE	0
+MM5	TEXT	' 5 back to the default'
+	BYTE	>0D,>0A,0
+MOFF	TEXT	'off'
+	BYTE	0
+MMCHG	TEXT	'Change 1-5 (CR: done): '
+	BYTE	0
+MMCON	TEXT	'Console (0 9902 at >1700, 1 EIA at >0000; CR keeps): '
+	BYTE	0
+MMLVL	TEXT	'Level (0 off, 1-15; CR keeps): '
+	BYTE	0
+MBWHI	TEXT	'Boot entry 1-4 (CR: the first that boots): '
 	BYTE	0
 MEMID	TEXT	'MID (0 trap, 1 Macrostore first; CR keeps): '
 	BYTE	0

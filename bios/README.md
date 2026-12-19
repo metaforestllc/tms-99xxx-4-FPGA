@@ -14,7 +14,7 @@ Tests: `make -C sim bios-tests` runs the BIOS on the core testbench with the fla
 ## On the console
 
 ```
-TMS99105A BIOS 0.2
+TMS99105A BIOS 0.3
 Copyright 2026 Metaforest
 Core ID >3C1C
 Personalities: 990/10A
@@ -34,13 +34,13 @@ In setup every answer ends with a return, a command key included (decision 93): 
 
 | Command (then return) | Does |
 |---|---|
-| 1–4 | edit that boot entry: personality (0 990/10A, 1 990/12, 2 990/10, 4 99115A), device (0 none, 1 SD card; for personality 4 also 2 flash image, 3 boot ROM), device map in hex for the setup register >7FA0, or CR for the personality's default map; for personality 4 also the MID mode (0 trap, 1 Macrostore first), the mapper (a numbered list: 0 10A, 1 99000-style, a TIM99610, decision 81, 2 none) and its options (a numbered list, below), the 99115A setup fields at >7F40 (decision 73) |
+| 1–4 | edit that boot entry: personality (0 990/10A, 1 990/12, 2 990/10, 4 99115A), device (0 none, 1 SD card; for personality 4 also 2 flash image, 3 boot ROM), the device map for the setup register >7FA0 as a numbered list of its fields with their values (1 console, 9902 at >1700 or EIA at >0000; 2, 3, 4 the console, disk and line clock interrupt levels, 0 off; 5 back to the personality's default; decision 95), a number to change one, CR when done; for personality 4 also the MID mode (0 trap, 1 Macrostore first), the mapper (a numbered list: 0 10A, 1 99000-style, a TIM99610, decision 81, 2 none) and its options (a numbered list, below), the 99115A setup fields at >7F40 (decision 73) |
 | D | boot delay, 0–9 seconds (0 boots without waiting; 5 by default, decision 93) |
 | S | save to the flash (the copy not in use) |
 | L | load the settings from the flash again |
 | R | built-in defaults (not saved until S) |
 | P | show the settings |
-| B | boot: the first entry with a device whose personality this build accepts |
+| B | boot: asks which entry, 1–4 (decision 95); a bare return boots the first entry with a device whose personality this build accepts, as the countdown does |
 | CR | the banner page and the settings list again, for a terminal opened after the BIOS started |
 
 ## Notes
