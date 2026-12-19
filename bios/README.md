@@ -4,28 +4,30 @@ The BIOS that a hard reset starts on the board (decision 64 step 2). Hardware an
 
 | File | What |
 |---|---|
-| `bios.asm` | The BIOS, asm990 (`-m 10A`), for the overlay at >E000–>F7FF and >FC00–>FFFF |
+| `bios.asm` | The BIOS, asm990 (`-m 10A`), for the overlay at >D000–>F7FF and >FC00–>FFFF (decision 97) |
 | `mkbios.py` | Object file to the overlay image `bios.hex` (3,584 words, `$readmemh`); fails if anything lands in >F800–>FBFF, the device window |
 
 Build: `tools/setup-toolchain.sh` makes `bios.hex`, as does every `board/cmoda7/build.sh` build, and `sim/Makefile` makes its own copy in `sim/build/bios/`.
 
-To try the setup screens by hand: `tools/biosui.py` runs the BIOS in sim990 on your terminal (Ctrl-C, then `q` and return, to quit). Only the console works there: no settings flash (S fails), no personalities, nothing to boot, and the key that stops the countdown is swallowed by sim990's 9902, so press a second one.
+To try the setup screens by hand: `tools/biosui.py` runs the BIOS in sim990 on your terminal (Ctrl-C, then `q` and return, to quit). Only the console works there: no settings flash (both slots empty, S fails), no personalities, nothing to boot, and the key that stops the countdown is swallowed by sim990's 9902, so press a second one.
 
-Tests: `make -C sim bios-tests` runs the BIOS on the core testbench with the flash model: defaults, a setup session that saves both copies, the bare-return page, backspace and rejected answers (`keys`), and a restart from the saved settings. `make -C sim top-bios` boots V6 to "Year:" through the BIOS on the system top.
+Tests: `make -C sim bios-tests` runs the BIOS on the core testbench with the flash model: defaults, a setup session that saves to slot A, then B, loads each and views A, the bare-return page, backspace and rejected answers (`keys`), and a restart from the saved settings. `make -C sim top-bios` boots V6 to "Year:" through the BIOS on the system top.
 
 ## On the console
 
 ```
-TMS99105A BIOS 0.3
+TMS99105A BIOS 0.4
 Copyright 2026 Metaforest
 Core ID >3C1C
-Personalities: 990/10A
-Settings: none saved, defaults
- delay 5 s
- 1: 990/10A  from SD card
- 2: -
- 3: -
- 4: -
+Personalities: 990/10A  990/12   990/10   99115A
+Slots in the flash:   A (save 3) used at power-up   B empty
+Boot delay: 5 s
+
+ #   Personality Boot from     Device map
+ 1   990/10A     SD card       standard
+ 2   990/12      SD card       standard
+ 3   (empty: boots nothing)
+ 4   (empty: boots nothing)
 Any key for setup ...
 Boot 1: 990/10A  from the SD card
 ```
@@ -36,20 +38,23 @@ In setup every answer ends with a return, a command key included (decision 93): 
 
 | Command (then return) | Does |
 |---|---|
+Every screen explains its choices and what they mean for the software booted, and shows the value now in brackets (decision 97).
+
 | 1–4 | edit that boot entry: personality (0 990/10A, 1 990/12, 2 990/10, 4 99115A), device (0 none, 1 SD card; for personality 4 also 2 flash image, 3 boot ROM), the device map for the setup register >7FA0 as a numbered list of its fields with their values (1 console, 9902 at >1700 or EIA at >0000; 2, 3, 4 the console, disk and line clock interrupt levels, 0 off; 5 back to the personality's default; decision 95), a number to change one, CR when done; for personality 4 also the MID mode (0 trap, 1 Macrostore first), the mapper (a numbered list: 0 10A, 1 99000-style, a TIM99610, decision 81, 2 none) and its options (a numbered list, below), the 99115A setup fields at >7F40 (decision 73) |
 | D | boot delay, 0–9 seconds (0 boots without waiting; 5 by default, decision 93) |
-| S | save to the flash (the copy not in use) |
-| L | load the settings from the flash again |
+| S | save the settings shown to slot A or B (asks which); power-up uses the newest save (decision 97) |
+| L | load slot A or B into the settings shown |
+| V | view slot A or B without loading it |
 | R | built-in defaults (not saved until S) |
-| P | show the settings |
+| H | help: what each personality boots, the device map for DX10 and DNOS, how the slots work |
 | B | boot: asks which entry, 1–4 (decision 95); a bare return boots the first entry with a device whose personality this build accepts, as the countdown does |
-| CR | the banner page and the settings list again, for a terminal opened after the BIOS started |
+| CR | the banner page and the setup page again, for a terminal opened after the BIOS started |
 
 ## Notes
 
-- Each entry's 99115A setup value is a byte of the record (bytes 24–27, which older records leave at 0, the defaults). The list shows it for a personality 4 entry when it isn't 0, as `, MID 0, mapper 2`; the boot writes it to >7F40 after the personality code, whose write resets the field. The options are asked for after the mapper as numerals for the options to turn on (decisions 83, 85, 93: 1 protection, 2 I/D separation, 3 LDS/LDD to the instruction space, 4 mapped supervisor, all four for mapper 1; 5 restartable faults, either mapper; `0` alone for none), shown first as a list with the ones now on, and listed as `, options 1 5` when any is on. They are bits 4–7 of the byte, and bit 3 for the restartable faults; the boot writes >7F40 bits 0–8 (LDCR 9: bits 0–2, bits 4–7, bit 8 from the byte's bit 3, and bit 3, the Macrostore lock, always 0), so the options act at once and an entry without them turns them off.
-- A personality 4 entry (decision 74) is loaded by the BIOS before the hand-over, as the 99115A has no >F800 window and takes its LOAD vector from RAM: device 1 reads a boot image from the SD card's sector 0 on, device 2 one from the flash at >3C0000, device 3 copies the resident boot ROM to RAM >FC00. A boot image has a 5-word header (>9915, load address, length in words, WP, PC), or with magic >9916 two more words, a Macrostore address and length, whose section the BIOS sends through the load port at >7F00/>7F20 before the hand-over (decision 78); it may not touch >0100–>0FFF or >E000–>F7FF; the BIOS writes its WP and PC to >FFFC. Format and rules: `docs/disk-programming.md` §8; example `sw/board/hello99.asm`. A refused image prints `no boot image`, a failed read `disk error`, and the next entry is tried.
-- Settings live at flash >3FE000 (copy A) and >3FF000 (copy B), far above the bitstream. A save erases one 4 KB sector and programs 44 bytes.
+- Each entry's 99115A setup value is a byte of the record (bytes 24–27, which older records leave at 0, the defaults). The list shows it for a personality 4 entry on a second line, `MID opcodes: trap; mapper: none; options: none`; the boot writes it to >7F40 after the personality code, whose write resets the field. The options are asked for after the mapper as numerals for the options to turn on (decisions 83, 85, 93: 1 protection, 2 I/D separation, 3 LDS/LDD to the instruction space, 4 mapped supervisor, all four for mapper 1; 5 restartable faults, either mapper; `0` alone for none), shown first as a list with the ones now on, and listed as `options: 1 5`. They are bits 4–7 of the byte, and bit 3 for the restartable faults; the boot writes >7F40 bits 0–8 (LDCR 9: bits 0–2, bits 4–7, bit 8 from the byte's bit 3, and bit 3, the Macrostore lock, always 0), so the options act at once and an entry without them turns them off.
+- A personality 4 entry (decision 74) is loaded by the BIOS before the hand-over, as the 99115A has no >F800 window and takes its LOAD vector from RAM: device 1 reads a boot image from the SD card's sector 0 on, device 2 one from the flash at >3C0000, device 3 copies the resident boot ROM to RAM >FC00. A boot image has a 5-word header (>9915, load address, length in words, WP, PC), or with magic >9916 two more words, a Macrostore address and length, whose section the BIOS sends through the load port at >7F00/>7F20 before the hand-over (decision 78); it may not touch >0100–>0FFF or >D000–>F7FF (decision 97); the BIOS writes its WP and PC to >FFFC. Format and rules: `docs/disk-programming.md` §8; example `sw/board/hello99.asm`. A refused image prints `no boot image`, a failed read `disk error`, and the next entry is tried.
+- Settings live at flash >3FE000 (slot A) and >3FF000 (slot B), far above the bitstream. A save erases one 4 KB sector and programs 44 bytes; its save number is one more than the larger of the two slots'.
 - R0 can't be an index register on the 990: `@TABLE(R0)` assembles as `@TABLE`.
 - `STCR` with a count of 8 or less puts the byte in the register's left half: the flash status's WIP bit is then bit 7, which `SLA R0,8` pushes out into carry, not into the sign.
 - MOV sets the status bits, so a routine that returns a result in EQ restores R11 from the stack before its last compare.

@@ -4,7 +4,7 @@
 * boot-sequence.md "Personalities and the BIOS"). The design is Claude's.
 *
 * Runs from the BIOS overlay, which is on after a hard reset: logical
-* >E000->F7FF and >FC00->FFFF (the LOAD vector at >FFFC brings us here),
+* >D000->F7FF and >FC00->FFFF (decision 97; the LOAD vector at >FFFC brings us here),
 * with mapping off and the 990/10A personality. RAM >0100->0FFF is ours.
 *
 *   1. 9902 console at >1700 up; banner; core ID; the personality codes
@@ -36,7 +36,7 @@
 *      address and a length in words; that many words follow the image's
 *      length, are loaded after it, and go through the load port at >7F00
 *      and >7F20 to Macrostore before the hand-over.
-*      It may not touch >0100->0FFF (ours) or >E000->F7FF (the overlay).
+*      It may not touch >0100->0FFF (ours) or >D000->F7FF (the overlay).
 *      Writes at >F800 and up, and the boot ROM's copy at physical
 *      >1FF000, go through map file 2 (LDS, LDD) with mapping on and map
 *      file 0 the identity.
@@ -67,6 +67,12 @@ TICKS	EQU	>0140		line clock ticks
 PMASK	EQU	>0142		personality codes accepted (bit n, LSB = code 0)
 CURSLT	EQU	>0144		copy in use: 0 none, 1 A, 2 B
 BTEND	EQU	>0146		BOOT: the entry number after the last to try
+SEQS	EQU	>0148		slots A and B: save numbers, 0 empty (2 words)
+DIRTY	EQU	>014C		not 0: the settings changed since loaded or saved
+REC	EQU	>014E		SHOW: the record shown
+APR	EQU	>0150		ASK: the prompt
+AMAX	EQU	>0152		ASK: the largest value
+DEFV	EQU	>0154		ASK: the value now, shown in [ ]
 SET	EQU	>0200		the settings record, 44 bytes
 RDBUF	EQU	>0240		a record read back, 44 bytes
 LBUF	EQU	>0280		a console line, up to 8 bytes
@@ -92,7 +98,7 @@ MAGIC	EQU	>B105
 RECLEN	EQU	44
 TPS	EQU	120		ticks a second
 *
-	AORG	>E000
+	AORG	>D000
 *
 * ---------------------------------------------------------------- start
 START	LIMI	0
@@ -105,6 +111,7 @@ START	LIMI	0
 	BL	@PROBE
 	BL	@BANNER
 	BL	@LOAD
+	BL	@SLTLN
 	BL	@SHOW
 * the boot delay
 	MOV	@SET+6,R5
@@ -138,20 +145,18 @@ WT3	LIMI	0
 	JEQ	SPAGE
 *
 * ---------------------------------------------------------------- setup
+* (decision 97: slots A and B chosen by name; each screen says what its
+* choices do)
 SETUP	LI	R10,STACK
-	LI	R1,MSETUP
-	BL	@PUTS
-	BL	@SHOW
-SPROMT	LI	R1,MCMD
+	BL	@PAGE
+SPROMT	LI	R10,STACK
+	LI	R1,MCMD
 	BL	@GETCMD			a key and a return
-	MOV	R0,R0			a bare return: the banner page and the
-	JNE	SC0			list again, for a terminal opened late
+	MOV	R0,R0			a bare return: the banner and the page
+	JNE	SC0			again, for a terminal opened late
 SPAGE	LI	R10,STACK
 	BL	@BANNER
-	LI	R1,MSETUP
-	BL	@PUTS
-	BL	@SHOW
-	JMP	SPROMT
+	B	@SETUP
 SC0	CI	R0,>3100		'1'-'4'
 	JL	SC1
 	CI	R0,>3400
@@ -159,28 +164,62 @@ SC0	CI	R0,>3100		'1'-'4'
 	B	@EDIT
 SC1	CI	R0,>4400		'D'
 	JNE	SC2
+	LI	R1,MDLYX
+	BL	@PUTS
+	MOV	@SET+6,@DEFV
+	LI	R0,9
+	MOV	R0,@AMAX
 	LI	R1,MDLY
-	LI	R2,9
-	BL	@GETDIG
-	JNE	SPROMT			nothing entered
+	BL	@ASK
+	JNE	SPROMT
 	MOV	R0,@SET+6
-	JMP	SPROMT
+	SETO	@DIRTY
+	B	@SETUP
 SC2	CI	R0,>5300		'S'
 	JNE	SC3
+	LI	R1,MSVQ
+	BL	@GETAB
+	MOV	R8,R8
+	JEQ	SC2X
 	BL	@SAVE
-	JMP	SPROMT
+	B	@SPROMT
+SC2X	B	@SPROMT
 SC3	CI	R0,>4C00		'L'
 	JNE	SC4
-	BL	@LOAD
-	BL	@SHOW
-	JMP	SPROMT
-SC4	CI	R0,>5200		'R'
-	JNE	SC5
-	BL	@DEFLT
-	LI	R1,MDEF
+	LI	R1,MLDQ
+	BL	@GETAB
+	MOV	R8,R8
+	JEQ	SC3X
+	MOV	R8,R0
+	BL	@SLADR
+	BL	@RDREC
+	JNE	SCE
+	BL	@TAKE
+	MOV	R8,@CURSLT
+	CLR	@DIRTY
+	B	@SETUP
+SC3X	B	@SPROMT
+SCE	LI	R1,MSLE
 	BL	@PUTS
-	BL	@SHOW
-	JMP	SPROMT
+	B	@SPROMT
+SC4	CI	R0,>5600		'V'
+	JNE	SC5
+	LI	R1,MVWQ
+	BL	@GETAB
+	MOV	R8,R8
+	JEQ	SPROMT
+	MOV	R8,R0
+	BL	@SLADR
+	BL	@RDREC
+	JNE	SCE
+	LI	R1,MVW1
+	BL	@PUTS
+	BL	@PSLOT
+	LI	R1,MVW2
+	BL	@PUTS
+	LI	R3,RDBUF
+	BL	@SHOWR
+	B	@SPROMT
 SC5	CI	R0,>4200		'B'
 	JNE	SC6
 	LI	R1,MBWHI		which entry (decision 95)
@@ -189,43 +228,152 @@ SC5	CI	R0,>4200		'B'
 	JEQ	SC5A
 	CLR	R0			a bare return: the first that boots
 SC5A	BL	@BOOT
-	JMP	SPROMT
-SC6	CI	R0,>5000		'P'
+	B	@SPROMT
+SC6	CI	R0,>5200		'R'
 	JNE	SC7
-	BL	@SHOW
-	JMP	SPROMT
-SC7	LI	R1,MHELP
+	BL	@DEFLT
+	CLR	@CURSLT
+	SETO	@DIRTY
+	B	@SETUP
+SC7	CI	R0,>4800		'H'
+	JNE	SC8
+	LI	R1,MHLP
 	BL	@PUTS
-	JMP	SPROMT
+	B	@SPROMT
+SC8	LI	R1,MHELP
+	BL	@PUTS
+	B	@SPROMT
+*
+* PAGE: the setup page: what happens at power-up, the slots, the
+* settings, the commands
+PAGE	DECT	R10
+	MOV	R11,*R10
+	LI	R1,MSETUP
+	BL	@PUTS
+	BL	@SLTLN
+	LI	R1,MWK			where the settings shown came from
+	BL	@PUTS
+	MOV	@CURSLT,R8
+	JNE	PG1
+	LI	R1,MWKD
+	BL	@PUTS
+	JMP	PG2
+PG1	LI	R1,MWKS
+	BL	@PUTS
+	BL	@PSLOT
+PG2	MOV	@DIRTY,R0
+	JEQ	PG3
+	LI	R1,MWKC
+	BL	@PUTS
+PG3	BL	@CRLF
+	BL	@SHOW
+	LI	R1,MMENU
+	BL	@PUTS
+	MOV	*R10+,R11
+	RT
+*
+* GETAB: the prompt at R1, then A or B and a return: R8 = 1 or 2; 0 for a
+* bare return. Anything else prints '?' and asks again. Uses R0-R8.
+GETAB	DECT	R10
+	MOV	R11,*R10
+	MOV	R1,R7
+GA1	MOV	R7,R1
+	BL	@GETCMD
+	CLR	R8
+	MOV	R0,R0
+	JEQ	GA2
+	SRL	R0,8
+	AI	R0,->40
+	MOV	R0,R8
+	JLT	GA3
+	JEQ	GA3
+	CI	R8,2
+	JLE	GA2
+GA3	LI	R1,MHELP
+	BL	@PUTS
+	JMP	GA1
+GA2	MOV	*R10+,R11
+	RT
+*
+* PSLOT: print slot R8's letter and ' (save N)'. Keeps R7-R9.
+PSLOT	DECT	R10
+	MOV	R11,*R10
+	MOV	R8,R0
+	AI	R0,>40
+	SWPB	R0
+	BL	@PUTC
+	LI	R1,MSAVEN
+	BL	@PUTS
+	MOV	R8,R1
+	SLA	R1,1
+	MOV	@SEQS-2(R1),R0
+	BL	@PNUM
+	LI	R0,>2900		')'
+	BL	@PUTC
+	MOV	*R10+,R11
+	RT
 *
 * EDIT: edit entry R0 ('1'-'4' in the left byte)
 EDIT	SRL	R0,8
-	AI	R0,->31
+	AI	R0,->30
+	MOV	R0,R8			R8 = the entry number
+	DEC	R0
 	SLA	R0,2
 	AI	R0,SET+8
 	MOV	R0,R9			R9 = the entry
+	SETO	@DIRTY
+	LI	R1,MEDH
+	BL	@PUTS
+	MOV	R8,R0
+	BL	@PDIG
+	LI	R1,MEDH2
+	BL	@PUTS
+	LI	R1,MPERSL		the personality
+	BL	@PUTS
+	MOVB	*R9,R0
+	SRL	R0,8
+	MOV	R0,@DEFV
+	LI	R0,7
+	MOV	R0,@AMAX
 	LI	R1,MEPERS
-	LI	R2,7
-	BL	@GETDIG
+	BL	@ASK
 	JNE	ED1
 	SWPB	R0
 	MOVB	R0,*R9
-ED1	LI	R1,MEDEV
-	LI	R2,3
-	BL	@GETDIG
+ED1	LI	R1,MDEVL		the device
+	BL	@PUTS
+ED1A	MOVB	@1(R9),R0
+	SRL	R0,8
+	MOV	R0,@DEFV
+	LI	R0,3
+	MOV	R0,@AMAX
+	LI	R1,MEDEV
+	BL	@ASK
 	JNE	ED2
-	SWPB	R0
+	CI	R0,2			2 and 3: a 99115A entry only
+	JL	ED1B
+	CB	*R9,@KC4
+	JEQ	ED1B
+	LI	R1,MDEVW
+	BL	@PUTS
+	JMP	ED1A
+ED1B	SWPB	R0
 	MOVB	R0,@1(R9)
-ED2	BL	@EDMAP			the device map: a numbered list
-ED4	CB	*R9,@KC4		a 99115A entry: MID mode and mapper
+ED2	BL	@EDMAP			the device map
+	CB	*R9,@KC4		a 99115A entry: MID mode, mapper, options
 	JNE	ED6
-	MOV	R9,R7			R7 = its setup byte, SET+24+entry
-	AI	R7,-SET-8
-	SRL	R7,2
-	AI	R7,SET+24
+	MOV	R8,R7			R7 = its setup byte, SET+24+entry-1
+	AI	R7,SET+23
+	LI	R1,MMIDL
+	BL	@PUTS
+	MOVB	*R7,R0
+	SRL	R0,8
+	ANDI	R0,1
+	MOV	R0,@DEFV
+	LI	R0,1
+	MOV	R0,@AMAX
 	LI	R1,MEMID
-	LI	R2,1
-	BL	@GETDIG
+	BL	@ASK
 	JNE	ED5
 	MOVB	*R7,R3
 	SRL	R3,8
@@ -233,15 +381,16 @@ ED4	CB	*R9,@KC4		a 99115A entry: MID mode and mapper
 	SOC	R0,R3
 	SWPB	R3
 	MOVB	R3,*R7
-ED5	LI	R1,MMAPH		the mapper: a numbered list
+ED5	LI	R1,MMAPL		the mapper
 	BL	@PUTS
 	MOVB	*R7,R0
 	SRL	R0,9
 	ANDI	R0,3
-	BL	@PDIG
-	LI	R1,MMAPL
-	LI	R2,2
-	BL	@GETDIG
+	MOV	R0,@DEFV
+	LI	R0,2
+	MOV	R0,@AMAX
+	LI	R1,MEMAPR
+	BL	@ASK
 	JNE	ED5A
 	SLA	R0,1
 	MOVB	*R7,R3
@@ -255,8 +404,7 @@ ED5A	LI	R1,MOPTH		the options (decisions 83, 85): numbered
 	MOVB	*R7,R0
 	SRL	R0,8
 	BL	@POPTS
-	LI	R1,MOPTL
-	BL	@PUTS
+	BL	@CRLF
 ED5B	LI	R1,MEOPT		numerals for the options on, 0 none
 	LI	R3,5
 	BL	@GETLN
@@ -293,8 +441,7 @@ ED5F	MOVB	*R7,R3
 	SOC	R5,R3
 	SWPB	R3
 	MOVB	R3,*R7
-ED6	BL	@SHOW
-	B	@SPROMT
+ED6	B	@SETUP
 *
 * ---------------------------------------------------------------- boot
 * BOOT: try the entries in order; returns if none can be booted
@@ -432,9 +579,9 @@ LH2	BL	@HCHK			the magic; R4 = length in words, all of it
 	JHE	LH3
 	CI	R5,>0100
 	JHE	LBAD
-LH3	CI	R3,>F800		not >E000->F7FF
+LH3	CI	R3,>F800		not >D000->F7FF
 	JHE	LH4
-	CI	R5,>E000
+	CI	R5,>D000
 	JHE	LBAD
 LH4	CI	R6,1
 	JNE	LFL
@@ -578,44 +725,93 @@ DF1	CLR	*R0+
 	MOV	R0,@SET+8
 	RT
 *
-* LOAD: read both copies, keep the better in SET; CURSLT; prints which
+* SLADR: slot R0 (1 A, 2 B) -> its flash address R1:R2 (>3FE000, >3FF000)
+SLADR	LI	R1,>003F
+	LI	R2,>D000
+	SLA	R0,12
+	A	R0,R2
+	RT
+*
+* SCAN: read both slots; SEQS = their save numbers, 0 if empty or bad.
+* Keeps R7, R9.
+SCAN	DECT	R10
+	MOV	R11,*R10
+	LI	R8,1
+SN1	MOV	R8,R0
+	BL	@SLADR
+	BL	@RDREC
+	JEQ	SN2
+	CLR	R0
+	JMP	SN3
+SN2	MOV	@RDBUF+4,R0
+SN3	MOV	R8,R1
+	SLA	R1,1
+	MOV	R0,@SEQS-2(R1)
+	INC	R8
+	CI	R8,3
+	JL	SN1
+	MOV	*R10+,R11
+	RT
+*
+* NEWEST: R0 = the slot with the newest save (1 A, 2 B), 0 if both empty
+NEWEST	CLR	R0
+	MOV	@SEQS,R1
+	MOV	@SEQS+2,R2
+	C	R2,R1
+	JH	NW2
+	MOV	R1,R1
+	JEQ	NW3
+	LI	R0,1
+	RT
+NW2	LI	R0,2
+NW3	RT
+*
+* LOAD: scan the slots and take the newest save into SET, or the defaults
 LOAD	DECT	R10
 	MOV	R11,*R10
-	CLR	@CURSLT
+	BL	@SCAN
 	BL	@DEFLT
-	LI	R1,>003F		copy A
-	LI	R2,>E000
+	CLR	@CURSLT
+	CLR	@DIRTY
+	BL	@NEWEST
+	MOV	R0,R8
+	JEQ	LD1
+	BL	@SLADR
 	BL	@RDREC
-	JNE	LD1
 	BL	@TAKE
-	LI	R0,1
-	MOV	R0,@CURSLT
-LD1	LI	R1,>003F		copy B
-	LI	R2,>F000
-	BL	@RDREC
-	JNE	LD2
-	MOV	@CURSLT,R0		B wins if A is bad or older
-	JEQ	LD1A
-	C	@RDBUF+4,@SET+4
-	JLE	LD2
-LD1A	BL	@TAKE
-	LI	R0,2
-	MOV	R0,@CURSLT
-LD2	LI	R1,MSETS
+	MOV	R8,@CURSLT
+LD1	MOV	*R10+,R11
+	RT
+*
+* SLTLN: the two slots, and which one power-up uses
+SLTLN	DECT	R10
+	MOV	R11,*R10
+	LI	R1,MSLT
 	BL	@PUTS
-	MOV	@CURSLT,R0
-	JNE	LD3
-	LI	R1,MDEFS
+	LI	R8,1
+SL1	LI	R1,MSLS
 	BL	@PUTS
-	JMP	LD4
-LD3	AI	R0,>40			'A' or 'B'
+	MOV	R8,R1
+	SLA	R1,1
+	MOV	@SEQS-2(R1),R0
+	JNE	SL2
+	MOV	R8,R0
+	AI	R0,>40
 	SWPB	R0
 	BL	@PUTC
-	LI	R1,MSEQ
+	LI	R1,MSLX
 	BL	@PUTS
-	MOV	@SET+4,R0
-	BL	@PHEX
-LD4	BL	@CRLF
+	JMP	SL3
+SL2	BL	@PSLOT
+	BL	@NEWEST
+	C	R0,R8
+	JNE	SL3
+	LI	R1,MPWR
+	BL	@PUTS
+SL3	INC	R8
+	CI	R8,3
+	JL	SL1
+	BL	@CRLF
 	MOV	*R10+,R11
 	RT
 *
@@ -647,22 +843,22 @@ RR1	MOV	*R10+,R11
 	C	@KONE,@KZERO		NE
 	RT
 *
-* SAVE: write SET to the copy not in use, with the next sequence number,
-* and read it back
+* SAVE: write SET to slot R8 (1 A, 2 B) as the newest save, and read it
+* back
 SAVE	DECT	R10
 	MOV	R11,*R10
-	INC	@SET+4
+	MOV	@SEQS,R0		the next save number
+	C	@SEQS+2,R0
+	JLE	SV0
+	MOV	@SEQS+2,R0
+SV0	INC	R0
+	MOV	R0,@SET+4
 	LI	R3,SET
 	BL	@CRC
 	MOV	R1,@SET+42
-	LI	R1,>003F
-	LI	R2,>E000		A, unless A is in use
-	LI	R8,1			R8 = the copy written
-	C	@CURSLT,R8
-	JNE	SV1
-	LI	R2,>F000
-	INC	R8
-SV1	MOV	R1,R6
+	MOV	R8,R0
+	BL	@SLADR
+	MOV	R1,R6
 	MOV	R2,R7
 	BL	@FERASE
 	MOV	R6,R1
@@ -681,17 +877,21 @@ SV1A	C	*R3+,*R4+
 	JNE	SV2
 	DEC	R0
 	JNE	SV1A
+	MOV	R8,R1
+	SLA	R1,1
+	MOV	@SET+4,@SEQS-2(R1)
 	MOV	R8,@CURSLT
+	CLR	@DIRTY
 	LI	R1,MSAVED
 	BL	@PUTS
-	MOV	@CURSLT,R0
-	AI	R0,>40
-	SWPB	R0
-	BL	@PUTC
-	BL	@CRLF
+	BL	@PSLOT
+	LI	R1,MSAVD2
+	BL	@PUTS
 	MOV	*R10+,R11
 	RT
-SV2	LI	R1,MSVERR
+SV2	MOV	R8,R1			the slot is now unknown: scan again
+	BL	@SCAN
+	LI	R1,MSVERR
 	BL	@PUTS
 	MOV	*R10+,R11
 	RT
@@ -713,70 +913,78 @@ CR3	DEC	R6
 	JNE	CR1
 	RT
 *
-* SHOW: the delay and the entries
-SHOW	DECT	R10
+* SHOW: the boot delay and the entries of SET; SHOWR: of the record at R3
+SHOW	LI	R3,SET
+SHOWR	DECT	R10
 	MOV	R11,*R10
+	MOV	R3,@REC
 	LI	R1,MDLY2
 	BL	@PUTS
-	MOV	@SET+6,R0
-	BL	@PDIG
-	LI	R1,MSECS
+	MOV	@REC,R9
+	MOV	@6(R9),R0
+	BL	@PNUM
+	LI	R1,MSECS		and the table's header
 	BL	@PUTS
-	LI	R9,SET+8
+	AI	R9,8
 	LI	R8,1
 SH1	LI	R0,>2000
 	BL	@PUTC
 	MOV	R8,R0
 	BL	@PDIG
-	LI	R1,MCOLON
+	LI	R1,MSP3
 	BL	@PUTS
 	MOVB	@1(R9),R0
 	JNE	SH2
-	LI	R1,MNONE2
+	LI	R1,MEMPTY
 	BL	@PUTS
 	JMP	SH4
 SH2	MOVB	*R9,R0
 	SRL	R0,8
 	BL	@PNAME
-	LI	R1,MFROM
+	LI	R1,MSP4
 	BL	@PUTS
 	MOVB	@1(R9),R1
 	SRL	R1,8
 	CI	R1,3
-	JH	SH2A
-	DEC	R1
-	SLA	R1,1
+	JLE	SH2A
+	LI	R1,4
+SH2A	SLA	R1,1
 	MOV	@MDEVN(R1),R1
-	JMP	SH2B
-SH2A	LI	R1,MDEVQ
-SH2B	BL	@PUTS
+	BL	@PUTS
 	MOV	@2(R9),R0
-	JEQ	SH3
-	LI	R1,MMAP
+	JNE	SH3
+	LI	R1,MSTD
+	BL	@PUTS
+	JMP	SH3A
+SH3	LI	R1,MCUST
 	BL	@PUTS
 	MOV	@2(R9),R0
 	ANDI	R0,>1FFF
 	BL	@PHEX
-SH3	CB	*R9,@KC4		99115A: the setup value, if not 0
+SH3A	CB	*R9,@KC4		99115A: its setup on a second line
 	JNE	SH4
-	MOVB	@SET+23(R8),R7
+	BL	@CRLF
+	MOV	@REC,R7
+	A	R8,R7
+	MOVB	@23(R7),R7
 	SRL	R7,8
-	JEQ	SH4
-	LI	R1,MSMID
+	LI	R1,MP99A
 	BL	@PUTS
+	LI	R1,MTRAP
 	MOV	R7,R0
 	ANDI	R0,1
-	BL	@PDIG
-	LI	R1,MSMAP
+	JEQ	SH3B
+	LI	R1,MMACR
+SH3B	BL	@PUTS
+	LI	R1,MP99B
 	BL	@PUTS
-	MOV	R7,R0
-	SRL	R0,1
-	ANDI	R0,3
-	BL	@PDIG
-	MOV	R7,R0			the options, if any, as numerals
-	ANDI	R0,>00F8
-	JEQ	SH4
-	LI	R1,MSOPT
+	MOV	R7,R1
+	SRL	R1,1
+	ANDI	R1,3
+	SLA	R1,1
+	MOV	@MMAPN(R1),R1
+	BL	@PUTS
+	LI	R1,MP99C
 	BL	@PUTS
 	MOV	R7,R0
 	BL	@POPTS
@@ -789,39 +997,40 @@ SH4	BL	@CRLF
 	RT
 *
 * EDMAP: the device map of entry R9 (setup register >7FA0, value bits 0-12)
-* as a numbered list of its fields, with their values now; a field number
-* asks for its value (decision 95). A change stores >8000 + the value.
+* as a numbered list of its fields, now and standard; a field number asks
+* for its value (decisions 95, 97). A change stores >8000 + the value.
 * Keeps R8, R9.
 EDMAP	DECT	R10
 	MOV	R11,*R10
-EM1	LI	R1,MMH
+	LI	R1,MMEXP
 	BL	@PUTS
-	LI	R1,MMDEF
-	MOV	@2(R9),R0
-	JEQ	EM2
-	LI	R1,MMSET
-EM2	BL	@PUTS
+EM1	LI	R1,MMHD
+	BL	@PUTS
+	MOVB	*R9,R0
+	SRL	R0,8
+	BL	@PNAME
 	BL	@CRLF
-	BL	@MAPV			R6 = the map
+	BL	@MAPV			R6 = the map now
 	LI	R1,MM1
 	BL	@PUTS
-	LI	R1,MM9902
 	MOV	R6,R0
-	ANDI	R0,>1000
-	JEQ	EM3
-	LI	R1,MMEIA
-EM3	BL	@PUTS
+	BL	@PCON
+	BL	@MAPD			R7 = the standard map
+	MOV	R7,R0
+	BL	@PCON
+	BL	@CRLF
 	LI	R1,MM2			console level, value bits 4-7
-	MOV	R6,R0
-	SRL	R0,4
-	BL	@PLVL
+	BL	@PUTS
+	LI	R0,4
+	BL	@PLV2
 	LI	R1,MM3			disk level, bits 8-11
-	MOV	R6,R0
-	SRL	R0,8
-	BL	@PLVL
+	BL	@PUTS
+	LI	R0,8
+	BL	@PLV2
 	LI	R1,MM4			line clock level, bits 0-3
-	MOV	R6,R0
-	BL	@PLVL
+	BL	@PUTS
+	CLR	R0
+	BL	@PLV2
 	LI	R1,MM5
 	BL	@PUTS
 EM4	LI	R1,MMCHG
@@ -832,15 +1041,21 @@ EM4	LI	R1,MMCHG
 	JEQ	EM4
 	CI	R0,5
 	JNE	EM5
-	CLR	@2(R9)			the default
+	CLR	@2(R9)			the standard map
 	JMP	EM1
 EM5	BL	@MAPV
 	CI	R0,1
 	JNE	EM6
+	MOV	R6,R0
+	SRL	R0,12
+	ANDI	R0,1
+	MOV	R0,@DEFV
+	LI	R0,1
+	MOV	R0,@AMAX
 	LI	R1,MMCON
-	LI	R2,1
-	BL	@GETDIG
+	BL	@ASK
 	JNE	EM1
+	BL	@MAPV
 	ANDI	R6,>EFFF
 	SLA	R0,12
 	SOC	R0,R6
@@ -851,30 +1066,40 @@ EM6	MOV	R0,R7			R7 = the field's shift: 4, 8 or 0
 	CI	R7,12
 	JNE	EM7
 	CLR	R7
-EM7	LI	R1,MMLVL
-	LI	R2,15
-	BL	@GETDEC
+EM7	MOV	R6,R0
+	MOV	R7,R1
+	JEQ	EM7B
+EM7A	SRL	R0,1
+	DEC	R1
+	JNE	EM7A
+EM7B	ANDI	R0,>000F
+	MOV	R0,@DEFV
+	LI	R0,15
+	MOV	R0,@AMAX
+	LI	R1,MMLVL
+	BL	@ASK
 	JNE	EM1
-	BL	@MAPV			(GETDEC changes R6)
+	BL	@MAPV			(ASK changes R6)
 	LI	R1,>000F		clear the field: >000F shifted
 	MOV	R7,R7
 	JEQ	EM8
 	MOV	R7,R2
-EM7A	SLA	R1,1
+EM7C	SLA	R1,1
 	SLA	R0,1
 	DEC	R2
-	JNE	EM7A
+	JNE	EM7C
 EM8	SZC	R1,R6
 	SOC	R0,R6
 EM9	ANDI	R6,>1FFF
 	ORI	R6,>8000
 	MOV	R6,@2(R9)
-	JMP	EM1
+	B	@EM1
 EMX	MOV	*R10+,R11
 	RT
 *
 * MAPV: R6 = the device map of entry R9: its own, or its personality's
-* default (codes 1 and 2 >1D65, the others >0D85; spec 10.4)
+* standard (codes 1 and 2 >1D65, the others >0D85; spec 10.4).
+* MAPD: R7 = the standard. Both keep the other registers.
 MAPV	MOV	@2(R9),R6
 	JEQ	MV1
 	ANDI	R6,>1FFF
@@ -886,27 +1111,63 @@ MV1	LI	R6,>0D85
 	JNE	MV3
 MV2	LI	R6,>1D65
 MV3	RT
+MAPD	LI	R7,>0D85
+	CB	*R9,@KC1
+	JEQ	MD2
+	CB	*R9,@KC2
+	JNE	MD3
+MD2	LI	R7,>1D65
+MD3	RT
 *
-* PLVL: print the text at R1, the level in R0's low 4 bits (0 'off'), CRLF.
-* Keeps R6-R9.
-PLVL	DECT	R10
+* PCON: the console of map R0, padded to 20 columns
+PCON	LI	R1,MM9902
+	ANDI	R0,>1000
+	JEQ	PC2
+	LI	R1,MMEIA
+PC2	B	@PUTS
+*
+* PLV2: the level field at shift R0 of the map now (R6) and the standard
+* (R7), each padded to 20 columns, then CRLF. Keeps R6-R9.
+PLV2	DECT	R10
 	MOV	R11,*R10
-	ANDI	R0,>000F
+	DECT	R10
+	MOV	R0,*R10			the shift
+	MOV	R6,R0
+	MOV	*R10,R1
+	BL	@PLVS
+	MOV	R7,R0
+	MOV	*R10+,R1
+	BL	@PLVS
+	BL	@CRLF
+	MOV	*R10+,R11
+	RT
+*
+* PLVS: the level (R0 >> R1) & >F, 0 as 'off', padded to 20 columns.
+* Keeps R6-R9.
+PLVS	DECT	R10
+	MOV	R11,*R10
+	MOV	R1,R1
+	JEQ	LV2
+LV1	SRL	R0,1
+	DEC	R1
+	JNE	LV1
+LV2	ANDI	R0,>000F
 	MOV	R0,R5
-	BL	@PUTS
-	MOV	R5,R0
-	JNE	PL4
+	JNE	LV3
 	LI	R1,MOFF
 	BL	@PUTS
-	JMP	PL6
-PL4	CI	R0,10
-	JL	PL5
-	LI	R0,1
-	BL	@PDIG
-	MOV	R5,R0
-	AI	R0,-10
-PL5	BL	@PDIG
-PL6	BL	@CRLF
+	LI	R5,17
+	JMP	LV5
+LV3	BL	@PNUM
+	LI	R0,19
+	CI	R5,10
+	JL	LV4
+	DEC	R0
+LV4	MOV	R0,R5
+LV5	LI	R0,>2000
+	BL	@PUTC
+	DEC	R5
+	JNE	LV5
 	MOV	*R10+,R11
 	RT
 *
@@ -1249,43 +1510,69 @@ GD3	MOV	*R10+,R11
 	C	@KONE,@KZERO		NE
 	RT
 *
-* GETDEC: the prompt at R1, a number from 0 to R2 (one or two digits) and
-* a return: EQ and R0 = its value; NE for a bare return. Anything else
-* prints '?' and asks again. Uses R0-R6.
-GETDEC	DECT	R10
+* ASK: print the prompt at R1, then ' [' the value now (DEFV) ']: ', and
+* read a number from 0 to AMAX (one or two digits) and a return: EQ and
+* R0 = its value; NE for a bare return, which keeps the value. Anything
+* else prints '?' and asks again (decision 97). Uses R0-R6.
+ASK	DECT	R10
 	MOV	R11,*R10
-	MOV	R1,R5
-GE1	MOV	R5,R1
+	MOV	R1,@APR
+AS1	MOV	@APR,R1
+	BL	@PUTS
+	LI	R1,MBRA
+	BL	@PUTS
+	MOV	@DEFV,R0
+	BL	@PNUM
+	LI	R1,MBRB
 	LI	R3,2
 	BL	@GETLN
-	JEQ	GE4
+	JEQ	AS4
 	CLR	R6			value
 	LI	R3,LBUF
-GE2	CLR	R0
+AS2	CLR	R0
 	MOVB	*R3+,R0
 	SRL	R0,8
 	AI	R0,->30
-	JLT	GE3
+	JLT	AS3
 	CI	R0,9
-	JH	GE3
+	JH	AS3
 	MOV	R6,R1			R6 x 10 + the digit
 	SLA	R6,2
 	A	R1,R6
 	SLA	R6,1
 	A	R0,R6
 	DEC	R4
-	JNE	GE2
-	C	R6,R2
-	JH	GE3
+	JNE	AS2
+	C	R6,@AMAX
+	JH	AS3
 	MOV	R6,R0
 	MOV	*R10+,R11
 	C	R0,R0			EQ
 	RT
-GE3	LI	R1,MHELP
+AS3	LI	R1,MHELP
 	BL	@PUTS
-	JMP	GE1
-GE4	MOV	*R10+,R11
+	JMP	AS1
+AS4	MOV	*R10+,R11
 	C	@KONE,@KZERO		NE
+	RT
+*
+* PNUM: print R0 in decimal. Uses R0, R2-R4; keeps R5-R9.
+PNUM	DECT	R10
+	MOV	R11,*R10
+	CLR	R4			digits
+	MOV	R0,R3
+NU1	CLR	R2
+	DIV	@K10,R2			R2 = R2:R3 / 10, R3 = the remainder
+	DECT	R10
+	MOV	R3,*R10
+	INC	R4
+	MOV	R2,R3
+	JNE	NU1
+NU2	MOV	*R10+,R0
+	BL	@PDIG
+	DEC	R4
+	JNE	NU2
+	MOV	*R10+,R11
 	RT
 *
 * BANNER: the banner, the core ID and the personalities found by PROBE
@@ -1319,7 +1606,9 @@ KIMAGM	DATA	IMAGM
 MFID	DATA	0,0,0,0,0,0		map file: the identity
 MFRC	DATA	0,>F7A0,0,0,0,0		map file: >FC00 at physical >1FF000
 MSRC	DATA	MSD,MFLI,MROMI		boot messages by device
-MDEVN	DATA	MSD2,MFL2,MROM2		device names
+MDEVN	DATA	MDN0,MDN1,MDN2,MDN3,MDN4	device names, padded
+MMAPN	DATA	MMN0,MMN1,MMN2,MMN3	mapper names
+K10	DATA	10
 HEXD	TEXT	'0123456789ABCDEF'
 PNAMES	TEXT	'990/10A '
 	TEXT	'990/12  '
@@ -1331,7 +1620,7 @@ PNAMES	TEXT	'990/10A '
 	TEXT	'code 7  '
 MCRLF	BYTE	>0D,>0A,0
 MBANR	BYTE	>0D,>0A
-	TEXT	'TMS99105A BIOS 0.3'
+	TEXT	'TMS99105A BIOS 0.4'
 	BYTE	>0D,>0A
 	TEXT	'Copyright 2026 Metaforest'
 	BYTE	>0D,>0A
@@ -1340,100 +1629,13 @@ MBANR	BYTE	>0D,>0A
 MPERS	BYTE	>0D,>0A
 	TEXT	'Personalities:'
 	BYTE	0
-MSETS	TEXT	'Settings: '
-	BYTE	0
-MDEFS	TEXT	'none saved, defaults'
-	BYTE	0
-MSEQ	TEXT	', sequence >'
-	BYTE	0
 MWAIT	TEXT	'Any key for setup '
-	BYTE	0
-MSETUP	BYTE	>0D,>0A
-	TEXT	'SETUP'
-	BYTE	>0D,>0A,0
-MCMD	TEXT	'1-4 edit, D delay, S save, L load, R defaults, P show, B boot; CR page: '
 	BYTE	0
 MHELP	TEXT	'?'
 	BYTE	>0D,>0A,0
-MDLY	TEXT	'Boot delay, seconds (0-9): '
-	BYTE	0
-MDEF	TEXT	'Defaults (not saved)'
-	BYTE	>0D,>0A,0
-MEPERS	TEXT	'Personality (0 10A, 1 /12, 2 /10, 4 99115A; CR keeps): '
-	BYTE	0
-MEDEV	TEXT	'Device (0 none, 1 SD card, 2 flash image, 3 boot ROM; CR keeps): '
-	BYTE	0
-MMH	TEXT	'Device map (setup register >7FA0), now '
-	BYTE	0
-MMDEF	TEXT	'the default'
-	BYTE	0
-MMSET	TEXT	'set for this entry'
-	BYTE	0
-MM1	TEXT	' 1 console            '
-	BYTE	0
-MM9902	TEXT	'9902 at >1700'
-	BYTE	>0D,>0A,0
-MMEIA	TEXT	'EIA at >0000'
-	BYTE	>0D,>0A,0
-MM2	TEXT	' 2 console level      '
-	BYTE	0
-MM3	TEXT	' 3 disk level         '
-	BYTE	0
-MM4	TEXT	' 4 line clock level   '
-	BYTE	0
-MM5	TEXT	' 5 back to the default'
-	BYTE	>0D,>0A,0
-MOFF	TEXT	'off'
-	BYTE	0
-MMCHG	TEXT	'Change 1-5 (CR: done): '
-	BYTE	0
-MMCON	TEXT	'Console (0 9902 at >1700, 1 EIA at >0000; CR keeps): '
-	BYTE	0
-MMLVL	TEXT	'Level (0 off, 1-15; CR keeps): '
-	BYTE	0
-MBWHI	TEXT	'Boot entry 1-4 (CR: the first that boots): '
-	BYTE	0
-MEMID	TEXT	'MID (0 trap, 1 Macrostore first; CR keeps): '
-	BYTE	0
-MMAPH	TEXT	'Mapper'
-	BYTE	>0D,>0A
-	TEXT	' 0 990/10A'
-	BYTE	>0D,>0A
-	TEXT	' 1 99000-style (TIM99610)'
-	BYTE	>0D,>0A
-	TEXT	' 2 none'
-	BYTE	>0D,>0A
-	TEXT	'Now: '
-	BYTE	0
-MMAPL	BYTE	>0D,>0A
-	TEXT	'Mapper, 0-2 (CR keeps): '
-	BYTE	0
-MOPTH	TEXT	'Options'
-	BYTE	>0D,>0A
-	TEXT	' 1 protection          (mapper 1)'
-	BYTE	>0D,>0A
-	TEXT	' 2 I/D separation      (mapper 1)'
-	BYTE	>0D,>0A
-	TEXT	' 3 LDS/LDD to I space  (mapper 1)'
-	BYTE	>0D,>0A
-	TEXT	' 4 mapped supervisor   (mapper 1)'
-	BYTE	>0D,>0A
-	TEXT	' 5 restartable faults'
-	BYTE	>0D,>0A
-	TEXT	'Now:'
-	BYTE	0
-MOPTL	BYTE	>0D,>0A,0
 MNONE3	TEXT	' none'
 	BYTE	0
 MBS	BYTE	>08,>20,>08,0
-MSMID	TEXT	', MID '
-	BYTE	0
-MSMAP	TEXT	', mapper '
-	BYTE	0
-MEOPT	TEXT	'Options on, as numerals (0 none; CR keeps): '
-	BYTE	0
-MSOPT	TEXT	', options'
-	BYTE	0
 MBOOT	TEXT	'Boot '
 	BYTE	0
 MCOLON	TEXT	': '
@@ -1454,28 +1656,273 @@ MDERR	TEXT	'   disk error'
 	BYTE	>0D,>0A,0
 MNONE	TEXT	'Nothing to boot'
 	BYTE	>0D,>0A,0
-MDLY2	TEXT	' delay '
+MSETUP	BYTE	>0D,>0A
+	TEXT	'SETUP'
+	BYTE	>0D,>0A
+	TEXT	'At power-up the BIOS waits the boot delay for a key, then boots the first'
+	BYTE	>0D,>0A
+	TEXT	'entry that can boot, trying 1 to 4. A change here lasts until the next reset'
+	BYTE	>0D,>0A
+	TEXT	'unless you save it to a slot.'
+	BYTE	>0D,>0A
+	BYTE	0
+MSLT	TEXT	'Slots in the flash:'
+	BYTE	0
+MSLS	TEXT	'   '
+	BYTE	0
+MSLX	TEXT	' empty'
+	BYTE	0
+MSAVEN	TEXT	' (save '
+	BYTE	0
+MPWR	TEXT	' used at power-up'
+	BYTE	0
+MWK	TEXT	'Shown below: '
+	BYTE	0
+MWKD	TEXT	'the built-in defaults'
+	BYTE	0
+MWKS	TEXT	'slot '
+	BYTE	0
+MWKC	TEXT	', changed and not saved'
+	BYTE	0
+MMENU	BYTE	>0D,>0A
+	TEXT	' 1-4 change an entry    B boot an entry now    D boot delay'
+	BYTE	>0D,>0A
+	TEXT	' S save to a slot       L load a slot          V view a slot'
+	BYTE	>0D,>0A
+	TEXT	' R built-in defaults    H help                 Return: this page again'
+	BYTE	>0D,>0A
+	BYTE	0
+MCMD	TEXT	'Command, then Return: '
+	BYTE	0
+MDLY2	TEXT	'Boot delay: '
 	BYTE	0
 MSECS	TEXT	' s'
-	BYTE	>0D,>0A,0
-MNONE2	TEXT	'-'
+	BYTE	>0D,>0A
+	BYTE	>0D,>0A
+	TEXT	' #   Personality Boot from     Device map'
+	BYTE	>0D,>0A
 	BYTE	0
-MFROM	TEXT	' from '
+MSP3	TEXT	'   '
 	BYTE	0
-MSD2	TEXT	'SD card'
+MSP4	TEXT	'    '
 	BYTE	0
-MFL2	TEXT	'flash image'
+MEMPTY	TEXT	'(empty: boots nothing)'
 	BYTE	0
-MROM2	TEXT	'boot ROM'
+MSTD	TEXT	'standard'
 	BYTE	0
-MDEVQ	TEXT	'device ?'
+MCUST	TEXT	'custom >'
 	BYTE	0
-MMAP	TEXT	', map >'
+MP99A	TEXT	'      MID opcodes: '
 	BYTE	0
-MSAVED	TEXT	'Saved to copy '
+MTRAP	TEXT	'trap'
 	BYTE	0
-MSVERR	TEXT	'Save failed: the copy read back differs'
-	BYTE	>0D,>0A,0
+MMACR	TEXT	'Macrostore'
+	BYTE	0
+MP99B	TEXT	'; mapper: '
+	BYTE	0
+MP99C	TEXT	'; options:'
+	BYTE	0
+MDN0	TEXT	'nothing       '
+	BYTE	0
+MDN1	TEXT	'SD card       '
+	BYTE	0
+MDN2	TEXT	'flash image   '
+	BYTE	0
+MDN3	TEXT	'boot ROM      '
+	BYTE	0
+MDN4	TEXT	'unknown       '
+	BYTE	0
+MMN0	TEXT	'990/10A'
+	BYTE	0
+MMN1	TEXT	'TIM99610'
+	BYTE	0
+MMN2	TEXT	'none'
+	BYTE	0
+MMN3	TEXT	'reserved'
+	BYTE	0
+MDLYX	BYTE	>0D,>0A
+	TEXT	'Boot delay: the seconds the BIOS waits at power-up for a key before it boots.'
+	BYTE	>0D,>0A
+	TEXT	'0 boots at once; any key during the wait gives this setup page.'
+	BYTE	>0D,>0A
+	BYTE	0
+MDLY	TEXT	'Boot delay, 0-9 seconds'
+	BYTE	0
+MBRA	TEXT	' ['
+	BYTE	0
+MBRB	TEXT	']: '
+	BYTE	0
+MSVQ	TEXT	'Save the settings shown to slot A or B (Return: cancel): '
+	BYTE	0
+MLDQ	TEXT	'Load slot A or B into the settings shown (Return: cancel): '
+	BYTE	0
+MVWQ	TEXT	'View slot A or B (Return: cancel): '
+	BYTE	0
+MSLE	TEXT	'That slot is empty or unreadable.'
+	BYTE	>0D,>0A
+	BYTE	0
+MVW1	TEXT	'Slot '
+	BYTE	0
+MVW2	TEXT	' (L loads it, to change or boot it):'
+	BYTE	>0D,>0A
+	BYTE	0
+MSAVED	TEXT	'Saved to slot '
+	BYTE	0
+MSAVD2	TEXT	'. Power-up uses it from now on.'
+	BYTE	>0D,>0A
+	BYTE	0
+MSVERR	TEXT	'Save failed: the slot read back differs.'
+	BYTE	>0D,>0A
+	BYTE	0
+MBWHI	TEXT	'Boot which entry, 1-4 (Return: the first that can boot): '
+	BYTE	0
+MEDH	BYTE	>0D,>0A
+	TEXT	'Entry '
+	BYTE	0
+MEDH2	TEXT	'. Return keeps the value in [ ].'
+	BYTE	>0D,>0A
+	BYTE	>0D,>0A
+	BYTE	0
+MPERSL	TEXT	'Personality: the computer the CPU acts as, for the software it boots.'
+	BYTE	>0D,>0A
+	TEXT	' 0 990/10A  9902 console at CRU >1700. Boots V6 Unix for the 990/10A.'
+	BYTE	>0D,>0A
+	TEXT	' 1 990/12   990/12 instructions and floating point; EIA console at >0000.'
+	BYTE	>0D,>0A
+	TEXT	'            Boots V6 Unix for the 990/12.'
+	BYTE	>0D,>0A
+	TEXT	' 2 990/10   990/10 instructions only; EIA console at >0000. Boots V6 Unix'
+	BYTE	>0D,>0A
+	TEXT	'            for the 990/10.'
+	BYTE	>0D,>0A
+	TEXT	' 4 99115A   TMS99105A and 99110A, with Macrostore. Boots a 99115A boot'
+	BYTE	>0D,>0A
+	TEXT	'            image (tools/bootimg.py), not a 990 operating system.'
+	BYTE	>0D,>0A
+	TEXT	' 3, 5-7     reserved: never boot.'
+	BYTE	>0D,>0A
+	BYTE	0
+MEPERS	TEXT	'Personality'
+	BYTE	0
+MDEVL	BYTE	>0D,>0A
+	TEXT	'Boot from:'
+	BYTE	>0D,>0A
+	TEXT	' 0 nothing      skip this entry'
+	BYTE	>0D,>0A
+	TEXT	' 1 SD card      the disk on the SD card (written with tools/sdimg.py)'
+	BYTE	>0D,>0A
+	TEXT	' 2 flash image  a 99115A boot image in the flash at >3C0000 (99115A only)'
+	BYTE	>0D,>0A
+	TEXT	' 3 boot ROM     the 990 boot ROM, copied to RAM >FC00 (99115A only; tests)'
+	BYTE	>0D,>0A
+	BYTE	0
+MEDEV	TEXT	'Boot from'
+	BYTE	0
+MDEVW	TEXT	'Only a 99115A entry boots from 2 or 3.'
+	BYTE	>0D,>0A
+	BYTE	0
+MMEXP	BYTE	>0D,>0A
+	TEXT	'Device map: the console the software uses and each device''s interrupt level'
+	BYTE	>0D,>0A
+	TEXT	'(1 highest priority to 15 lowest; 0 no interrupt). Software works only with'
+	BYTE	>0D,>0A
+	TEXT	'the map it was built for. The standard map suits V6 Unix; DX10 and DNOS want'
+	BYTE	>0D,>0A
+	TEXT	'the EIA console at level 6, standard for the 990/10 and 990/12.'
+	BYTE	>0D,>0A
+	BYTE	0
+MMHD	TEXT	'                      now                 standard for '
+	BYTE	0
+MM1	TEXT	' 1 console            '
+	BYTE	0
+MM9902	TEXT	'9902 at CRU >1700   '
+	BYTE	0
+MMEIA	TEXT	'EIA at CRU >0000    '
+	BYTE	0
+MM2	TEXT	' 2 console level      '
+	BYTE	0
+MM3	TEXT	' 3 disk level         '
+	BYTE	0
+MM4	TEXT	' 4 line clock level   '
+	BYTE	0
+MM5	TEXT	' 5 back to the standard map'
+	BYTE	>0D,>0A
+	BYTE	0
+MOFF	TEXT	'off'
+	BYTE	0
+MMCHG	TEXT	'Change which, 1-5 (Return: done): '
+	BYTE	0
+MMCON	TEXT	'Console: 0 9902 at CRU >1700, 1 EIA at CRU >0000'
+	BYTE	0
+MMLVL	TEXT	'Interrupt level, 0-15'
+	BYTE	0
+MMIDL	BYTE	>0D,>0A
+	TEXT	'MID opcodes: the opcodes the 99105A leaves undefined.'
+	BYTE	>0D,>0A
+	TEXT	' 0 trap        the illegal-opcode trap, level 2: a 99105A with no Macrostore'
+	BYTE	>0D,>0A
+	TEXT	' 1 Macrostore  Macrostore code runs for them first, as on a 99110A; the boot'
+	BYTE	>0D,>0A
+	TEXT	'               image loads it (a table word of 0 still traps)'
+	BYTE	>0D,>0A
+	BYTE	0
+MEMID	TEXT	'MID opcodes'
+	BYTE	0
+MMAPL	BYTE	>0D,>0A
+	TEXT	'Memory mapper:'
+	BYTE	>0D,>0A
+	TEXT	' 0 990/10A   the 990''s segment mapper: LMF, LDS and LDD as on a 990/10A'
+	BYTE	>0D,>0A
+	TEXT	' 1 TIM99610  the 99000 family''s mapper chip, with the options below'
+	BYTE	>0D,>0A
+	TEXT	' 2 none      no mapping: the 64 KB the CPU addresses is memory as it is'
+	BYTE	>0D,>0A
+	BYTE	0
+MEMAPR	TEXT	'Mapper'
+	BYTE	0
+MOPTH	BYTE	>0D,>0A
+	TEXT	'Options (1-4 act with mapper 1 only):'
+	BYTE	>0D,>0A
+	TEXT	' 1 protection          map registers can mark segments not valid or read-only'
+	BYTE	>0D,>0A
+	TEXT	' 2 I/D separation      separate maps for code and data: 64 KB of each'
+	BYTE	>0D,>0A
+	TEXT	' 3 LDS/LDD to I space  LDS and LDD reach the code map, to load user code'
+	BYTE	>0D,>0A
+	TEXT	' 4 mapped supervisor   a third map for the supervisor: a kernel above 64 KB'
+	BYTE	>0D,>0A
+	TEXT	' 5 restartable faults  a mapping fault saves the PC of the faulting'
+	BYTE	>0D,>0A
+	TEXT	'                       instruction, so it can be run again'
+	BYTE	>0D,>0A
+	TEXT	'Now on:'
+	BYTE	0
+MEOPT	TEXT	'Options on, as numerals (15 for 1 and 5; 0 none; Return keeps): '
+	BYTE	0
+MHLP	BYTE	>0D,>0A
+	TEXT	'What to boot:'
+	BYTE	>0D,>0A
+	TEXT	' V6 Unix     the disk made for the personality: 990/10A, 990/12 or 990/10,'
+	BYTE	>0D,>0A
+	TEXT	'             with the standard device map.'
+	BYTE	>0D,>0A
+	TEXT	' DX10, DNOS  not tried on this board. They want the EIA console at level 6:'
+	BYTE	>0D,>0A
+	TEXT	'             990/10 or 990/12 with the standard map, or a 990/10A entry'
+	BYTE	>0D,>0A
+	TEXT	'             with the map changed.'
+	BYTE	>0D,>0A
+	TEXT	' 99115A      a boot image made with tools/bootimg.py, on the SD card or in'
+	BYTE	>0D,>0A
+	TEXT	'             the flash.'
+	BYTE	>0D,>0A
+	TEXT	'Slots: two saved copies of these settings in the flash. Power-up uses the'
+	BYTE	>0D,>0A
+	TEXT	'newest save. V shows a slot, L loads one to change or boot it, S saves to'
+	BYTE	>0D,>0A
+	TEXT	'either one. Saving to the other slot keeps the older settings as a fallback.'
+	BYTE	>0D,>0A
+	BYTE	0
 	EVEN
 *
 * ---------------------------------------------------------------- clock

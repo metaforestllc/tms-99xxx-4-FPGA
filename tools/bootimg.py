@@ -24,7 +24,7 @@ Commands:
 The disk image goes on a card with tools/sdimg.py write. The checks are the
 BIOS's (bios/bios.asm, LOAD4 and HCHK): the magic, the minimum length, an
 even load address and Macrostore address, the whole inside >0000->FFFF and
-clear of >0100->0FFF (the BIOS's RAM) and >E000->F7FF (the BIOS overlay).
+clear of >0100->0FFF (the BIOS's RAM) and >D000->F7FF (the BIOS overlay, decision 97).
 Exit status 0 on success.
 """
 import argparse, os, struct, subprocess, sys, tempfile
@@ -104,8 +104,8 @@ def header(img):
         raise Bad(f">{load:04X} + {total} words runs past >FFFF")
     if load < 0x1000 and last >= 0x0100:
         raise Bad(f">{load:04X}->{last:04X} overlaps the BIOS's RAM >0100->0FFF")
-    if load < 0xF800 and last >= 0xE000:
-        raise Bad(f">{load:04X}->{last:04X} overlaps the BIOS overlay >E000->F7FF")
+    if load < 0xF800 and last >= 0xD000:
+        raise Bad(f">{load:04X}->{last:04X} overlaps the BIOS overlay >D000->F7FF")
     if len(img) < 2 * total:
         raise Bad(f"{len(img)} bytes; the header says {2 * total}")
     h["last"] = last

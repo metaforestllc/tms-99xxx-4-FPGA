@@ -16,8 +16,9 @@
 //                    counts as no memory
 //   >1FFC00->1FFFFF  boot ROM, 512 words, read only; writes are dropped
 // BIOS overlay (spec §10.8), core accesses only, while ovl is set:
-//   >00E000->00F7FF  BIOS ROM words >000->BFF, in place of the SRAM
-//   >1FFC00->1FFFFF  BIOS ROM words >C00->DFF, in place of the boot ROM
+//   >00D000->00F7FF  BIOS ROM words >0000->13FF, in place of the SRAM
+//   >1FFC00->1FFFFF  BIOS ROM words >1400->15FF, in place of the boot ROM
+//   (decision 97: the low part starts at >D000, 11 KB in all)
 //   Read only; writes are dropped. DMA always reaches the SRAM and the
 //   boot ROM.
 //   anything else    no memory: TILINE timeout. For the core: completes
@@ -70,7 +71,7 @@
 module memsys #(
     parameter integer SRAM_WAIT    = 2,
     parameter         BOOTROM_FILE = "",
-    parameter         BIOS_FILE    = "",    // BIOS overlay image, 3584 words
+    parameter         BIOS_FILE    = "",    // BIOS overlay image, 5632 words
     parameter integer WSC_EN       = 1,     // workspace cache on
     parameter integer WSC_AW       = 8,     // its index bits: 2^WSC_AW words
     parameter integer MEM_KB       = 0      // 0: SRAM; else block RAM of this many KB (spec §9.2)
@@ -165,11 +166,12 @@ module memsys #(
     reg [15:0] rom_q;
     always @(posedge clk) rom_q <= rom[ra[9:1]];
 
-    // BIOS overlay ROM: the low part by ra[12:1] (>00E000->00F7FF gives
-    // >000->BFF), the top 1 KB at >C00->DFF
-    reg [15:0]  bios [0:3583];
+    // BIOS overlay ROM (decision 97): the low part by ra[13:1] less >1800
+    // (>00D000->00F7FF gives >0000->13FF), the top 1 KB at >1400->15FF
+    reg [15:0]  bios [0:5631];
     reg [15:0]  bios_q;
-    wire [11:0] bix = rovl ? ra[12:1] : {3'b110, ra[9:1]};
+    wire [1:0]  bseg = ra[13:12] - 2'd1;    // >D, >E, >F give 0, 1, 2
+    wire [12:0] bix = rovl ? {bseg, ra[11:1]} : {4'b1010, ra[9:1]};
     always @(posedge clk) bios_q <= bios[bix];
     wire [15:0] romd = (rovl || (ovl && !own && !is_rcpy)) ? bios_q : rom_q;
 
@@ -177,7 +179,7 @@ module memsys #(
     initial begin
         for (i = 0; i < 512; i = i + 1) rom[i] = 16'h0000;
         if (BOOTROM_FILE != "") $readmemh(BOOTROM_FILE, rom);
-        for (i = 0; i < 3584; i = i + 1) bios[i] = 16'h0000;
+        for (i = 0; i < 5632; i = i + 1) bios[i] = 16'h0000;
         if (BIOS_FILE != "") $readmemh(BIOS_FILE, bios);
     end
 
@@ -304,7 +306,8 @@ module memsys #(
                     rerr   <= !take_x && perr;
                     dnomem <= 1'b0;
                     rws    <= !take_x && m_ws;
-                    rovl   <= !take_x && ovl && (sel_a[20:13] == 8'h07) && (sel_a[12:11] != 2'b11);
+                    rovl   <= !take_x && ovl && (sel_a[20:14] == 7'h03) && (sel_a[13:12] != 2'b00)
+                              && (sel_a[13:11] != 3'b111);    // >D000->F7FF
                     rhi    <= take_x && (x_pa[23:21] != 3'd0);
                     if (!take_x) locked <= m_lock;
                     state  <= M_ACC;

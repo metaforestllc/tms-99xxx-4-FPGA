@@ -8,12 +8,13 @@ Scenarios, each a run that ends where boot10a starts (PC >FC02, its LOAD
 WP >0080) and is checked there:
   defaults  erased flash, no key: defaults, entry 1 boots the 990/10A
   setup     a key enters setup: delay 1; entry 1 code 5 (reserved: not in any build),
-            entry 2 990/12, entry 3 990/10 with a map override; saved twice
-            (copies A then B), loaded back after each; boot: entry 1 is
+            entry 2 990/12, entry 3 990/10 with a map override; saved to slot
+            A, loaded, delay 2, saved to slot B, loaded; slot A viewed
+            (decision 97); boot: entry 1 is
             refused, entry 2 boots the /12 (CPU ID >0001 in the error
             register)
-  saved     the flash left by "setup", no key: copy B is read and the /12
-            boots after the 1 s delay
+  saved     the flash left by "setup", no key: slot B (the newest) is read
+            and the /12 boots after the 2 s delay
   x99       entry 1 made a 99115A entry from the boot ROM with MID mode 0
             and no mapper (decisions 73, 74): the list shows it; the BIOS
             copies boot10a to RAM >FC00, and the restart applies code 4 and
@@ -102,100 +103,112 @@ def disk_with(path, image, model="DS31"):
 SCEN = {
     "defaults": dict(
         conin=b"", flash=None,
-        want=["TMS99105A BIOS 0.3", "Copyright 2026 Metaforest", "Core ID >3C1C",
-              "Personalities: 990/10A  990/12   990/10   99115A", "Settings: none saved, defaults",
-              " delay 5 s", " 1: 990/10A  from SD card", " 2: -", "Any key for setup ...",
+        want=["TMS99105A BIOS 0.4", "Copyright 2026 Metaforest", "Core ID >3C1C",
+              "Personalities: 990/10A  990/12   990/10   99115A",
+              "Slots in the flash:   A empty   B empty",
+              "Boot delay: 5 s", " 1   990/10A     SD card       standard", " 2   (empty: boots nothing)", "Any key for setup ...",
               "Boot 1: 990/10A  from the SD card"],
         err="0002"),
+    # decision 97: S and L name the slot; V shows one without loading it
     "setup": dict(
-        conin=b" D\r1\r" + b"1\r5\r\r\r" + b"2\r1\r1\r\r" + b"3\r2\r1\r1\r0\r2\r8\r\r" + b"S\rL\rS\rL\rB\r2\r", flash=None,
-        want=["Any key for setup", "SETUP", "Boot delay, seconds (0-9): 1",
-              " 1: code 5   from SD card", " 2: 990/12   from SD card",
-              " 3: 990/10   from SD card, map >0D85",
-              "Saved to copy A", "Settings: A, sequence >0001", " delay 1 s",
-              "Saved to copy B", "Settings: B, sequence >0002",
-              "Boot entry 1-4 (CR: the first that boots): 2", "Boot 2: 990/12   from the SD card"],
-        absent=["Boot 1:"], err="0001"),
+        conin=b" D\r1\r" + b"1\r5\r\r\r" + b"2\r1\r1\r\r" + b"3\r2\r1\r1\r0\r2\r8\r\r"
+              + b"S\rA\rL\rA\rD\r2\rS\rB\rL\rB\rV\rA\rB\r2\r", flash=None,
+        want=["Any key for setup", "SETUP", "Boot delay, 0-9 seconds [5]: 1",
+              " 1   code 5      SD card       standard", " 2   990/12      SD card       standard", " 3   990/10      SD card       custom >0D85",
+              "Save the settings shown to slot A or B (Return: cancel): A",
+              "Saved to slot A (save 1). Power-up uses it from now on.",
+              "Load slot A or B into the settings shown (Return: cancel): A",
+              "Slots in the flash:   A (save 1) used at power-up   B empty",
+              "Shown below: slot A (save 1)", "Boot delay: 1 s",
+              "Boot delay, 0-9 seconds [1]: 2",
+              "Shown below: slot A (save 1), changed and not saved",
+              "Saved to slot B (save 2). Power-up uses it from now on.",
+              "Slots in the flash:   A (save 1)   B (save 2) used at power-up",
+              "Shown below: slot B (save 2)", "Boot delay: 2 s",
+              "View slot A or B (Return: cancel): A",
+              "Slot A (save 1) (L loads it, to change or boot it):", "Boot delay: 1 s",
+              "Boot which entry, 1-4 (Return: the first that can boot): 2",
+              "Boot 2: 990/12   from the SD card"],
+        absent=["Boot 1:", "Save failed"], err="0001"),
     # a bare return stops the countdown and shows the whole page again; so
     # does one at the setup prompt (for a terminal opened late)
     "page": dict(
         conin=b"\r\rB\r\r", flash=None,
-        want=["Any key for setup", "TMS99105A BIOS 0.3", "Copyright 2026 Metaforest",
+        want=["Any key for setup", "TMS99105A BIOS 0.4", "Copyright 2026 Metaforest",
               "Core ID >3C1C", "Personalities: 990/10A  990/12   990/10   99115A", "SETUP",
-              " 1: 990/10A  from SD card", "B boot; CR page: ",
-              "TMS99105A BIOS 0.3", "Copyright 2026 Metaforest", "SETUP",
-              " 1: 990/10A  from SD card", "B boot; CR page: B",
+              " 1   990/10A     SD card       standard", "Command, then Return: ",
+              "TMS99105A BIOS 0.4", "Copyright 2026 Metaforest", "SETUP",
+              " 1   990/10A     SD card       standard", "Command, then Return: B",
               "Boot 1: 990/10A  from the SD card"],
         err="0002"),
     "x99": dict(
         conin=b" 1\r4\r3\r\r0\r2\r\rB\r\r", flash=None,
-        want=["Any key for setup", "SETUP",
-              "Device (0 none, 1 SD card, 2 flash image, 3 boot ROM; CR keeps): 3",
-              "MID (0 trap, 1 Macrostore first; CR keeps): 0",
-              "Mapper, 0-2 (CR keeps): 2", "Now: none",
-              " 1: 99115A   from boot ROM, MID 0, mapper 2",
+        want=["Any key for setup", "SETUP", "Boot from [1]: 3", "MID opcodes [0]: 0",
+              "Mapper [0]: 2", "Now on: none",
+              " 1   99115A      boot ROM      standard", "      MID opcodes: trap; mapper: none; options: none",
               "Boot 1: 99115A   from the boot ROM"],
         err="0003", s99=(4, 4)),
     "x99d": dict(
         conin=b" 1\r4\r1\r\r0\r0\r15\rB\r\r", flash=None, disk="hello99",
-        want=[" 1: 99115A   from SD card, MID 0, mapper 0, options 1 5",
+        want=[" 1   99115A      SD card       standard", "      MID opcodes: trap; mapper: 990/10A; options: 1 5",
               "Boot 1: 99115A   from the SD card", "Hello from the 99115A boot image"],
         err="0003", s99=(4, 0), opts=17, end=("IDLE", None, "3000")),
     "x99f": dict(
         conin=b" 1\r4\r2\r\r0\r1\r\rB\r\r", flash=None, flashimg=True,
-        want=[" 1: 99115A   from flash image, MID 0, mapper 1", "Boot 1: 99115A   from the flash image",
+        want=[" 1   99115A      flash image   standard", "mapper: TIM99610; options: none", "Boot 1: 99115A   from the flash image",
               "Hello from the 99115A boot image"],
         err="0003", s99=(4, 2), end=("IDLE", None, "3000")),
     "x99m": dict(
         conin=b" 1\r4\r1\r\r1\r0\r\rB\r\r", flash=None, disk="hello99ms", image="hello99ms",
-        want=[" 1: 99115A   from SD card, MID 1", "Boot 1: 99115A   from the SD card",
+        want=[" 1   99115A      SD card       standard", "MID opcodes: Macrostore; mapper: 990/10A", "Boot 1: 99115A   from the SD card",
               "Macrostore OK"],
         err="0003", s99=(4, 1), end=("IDLE", None, "3000")),
     "x99mf": dict(
         conin=b" 1\r4\r2\r\r1\r0\r\rB\r\r", flash=None, flashimg=True, image="hello99ms",
-        want=[" 1: 99115A   from flash image, MID 1", "Boot 1: 99115A   from the flash image",
+        want=[" 1   99115A      flash image   standard", "MID opcodes: Macrostore; mapper: 990/10A", "Boot 1: 99115A   from the flash image",
               "Macrostore OK"],
         err="0003", s99=(4, 1), end=("IDLE", None, "3000")),
     "x99b": dict(
         conin=b" 1\r4\r1\r\r1\r0\r\rB\r\r", flash=None, disk="hello99ms", image="hello99ms", model="BLK",
-        want=[" 1: 99115A   from SD card, MID 1", "Boot 1: 99115A   from the SD card",
+        want=[" 1   99115A      SD card       standard", "MID opcodes: Macrostore; mapper: 990/10A", "Boot 1: 99115A   from the SD card",
               "Macrostore OK"],
         err="0003", s99=(4, 1), end=("IDLE", None, "3000")),
     "x99p": dict(
         conin=b" 1\r4\r1\r\r0\r1\r\rB\r\r", flash=None, disk="p610board", image="p610board", model="BLK",
-        want=[" 1: 99115A   from SD card, MID 0, mapper 1", "Boot 1: 99115A   from the SD card",
+        want=[" 1   99115A      SD card       standard", "MID opcodes: trap; mapper: TIM99610", "Boot 1: 99115A   from the SD card",
               "TIM99610: 0000 0013 0013 1111 CAFE 2222 CAFE 8182 5555 OK"],
         err="4003", s99=(4, 2), end=("IDLE", None, "2E20")),
     "x99q": dict(
         conin=b" 1\r4\r1\r\r0\r1\r\rB\r\r", flash=None, disk="protboard", image="protboard", model="BLK",
-        want=[" 1: 99115A   from SD card, MID 0, mapper 1", "Boot 1: 99115A   from the SD card",
+        want=[" 1   99115A      SD card       standard", "MID opcodes: trap; mapper: TIM99610", "Boot 1: 99115A   from the SD card",
               "TIM99610 options:", "0005 0014 1200 8005 4006 0803", "5555 5555 OK"],
         err="0003", s99=(4, 2), end=("IDLE", None, "2E00")),
     "x99v": dict(
         conin=b" 1\r4\r1\r\r0\r1\r\rB\r\r", flash=None, disk="middev", image="middev", model="BLK",
-        want=[" 1: 99115A   from SD card, MID 0, mapper 1", "Boot 1: 99115A   from the SD card",
+        want=[" 1   99115A      SD card       standard", "MID opcodes: trap; mapper: TIM99610", "Boot 1: 99115A   from the SD card",
               "MID development exercise, pass 1: MID mode 0", "pass 2: MID mode 1",
               "29B1 ok   CRC16, MID mode 1 (Macrostore)", "5555 ok   mapped supervisor", "OK"],
         err="0003", s99=(4, 3), opts=17, end=("IDLE", None, "0300"), plus=["+nmi_at=9000000"]),
     "x99fp": dict(
         conin=b" 1\r4\r1\r\r1\r2\r\rB\r\r", flash=None, disk="fp99brd", image="fp99brd", model="BLK",
-        want=[" 1: 99115A   from SD card, MID 1, mapper 2", "Boot 1: 99115A   from the SD card",
+        want=[" 1   99115A      SD card       standard", "MID opcodes: Macrostore; mapper: none", "Boot 1: 99115A   from the SD card",
               "Floating point against the 99110A ROM", "cases 04B0  differ 0000", "OK"],
         err="0003", s99=(4, 5), end=("IDLE", None, "0300")),
     # decision 93: a backspace erases, a wrong answer prints '?' and asks again
     "keys": dict(
         conin=b" 1\r9\rx\x084\r1\rG\r3\r16\r12\r\r\r\r6\r05\r\rQ\rB\r\r", flash=None, disk="plain",
         stopstr="Nothing to boot",
-        want=["Personality (0 10A, 1 /12, 2 /10, 4 99115A; CR keeps): 9", "?",
-              "Personality (0 10A, 1 /12, 2 /10, 4 99115A; CR keeps): x\x08 \x084",
-              "Device map (setup register >7FA0), now the default", " 1 console            9902 at >1700",
-              " 2 console level      8", " 3 disk level         13", " 4 line clock level   5",
-              "Change 1-5 (CR: done): G", "?", "Change 1-5 (CR: done): 3",
-              "Level (0 off, 1-15; CR keeps): 16", "?", "Level (0 off, 1-15; CR keeps): 12",
-              " 3 disk level         12",
-              "Options on, as numerals (0 none; CR keeps): 6", "?",
-              "Options on, as numerals (0 none; CR keeps): 05", "?",
-              " 1: 99115A   from SD card, map >0C85", "B boot; CR page: Q", "?",
+        want=["Personality [0]: 9", "?", "Personality [0]: x\x08 \x084",
+              "standard for 99115A", " 1 console            9902 at CRU >1700   9902 at CRU >1700",
+              " 2 console level      8                   8",
+              " 3 disk level         13                  13",
+              " 4 line clock level   5                   5",
+              "Change which, 1-5 (Return: done): G", "?", "Change which, 1-5 (Return: done): 3",
+              "Interrupt level, 0-15 [13]: 16", "?", "Interrupt level, 0-15 [13]: 12",
+              " 3 disk level         12                  13",
+              "Options on, as numerals (15 for 1 and 5; 0 none; Return keeps): 6", "?",
+              "Options on, as numerals (15 for 1 and 5; 0 none; Return keeps): 05", "?",
+              " 1   99115A      SD card       custom >0C85", "Command, then Return: Q", "?",
               "Boot 1: 99115A   from the SD card", "Nothing to boot"],
         err=None, end=("STOPSTR", None, None)),
     "x99n": dict(
@@ -204,8 +217,8 @@ SCEN = {
         err=None, end=("STOPSTR", None, None)),
     "saved": dict(
         conin=b"", flash="setup",
-        want=["Settings: B, sequence >0002", " delay 1 s", " 1: code 5   from SD card",
-              " 3: 990/10   from SD card, map >0D85", "Any key for setup .",
+        want=["Slots in the flash:   A (save 1)   B (save 2) used at power-up", "Boot delay: 2 s",
+              " 1   code 5      SD card       standard", " 3   990/10      SD card       custom >0D85", "Any key for setup ..",
               "Boot 1: code 5   - not in this build", "Boot 2: 990/12   from the SD card"],
         err="0001"),
 }

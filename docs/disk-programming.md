@@ -222,7 +222,7 @@ A **boot image** is loaded whole, header included, at its load address. Header:
 
 Word 2 still counts the header and the image's own words (at least 7). The section's words follow them in the file, are loaded after them in RAM (so the whole, image and section, must keep to the rules below), and the BIOS sends them through the Macrostore load port (CRU >7F00 address, >7F20 data; `rtl1-core-spec.md` §6.10) before the restart. Words beyond the build's Macrostore RAM (8 KB, >0000–>1FFE) are dropped. The BIOS loads the section whatever the entry's MID mode; only with MID mode 1 does a MID opcode reach it. A device 3 entry (the boot ROM) has no header and no section; a boot ROM program can fill Macrostore itself through the port. Example: `sw/board/hello99ms.asm`.
 
-The BIOS puts the WP and PC at >FFFC and >FFFE, so the restart enters the image with them, under code 4 with mapping off and the setup fields of the entry. The image may not touch >0100–>0FFF (the BIOS's own RAM, in use while it loads) or >E000–>F7FF (hidden by the BIOS overlay while it loads); the BIOS refuses an image that does, or has the wrong magic, and goes on to the next entry. A boot image on the disk usually loads the rest of its system itself, through the controller as in section 7.2.
+The BIOS puts the WP and PC at >FFFC and >FFFE, so the restart enters the image with them, under code 4 with mapping off and the setup fields of the entry. The image may not touch >0100–>0FFF (the BIOS's own RAM, in use while it loads) or >D000–>F7FF (hidden by the BIOS overlay while it loads; decision 97); the BIOS refuses an image that does, or has the wrong magic, and goes on to the next entry. A boot image on the disk usually loads the rest of its system itself, through the controller as in section 7.2.
 
 `sw/board/hello99.asm` is a small example: it loads at >2000, prints a line on the console and stops. The BIOS tests in `sim/bios_rtl.py` boot it from a disk image (`x99d`) and from the flash model (`x99f`); `x99m` and `x99mf` do the same with `sw/board/hello99ms.asm`, whose Macrostore section supplies the routine for a MID opcode it runs.
 
@@ -237,7 +237,7 @@ tools/bootimg.py flash hello.img hello.bin                # the bytes for the fl
 ```
 
 - `make` takes the image's words from the object file: the lowest address must hold the header, whose load address must be that address, and no word may lie past the length the header gives. The source needs only `AORG`.
-- `check`, and every other command, refuse what the BIOS refuses: a wrong magic, a short length, an odd load or Macrostore address, an image that reaches >0100–>0FFF or >E000–>F7FF, or runs past >FFFF.
+- `check`, and every other command, refuse what the BIOS refuses: a wrong magic, a short length, an odd load or Macrostore address, an image that reaches >0100–>0FFF or >D000–>F7FF, or runs past >FFFF.
 - `disk` writes a sim990-format disk image file (a block volume by default, a legacy volume with `--model DS31` and the other `sim/mkdisk.py` models). `tools/sdimg.py write` puts it on a card.
 - `flash` writes the bytes; `board/cmoda7/build.sh flashimg hello.bin` writes them to the configuration flash at >3C0000 through Vivado, erasing only the sectors the image covers: the bitstream and the BIOS settings at >3FE000 stay as they are. It is a flash write; do it only when needed.
 - The BIOS tests in `sim/bios_rtl.py` boot images and disks the tool made; `make bootimg` (in `sim/`) tests the tool itself.

@@ -42,7 +42,7 @@ tms99k_top            (system shell for simulation and later the board)
 ├── mapper            990 segment mapper: map files 0/1/2, map control, mapping error
 ├── memsys            physical address decode → SRAM, internal ROM, TPCS devices
 │   ├── bootrom       1 KB ROM overlay at TPCS >FC00–>FFFF (boot10a image)
-│   ├── bios          7 KB BIOS ROM overlay at >E000–>F7FF and >FC00–>FFFF while boot control is on (§10.8)
+│   ├── bios          11 KB BIOS ROM overlay at >D000–>F7FF and >FC00–>FFFF (decision 97) while boot control is on (§10.8)
 │   └── sram16        16-bit word wrapper over the Cmod A7's 512K × 8 SRAM (decision 50)
 ├── crusys            CRU dispatch: internal CRU devices, control block, external CRU
 │   ├── errreg        error status register, CRU >1FC0
@@ -74,7 +74,7 @@ All modules share `clk` and `rst`. Module boundaries above are a requirement onl
 |---|---|---|
 | `PA_W` | 21 | Physical byte-address width out of the mapper (decision 36). RTL 1 supports 21 only. |
 | `BOOTROM_FILE` | `"boot10a.hex"` | `$readmemh` image for the 1 KB boot ROM (512 words). |
-| `BIOS_FILE` | `""` | `$readmemh` image for the BIOS overlay (3,584 words; `bios/mkbios.py`); "" leaves it empty (§10.8). |
+| `BIOS_FILE` | `""` | `$readmemh` image for the BIOS overlay (5,632 words; `bios/mkbios.py`); "" leaves it empty (§10.8). |
 | `BIOS_EN` | 0 | 1: a hard reset turns the BIOS overlay on (the board build); 0: it starts in `boot10a` as before. |
 | `SRAM_WAIT` | board-dependent | Core clocks per SRAM byte cycle (§9); set from the core clock and the SRAM access time. |
 | `RTC_DIV` | sim-dependent | Core clocks per real-time-clock tick (decision 41). In simulation set small (e.g. 2000) so V6 runs in reasonable time; see §12. |
@@ -365,7 +365,7 @@ Personality code 4 (decision 69): the TMS99105A instruction set and the TMS99110
   - **Disk controller on the CRU:** registers W0–W7 (§11.2) are the parallel CRU words at R12 = >9F40–>9F4E (bit addresses >4FA0–>4FA7), privileged as all CRU from >9C00 up (§7.2). A word transfer (LDCR or STCR with a count of 0 or 9–15, and R12 bit 0 set as for all parallel transfers, above) reads or writes the register; a byte read returns its left byte; a byte write is ignored. `crusys` takes the transfer and passes it to the controller's register port, which `memsys` uses in the other personalities. Interrupt level and DMA are as in §11.2.
   - **24-bit buffer address** (decision 75): W6 bits 7–0 are buffer address bits 23–16 (bits 4–0 only in the 990 personalities). The RTL's physical space is 21 bits: a DMA access with bits 23–21 not 0 reaches no memory, and is not reported (a memory access has no acknowledge, so the controller can't know; the user, decision 75).
   - **Console:** the 9902 at >1700, on the CRU already, with the 10A's levels.
-  - **Boot:** the BIOS loads the entry's device into RAM before the hand-over (§10.8): a boot image from the SD card (sector 0 on) or from the configuration flash (>3C0000), or the resident boot ROM's 512 words. The restart under code 4 then takes the LOAD vector from RAM. Boot image header, 5 words: >9915; the load address (even); the length in words, header included (5 or more); WP; PC. The BIOS loads the image whole at the load address and writes WP and PC to >FFFC. The image may not touch >0100–>0FFF (the BIOS's RAM) or >E000–>F7FF (the overlay); an image that breaks a rule, or has the wrong magic, is refused. `sw/board/hello99.asm` is an example. Magic >9916 (decision 78) adds words 5 and 6, a Macrostore address and length in words: that section follows the image's own words and the BIOS sends it through the load port (§6.10) before the hand-over (§17.39; example `sw/board/hello99ms.asm`).
+  - **Boot:** the BIOS loads the entry's device into RAM before the hand-over (§10.8): a boot image from the SD card (sector 0 on) or from the configuration flash (>3C0000), or the resident boot ROM's 512 words. The restart under code 4 then takes the LOAD vector from RAM. Boot image header, 5 words: >9915; the load address (even); the length in words, header included (5 or more); WP; PC. The BIOS loads the image whole at the load address and writes WP and PC to >FFFC. The image may not touch >0100–>0FFF (the BIOS's RAM) or >D000–>F7FF (the overlay, decision 97); an image that breaks a rule, or has the wrong magic, is refused. `sw/board/hello99.asm` is an example. Magic >9916 (decision 78) adds words 5 and 6, a Macrostore address and length in words: that section follows the image's own words and the BIOS sends it through the load port (§6.10) before the hand-over (§17.39; example `sw/board/hello99ms.asm`).
 
 **CR and MM** (DM B.4; Claude's design for the RTL): both load their operands through the multiple-precision engine (§6.7), two words each, word-aligned; mode 3 steps the source by 4 and the destination by 4 (CR) or 8 (MM), and LDS/LDD apply as to any source and destination.
 - **CR** (compare reals): the FPU computes (DA) − (SA) and nothing is stored. L> if the difference is not 0, A> if (SA) > (DA), EQ if equal, C and OV reset (decision 70). When the difference overflows (the FPU then forces its sign +) the operands' signs differ, and SA's sign gives A>.
@@ -678,20 +678,20 @@ The first BIOS (decision 64 step 2) runs from a block-RAM ROM that overlays memo
 
 | Region (physical) | Logical, mapping off | With the overlay on | With it off |
 |---|---|---|---|
-| >00E000–>00F7FF | >E000–>F7FF | BIOS ROM words >000–>BFF | SRAM |
+| >00D000–>00F7FF | >D000–>F7FF | BIOS ROM words >0000–>13FF | SRAM |
 | >1FF800–>1FFBFF | >F800–>FBFF | TPCS device window (the disk) | the same |
-| >1FFC00–>1FFFFF | >FC00–>FFFF | BIOS ROM words >C00–>DFF, with its LOAD vector | the resident boot ROM (`boot10a`) |
+| >1FFC00–>1FFFFF | >FC00–>FFFF | BIOS ROM words >1400–>15FF, with its LOAD vector | the resident boot ROM (`boot10a`) |
 | >1FF000–>1FF3FF | (none) | the resident boot ROM, read only | the same |
 
-- The BIOS ROM is 3,584 words (`memsys`, `BIOS_FILE`), read only; writes to the overlay are dropped. Only the core sees it: DMA always reaches the SRAM and the resident boot ROM. The overlay is decoded on the physical address, so with mapping off the BIOS sees it at those logical addresses.
+- The BIOS ROM is 5,632 words (`memsys`, `BIOS_FILE`; 3,584 words at >E000 until decision 97 moved the low part's start to >D000 for the setup text), read only; writes to the overlay are dropped. Only the core sees it: DMA always reaches the SRAM and the resident boot ROM. The overlay is decoded on the physical address, so with mapping off the BIOS sees it at those logical addresses.
 - **Boot control register, CRU >7F60 (bit address >3FB0):** write bit 0 sets the *pending* overlay; read bit 0 is the active overlay, bit 1 the pending one; other bits read 0. A restart (NMI taken, from the pin or LREX) makes the pending value active, as for the personality (§10.4). A hard reset sets both to `BIOS_EN` (1 in the board build, 0 in builds without a BIOS, such as the testbench unless `+bios` is given).
 - So a hard reset enters the BIOS through the overlay's LOAD vector at >FFFC. The BIOS boots by setting the personality, the device map and the overlay off, all pending, then LREX: the restart applies all three before the vector fetch, and the resident boot ROM's LOAD vector runs `boot10a` with the chosen personality active. LOAD from the panel later leaves the overlay off (nothing pending changed), so it warm-boots through `boot10a` as on a 990. Only a hard reset brings the BIOS back.
 - Under code 4, the 99115A, the TPCS window is not decoded (decisions 30, 74; §6.9). The overlay's top part sits at physical >1FFC00 and is reached through the window, so it is out of sight there too; the BIOS never runs under code 4. The copy of the resident boot ROM at physical >1FF000 (Claude's design) lets the BIOS read it while the overlay hides >1FFC00, for the 99115A's boot from the boot ROM.
 
 **The BIOS** (`bios/bios.asm`, Claude's design; how it fits the boot design in `boot-sequence.md`, "Personalities and the BIOS"):
 - Runs in 990/10A with mapping off, workspace and data in RAM >0100–>0FFF, the 9902 console. Prints its banner (with "Copyright 2026 Metaforest", at the user's request), the core ID, and the personality codes this build accepts (probed through the metaregister field; code 0 is left pending).
-- Settings in the configuration flash: two copies, one 4 KB sector each at >3FE000 and >3FF000; each a 44-byte record (magic >B105, version 1, sequence number, boot delay, 4 boot entries, CRC-16/CCITT). The good copy with the higher sequence number wins; with none it uses defaults (delay 5 s, decision 93; entry 1 = 990/10A from the SD card). A save goes to the other copy, with the next sequence number, and is read back and compared.
-- A key during the boot delay (counted in line-clock ticks, 120 a second) enters setup. A bare return, there or at the setup prompt, prints the banner page and the settings list again, for a terminal opened late (the user's request, 2026-12-15). Setup offers: edit entries (personality, device, optional device map for the setup register), the delay, save, load, defaults, boot. A boot entry whose personality the build refuses is reported and skipped.
+- Settings in the configuration flash: two copies, one 4 KB sector each at >3FE000 and >3FF000; each a 44-byte record (magic >B105, version 1, sequence number, boot delay, 4 boot entries, CRC-16/CCITT). The good copy with the higher sequence number wins; with none it uses defaults (delay 5 s, decision 93; entry 1 = 990/10A from the SD card). The copies are slots A and B (decision 97): a save goes to the slot the user names, with the next sequence number, and is read back and compared; L loads a named slot, V shows one.
+- A key during the boot delay (counted in line-clock ticks, 120 a second) enters setup. A bare return, there or at the setup prompt, prints the banner page and the settings list again, for a terminal opened late (the user's request, 2026-12-15). Setup offers: edit entries (personality, device, optional device map for the setup register), the delay, save, load and view a slot, defaults, boot, help; each screen explains its choices (decision 97). A boot entry whose personality the build refuses is reported and skipped.
 - In the 990 personalities the only boot device is the SD card, unit 0, through `boot10a` (which boots unit 0 only). A 99115A entry (code 4) has three (decision 74): 1, a boot image from the SD card; 2, a boot image from the configuration flash at >3C0000; 3, the resident boot ROM. The BIOS loads it before the hand-over (§6.9): the SD card by one DMA read from sector 0 of the length the header gives; the flash word by word; the boot ROM from its copy at >1FF000 with LDS (a map file with bias >F7A0) to RAM >FC00. Stores at >F800 and above go through LDD with an identity map file and mapping on (map file 0 also the identity), as the TPCS window is still decoded in the BIOS's own personality.
 
 
@@ -1395,7 +1395,7 @@ Hardware and behaviour in §10.8. The design is Claude's.
 | File | Change |
 |---|---|
 | `rtl/crusys.v` | Boot control register at CRU >7F60 (bit address >3FB0): pending and active overlay bits, applied by the restart; port `ovl_init` (the value after a hard reset) and output `ovl` |
-| `rtl/memsys.v` | Parameter `BIOS_FILE`, input `ovl`; a 3,584-word ROM that answers core accesses to physical >00E000–>00F7FF and >1FFC00–>1FFFFF while `ovl` is on (the decision is registered with the address, as the rest of the decode); DMA is not affected |
+| `rtl/memsys.v` | Parameter `BIOS_FILE`, input `ovl`; a 5,632-word ROM that answers core accesses to physical >00D000–>00F7FF and >1FFC00–>1FFFFF while `ovl` is on (the decision is registered with the address, as the rest of the decode); DMA is not affected |
 | `rtl/tms99k_top.v`, `board/cmoda7/cmoda7_top.v` | Parameters `BIOS_FILE` and `BIOS_EN` |
 | `board/cmoda7/build.tcl`, `build.sh` | `build.sh` assembles `bios/bios.hex` before every build; every step but `probe` builds with `BIOS_EN` = 1 |
 | `bios/bios.asm`, `bios/mkbios.py`, `bios/README.md` (new) | The BIOS (§10.8) and its image converter |

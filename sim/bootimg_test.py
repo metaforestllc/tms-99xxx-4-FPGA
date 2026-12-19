@@ -4,7 +4,7 @@
   - make: hello99.asm and hello99ms.asm give the image the header describes
     (Macrostore section included); check accepts them
   - check refuses what the BIOS refuses: a wrong magic, a short length, an
-    odd load address, an odd Macrostore address, >0100->0FFF, >E000->F7FF,
+    odd load address, an odd Macrostore address, >0100->0FFF, >D000->F7FF,
     past >FFFF, a file shorter than its header says
   - make refuses an object whose lowest word is not a header, or with
     words past the image's length
@@ -67,7 +67,7 @@ def main():
              ("odd load address", [0x9915, 0x2001, 5, 0x3000, 0x2008], 0, "odd"),
              ("odd Macrostore address", [0x9916, 0x2000, 7, 0x3000, 0x2008, 0x0801, 0], 0, "odd"),
              ("BIOS RAM", [0x9915, 0x00F0, 16, 0x3000, 0x2008], 11, "BIOS's RAM"),
-             ("BIOS overlay", [0x9915, 0xDFF8, 5, 0x3000, 0x2008], 0, "overlay"),
+             ("BIOS overlay", [0x9915, 0xCFF8, 5, 0x3000, 0x2008], 0, "overlay"),
              ("past >FFFF", [0x9915, 0xFFF8, 5, 0x3000, 0x2008], 0, "past >FFFF"),
              ("file short", [0x9915, 0x2000, 9, 0x3000, 0x2008], 0, "header says"),
              ("section short", [0x9916, 0x2000, 7, 0x3000, 0x2008, 0x0800, 3], 2, "header says"))

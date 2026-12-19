@@ -26,7 +26,7 @@
 //   +flash=FILE    $readmemh image (bytes) for the flash model at the start;
 //   +flashout=FILE ... and its contents written at the end (64 KB; the
 //                  model's addresses wrap, so >3FE000 is byte >E000)
-//   +bios=FILE     $readmemh image (3584 words) for the BIOS overlay (§10.8);
+//   +bios=FILE     $readmemh image (5632 words) for the BIOS overlay (§10.8);
 //                  the overlay is then on at reset, so the run starts in the BIOS
 //   +ram=FILE      optional $readmemh image (words) loaded into SRAM at >000000
 //   +trace=FILE    per-instruction trace: PC WP ST IR R0-R15 before each instruction

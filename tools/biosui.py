@@ -6,7 +6,7 @@ Usage: tools/biosui.py [bios.asm]
 
 Assembles the BIOS (bios/bios.asm by default) with asm990, makes its overlay
 image with bios/mkbios.py, and starts sim990 as a 990/10A with the 9902
-console at CRU >1700 on this terminal, the BIOS in memory at >E000 and a ROM
+console at CRU >1700 on this terminal, the BIOS in memory at >D000 and a ROM
 whose LOAD vector enters it. Ctrl-C gives sim990's command prompt; q and
 return quit.
 
@@ -33,14 +33,14 @@ def main():
         sys.exit("biosui: mkbios failed")
     words = [l.strip() for l in open(hexf) if l.strip() and not l.startswith(("@", "//"))]
     lines = ["a c2 >1700 8 TTY"]
-    for i, w in enumerate(words):          # 3,072 words at >E000, then 512 at >FC00
-        a = 0xE000 + 2 * i if i < 3072 else 0xFC00 + 2 * (i - 3072)
+    for i, w in enumerate(words):          # 5,120 words at >D000, then 512 at >FC00
+        a = 0xD000 + 2 * i if i < 5120 else 0xFC00 + 2 * (i - 5120)
         if int(w, 16):
             lines.append("m >%04X >%s" % (a, w))
-    lines += ["w >0100", "p >E000", "g"]
+    lines += ["w >0100", "p >D000", "g"]
     open(cfg, "w").write("\n".join(lines) + "\n")
-    img = bytearray(1024)                  # the ROM: only the LOAD vector, WP >0100, PC >E000
-    img[0x3FC:] = struct.pack(">HH", 0x0100, 0xE000)
+    img = bytearray(1024)                  # the ROM: only the LOAD vector, WP >0100, PC >D000
+    img[0x3FC:] = struct.pack(">HH", 0x0100, 0xD000)
     open(rom, "wb").write(img)
     sim = os.environ.get("SIM990", "sim990")
     print("biosui: %s; Ctrl-C, then q and return, to quit" % src)
