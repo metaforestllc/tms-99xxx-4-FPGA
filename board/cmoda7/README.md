@@ -127,4 +127,4 @@ Decision 88 on the board (2026-12-18; with `fpu99.v`, now merged into `fpu.v` un
 
 Decision 90 build, in the flash (2026-12-18): `build.sh 80 x12` of commit a0f037e (15,006 LUTs, worst setup slack +0.143 ns, hold +0.030 ns). Over JTAG, `fp99brd` gave `cases 04B0  differ 0000`, OK. The user asked for the flash to be updated: `build.sh flash 80 x12` wrote and verified it, replacing the x12nf build of decision 76.
 
-x12 at 100 MHz (2026-12-18; spec §17.48): `build.sh 100 x12`, 15,098 LUTs, worst setup slack +0.018 ns, hold +0.042 ns. Over JTAG, `fp99brd` gave `cases 04B0  differ 0000`, OK. V6 not yet run at 100 MHz on the board. Not in the flash.
+x12 at 100 MHz (2026-12-18; spec §17.48): `build.sh 100 x12`, 15,098 LUTs, worst setup slack +0.018 ns, hold +0.042 ns. Over JTAG, `fp99brd` gave `cases 04B0  differ 0000`, OK. V6 990/12 (`v6unix12.dsk`) booted from the BIOS with entry 1 set to the 990/12 for that boot only: date prompts, login root, `date` (the clock running), `ls -l /`, `ps`, `sync`. Not in the flash.
