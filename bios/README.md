@@ -9,6 +9,8 @@ The BIOS that a hard reset starts on the board (decision 64 step 2). Hardware an
 
 Build: `tools/setup-toolchain.sh` makes `bios.hex`, as does every `board/cmoda7/build.sh` build, and `sim/Makefile` makes its own copy in `sim/build/bios/`.
 
+To try the setup screens by hand: `tools/biosui.py` runs the BIOS in sim990 on your terminal (Ctrl-C, then `q` and return, to quit). Only the console works there: no settings flash (S fails), no personalities, nothing to boot, and the key that stops the countdown is swallowed by sim990's 9902, so press a second one.
+
 Tests: `make -C sim bios-tests` runs the BIOS on the core testbench with the flash model: defaults, a setup session that saves both copies, the bare-return page, backspace and rejected answers (`keys`), and a restart from the saved settings. `make -C sim top-bios` boots V6 to "Year:" through the BIOS on the system top.
 
 ## On the console

@@ -32,6 +32,7 @@ This repo was exported on 2026-12-11 from the claude.ai Project "TMS99105A in a 
 | `sim/` | Makefile and test runners. **`sim/README.md`: how to run the tests** |
 | `board/cmoda7/` | Cmod A7 board build (decision 55: Vivado 2022.2 here, `~/settings64.sh`): wrapper, XDC, build and program scripts, netlist simulation. See its `README.md` |
 | `tools/sdimg.py` | SD host tool: writes a sim990 disk image onto a raw SD card in the board's layout (decisions 52, 53; block volumes, decision 80), reads it back, verifies |
+| `tools/biosui.py` | Runs the BIOS setup screens in sim990 on this terminal, to try the console UI by hand (console only: no flash, personalities or boot) |
 | `tools/bootimg.py` | 99115A boot images: makes them from asm990 source or objects, checks them as the BIOS does, puts them into a disk image (block or legacy volume) or a flash file (`board/cmoda7/build.sh flashimg`) |
 | `tools/efx_synth.sh` | Efinity synthesis (no place and route) of `tms99k_top` for the Trion T35F256 (or another Trion device, third argument), 10A, x12 or x12nf (no FPU); results in `docs/resource-usage.md` |
 | `tools/setup-toolchain.sh` | Rebuilds asm990, lnk990, sim990 into `~/ti990/bin` and the boot ROM; `--v6` also builds the V6 Unix 10A disk image, the 990/12 one (personality 1) and the 990/10 one (personality 2) |
