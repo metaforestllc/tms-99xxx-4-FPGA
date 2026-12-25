@@ -111,6 +111,7 @@ START	LIMI	0
 	BL	@PROBE
 	BL	@BANNER
 	BL	@LOAD
+	BL	@CRLF
 	BL	@SLTLN
 	BL	@SHOW
 * the boot delay
@@ -145,8 +146,8 @@ WT3	LIMI	0
 	JEQ	SPAGE
 *
 * ---------------------------------------------------------------- setup
-* (decision 97: slots A and B chosen by name; each screen says what its
-* choices do)
+* (decision 97: blocks A and B chosen by name; each screen says what its
+* choices do. Decision 98: the entries are presets, the slots preset blocks)
 SETUP	LI	R10,STACK
 	BL	@PAGE
 SPROMT	LI	R10,STACK
@@ -783,31 +784,32 @@ LOAD	DECT	R10
 LD1	MOV	*R10+,R11
 	RT
 *
-* SLTLN: the two slots, and which one power-up uses
+* SLTLN: the two preset blocks, and which one power-up uses (decision 98:
+* 'Preset blocks: A used at power-up; B backup')
 SLTLN	DECT	R10
 	MOV	R11,*R10
 	LI	R1,MSLT
 	BL	@PUTS
 	LI	R8,1
-SL1	LI	R1,MSLS
-	BL	@PUTS
-	MOV	R8,R1
-	SLA	R1,1
-	MOV	@SEQS-2(R1),R0
-	JNE	SL2
+	LI	R1,MSLS
+SL1	BL	@PUTS
 	MOV	R8,R0
 	AI	R0,>40
 	SWPB	R0
 	BL	@PUTC
-	LI	R1,MSLX
-	BL	@PUTS
-	JMP	SL3
-SL2	BL	@PSLOT
+	MOV	R8,R1
+	SLA	R1,1
+	LI	R7,MSLX
+	MOV	@SEQS-2(R1),R0
+	JEQ	SL2
+	LI	R7,MBKUP
 	BL	@NEWEST
 	C	R0,R8
-	JNE	SL3
-	LI	R1,MPWR
+	JNE	SL2
+	LI	R7,MPWR
+SL2	MOV	R7,R1
 	BL	@PUTS
+	LI	R1,MSLS2
 SL3	INC	R8
 	CI	R8,3
 	JL	SL1
@@ -1620,14 +1622,15 @@ PNAMES	TEXT	'990/10A '
 	TEXT	'code 7  '
 MCRLF	BYTE	>0D,>0A,0
 MBANR	BYTE	>0D,>0A
-	TEXT	'TMS99105A BIOS 0.4'
+	TEXT	'                                TMS-99xxx BIOS 0.5'
 	BYTE	>0D,>0A
-	TEXT	'Copyright 2026 Metaforest'
+	TEXT	'                Copyright (C) 2026 Metaforest, all rights reserved.'
 	BYTE	>0D,>0A
-	TEXT	'Core ID >'
+	BYTE	>0D,>0A
+	TEXT	'Current Core ID >'
 	BYTE	0
 MPERS	BYTE	>0D,>0A
-	TEXT	'Personalities:'
+	TEXT	'Supported personalities:'
 	BYTE	0
 MWAIT	TEXT	'Any key for setup '
 	BYTE	0
@@ -1661,14 +1664,17 @@ MSETUP	BYTE	>0D,>0A
 	BYTE	>0D,>0A
 	TEXT	'At power-up the BIOS waits the boot delay for a key, then boots the first'
 	BYTE	>0D,>0A
-	TEXT	'entry that can boot, trying 1 to 4. A change here lasts until the next reset'
+	TEXT	'preset it can boot. It tries 1 to 4. A change here lasts until the next reset'
 	BYTE	>0D,>0A
-	TEXT	'unless you save it to a slot.'
+	TEXT	'unless saved to a block.'
+	BYTE	>0D,>0A
 	BYTE	>0D,>0A
 	BYTE	0
-MSLT	TEXT	'Slots in the flash:'
+MSLT	TEXT	'Preset blocks:'
 	BYTE	0
-MSLS	TEXT	'   '
+MSLS	TEXT	' '
+	BYTE	0
+MSLS2	TEXT	'; '
 	BYTE	0
 MSLX	TEXT	' empty'
 	BYTE	0
@@ -1676,23 +1682,25 @@ MSAVEN	TEXT	' (save '
 	BYTE	0
 MPWR	TEXT	' used at power-up'
 	BYTE	0
+MBKUP	TEXT	' backup'
+	BYTE	0
 MWK	TEXT	'Shown below: '
 	BYTE	0
 MWKD	TEXT	'the built-in defaults'
 	BYTE	0
-MWKS	TEXT	'slot '
+MWKS	TEXT	'block '
 	BYTE	0
 MWKC	TEXT	', changed and not saved'
 	BYTE	0
 MMENU	BYTE	>0D,>0A
-	TEXT	' 1-4 change an entry    B boot an entry now    D boot delay'
+	TEXT	' 1-4 edit preset     B boot preset now     D boot delay'
 	BYTE	>0D,>0A
-	TEXT	' S save to a slot       L load a slot          V view a slot'
+	TEXT	' S save to block     L load block          V view block'
 	BYTE	>0D,>0A
-	TEXT	' R built-in defaults    H help                 Return: this page again'
+	TEXT	' R restore defaults  H help                Return: refresh page'
 	BYTE	>0D,>0A
 	BYTE	0
-MCMD	TEXT	'Command, then Return: '
+MCMD	TEXT	'Cmd?: '
 	BYTE	0
 MDLY2	TEXT	'Boot delay: '
 	BYTE	0
@@ -1706,7 +1714,7 @@ MSP3	TEXT	'   '
 	BYTE	0
 MSP4	TEXT	'    '
 	BYTE	0
-MEMPTY	TEXT	'(empty: boots nothing)'
+MEMPTY	TEXT	'-'
 	BYTE	0
 MSTD	TEXT	'standard'
 	BYTE	0
@@ -1752,32 +1760,32 @@ MBRA	TEXT	' ['
 	BYTE	0
 MBRB	TEXT	']: '
 	BYTE	0
-MSVQ	TEXT	'Save the settings shown to slot A or B (Return: cancel): '
+MSVQ	TEXT	'Save the settings shown to block A or B (Return: cancel): '
 	BYTE	0
-MLDQ	TEXT	'Load slot A or B into the settings shown (Return: cancel): '
+MLDQ	TEXT	'Load block A or B into the settings shown (Return: cancel): '
 	BYTE	0
-MVWQ	TEXT	'View slot A or B (Return: cancel): '
+MVWQ	TEXT	'View block A or B (Return: cancel): '
 	BYTE	0
-MSLE	TEXT	'That slot is empty or unreadable.'
+MSLE	TEXT	'That block is empty or unreadable.'
 	BYTE	>0D,>0A
 	BYTE	0
-MVW1	TEXT	'Slot '
+MVW1	TEXT	'Block '
 	BYTE	0
 MVW2	TEXT	' (L loads it, to change or boot it):'
 	BYTE	>0D,>0A
 	BYTE	0
-MSAVED	TEXT	'Saved to slot '
+MSAVED	TEXT	'Saved to block '
 	BYTE	0
 MSAVD2	TEXT	'. Power-up uses it from now on.'
 	BYTE	>0D,>0A
 	BYTE	0
-MSVERR	TEXT	'Save failed: the slot read back differs.'
+MSVERR	TEXT	'Save failed: the block read back differs.'
 	BYTE	>0D,>0A
 	BYTE	0
-MBWHI	TEXT	'Boot which entry, 1-4 (Return: the first that can boot): '
+MBWHI	TEXT	'Boot which preset, 1-4 (Return: the first that can boot): '
 	BYTE	0
 MEDH	BYTE	>0D,>0A
-	TEXT	'Entry '
+	TEXT	'Preset '
 	BYTE	0
 MEDH2	TEXT	'. Return keeps the value in [ ].'
 	BYTE	>0D,>0A
@@ -1807,7 +1815,7 @@ MEPERS	TEXT	'Personality'
 MDEVL	BYTE	>0D,>0A
 	TEXT	'Boot from:'
 	BYTE	>0D,>0A
-	TEXT	' 0 nothing      skip this entry'
+	TEXT	' 0 nothing      skip this preset'
 	BYTE	>0D,>0A
 	TEXT	' 1 SD card      the disk on the SD card (written with tools/sdimg.py)'
 	BYTE	>0D,>0A
@@ -1818,7 +1826,7 @@ MDEVL	BYTE	>0D,>0A
 	BYTE	0
 MEDEV	TEXT	'Boot from'
 	BYTE	0
-MDEVW	TEXT	'Only a 99115A entry boots from 2 or 3.'
+MDEVW	TEXT	'Only a 99115A preset boots from 2 or 3.'
 	BYTE	>0D,>0A
 	BYTE	0
 MMEXP	BYTE	>0D,>0A
@@ -1908,7 +1916,7 @@ MHLP	BYTE	>0D,>0A
 	BYTE	>0D,>0A
 	TEXT	' DX10, DNOS  not tried on this board. They want the EIA console at level 6:'
 	BYTE	>0D,>0A
-	TEXT	'             990/10 or 990/12 with the standard map, or a 990/10A entry'
+	TEXT	'             990/10 or 990/12 with the standard map, or a 990/10A preset'
 	BYTE	>0D,>0A
 	TEXT	'             with the map changed.'
 	BYTE	>0D,>0A
@@ -1916,11 +1924,13 @@ MHLP	BYTE	>0D,>0A
 	BYTE	>0D,>0A
 	TEXT	'             the flash.'
 	BYTE	>0D,>0A
-	TEXT	'Slots: two saved copies of these settings in the flash. Power-up uses the'
+	TEXT	'Preset blocks: two saved copies of these settings in the flash. Power-up'
 	BYTE	>0D,>0A
-	TEXT	'newest save. V shows a slot, L loads one to change or boot it, S saves to'
+	TEXT	'uses the newest save; the other is the backup. V shows a block, L loads one'
 	BYTE	>0D,>0A
-	TEXT	'either one. Saving to the other slot keeps the older settings as a fallback.'
+	TEXT	'to change or boot it, S saves to either one. Saving to the backup block keeps'
+	BYTE	>0D,>0A
+	TEXT	'the settings now used for power-up as a fallback.'
 	BYTE	>0D,>0A
 	BYTE	0
 	EVEN

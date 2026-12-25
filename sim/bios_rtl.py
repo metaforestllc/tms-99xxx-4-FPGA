@@ -8,12 +8,12 @@ Scenarios, each a run that ends where boot10a starts (PC >FC02, its LOAD
 WP >0080) and is checked there:
   defaults  erased flash, no key: defaults, entry 1 boots the 990/10A
   setup     a key enters setup: delay 1; entry 1 code 5 (reserved: not in any build),
-            entry 2 990/12, entry 3 990/10 with a map override; saved to slot
-            A, loaded, delay 2, saved to slot B, loaded; slot A viewed
+            entry 2 990/12, entry 3 990/10 with a map override; saved to block
+            A, loaded, delay 2, saved to block B, loaded; block A viewed
             (decision 97); boot: entry 1 is
             refused, entry 2 boots the /12 (CPU ID >0001 in the error
             register)
-  saved     the flash left by "setup", no key: slot B (the newest) is read
+  saved     the flash left by "setup", no key: block B (the newest) is read
             and the /12 boots after the 2 s delay
   x99       entry 1 made a 99115A entry from the boot ROM with MID mode 0
             and no mapper (decisions 73, 74): the list shows it; the BIOS
@@ -103,10 +103,10 @@ def disk_with(path, image, model="DS31"):
 SCEN = {
     "defaults": dict(
         conin=b"", flash=None,
-        want=["TMS99105A BIOS 0.4", "Copyright 2026 Metaforest", "Core ID >3C1C",
-              "Personalities: 990/10A  990/12   990/10   99115A",
-              "Slots in the flash:   A empty   B empty",
-              "Boot delay: 5 s", " 1   990/10A     SD card       standard", " 2   (empty: boots nothing)", "Any key for setup ...",
+        want=["TMS-99xxx BIOS 0.5", "Copyright (C) 2026 Metaforest, all rights reserved.", "Current Core ID >3C1C",
+              "Supported personalities: 990/10A  990/12   990/10   99115A",
+              "Preset blocks: A empty; B empty",
+              "Boot delay: 5 s", " 1   990/10A     SD card       standard", " 2   -\n", "Any key for setup ...",
               "Boot 1: 990/10A  from the SD card"],
         err="0002"),
     # decision 97: S and L name the slot; V shows one without loading it
@@ -115,30 +115,30 @@ SCEN = {
               + b"S\rA\rL\rA\rD\r2\rS\rB\rL\rB\rV\rA\rB\r2\r", flash=None,
         want=["Any key for setup", "SETUP", "Boot delay, 0-9 seconds [5]: 1",
               " 1   code 5      SD card       standard", " 2   990/12      SD card       standard", " 3   990/10      SD card       custom >0D85",
-              "Save the settings shown to slot A or B (Return: cancel): A",
-              "Saved to slot A (save 1). Power-up uses it from now on.",
-              "Load slot A or B into the settings shown (Return: cancel): A",
-              "Slots in the flash:   A (save 1) used at power-up   B empty",
-              "Shown below: slot A (save 1)", "Boot delay: 1 s",
+              "Save the settings shown to block A or B (Return: cancel): A",
+              "Saved to block A (save 1). Power-up uses it from now on.",
+              "Load block A or B into the settings shown (Return: cancel): A",
+              "Preset blocks: A used at power-up; B empty",
+              "Shown below: block A (save 1)", "Boot delay: 1 s",
               "Boot delay, 0-9 seconds [1]: 2",
-              "Shown below: slot A (save 1), changed and not saved",
-              "Saved to slot B (save 2). Power-up uses it from now on.",
-              "Slots in the flash:   A (save 1)   B (save 2) used at power-up",
-              "Shown below: slot B (save 2)", "Boot delay: 2 s",
-              "View slot A or B (Return: cancel): A",
-              "Slot A (save 1) (L loads it, to change or boot it):", "Boot delay: 1 s",
-              "Boot which entry, 1-4 (Return: the first that can boot): 2",
+              "Shown below: block A (save 1), changed and not saved",
+              "Saved to block B (save 2). Power-up uses it from now on.",
+              "Preset blocks: A backup; B used at power-up",
+              "Shown below: block B (save 2)", "Boot delay: 2 s",
+              "View block A or B (Return: cancel): A",
+              "Block A (save 1) (L loads it, to change or boot it):", "Boot delay: 1 s",
+              "Boot which preset, 1-4 (Return: the first that can boot): 2",
               "Boot 2: 990/12   from the SD card"],
         absent=["Boot 1:", "Save failed"], err="0001"),
     # a bare return stops the countdown and shows the whole page again; so
     # does one at the setup prompt (for a terminal opened late)
     "page": dict(
         conin=b"\r\rB\r\r", flash=None,
-        want=["Any key for setup", "TMS99105A BIOS 0.4", "Copyright 2026 Metaforest",
-              "Core ID >3C1C", "Personalities: 990/10A  990/12   990/10   99115A", "SETUP",
-              " 1   990/10A     SD card       standard", "Command, then Return: ",
-              "TMS99105A BIOS 0.4", "Copyright 2026 Metaforest", "SETUP",
-              " 1   990/10A     SD card       standard", "Command, then Return: B",
+        want=["Any key for setup", "TMS-99xxx BIOS 0.5", "Copyright (C) 2026 Metaforest, all rights reserved.",
+              "Current Core ID >3C1C", "Supported personalities: 990/10A  990/12   990/10   99115A", "SETUP",
+              " 1   990/10A     SD card       standard", "Cmd?: ",
+              "TMS-99xxx BIOS 0.5", "Copyright (C) 2026 Metaforest, all rights reserved.", "SETUP",
+              " 1   990/10A     SD card       standard", "Cmd?: B",
               "Boot 1: 990/10A  from the SD card"],
         err="0002"),
     "x99": dict(
@@ -208,7 +208,7 @@ SCEN = {
               " 3 disk level         12                  13",
               "Options on, as numerals (15 for 1 and 5; 0 none; Return keeps): 6", "?",
               "Options on, as numerals (15 for 1 and 5; 0 none; Return keeps): 05", "?",
-              " 1   99115A      SD card       custom >0C85", "Command, then Return: Q", "?",
+              " 1   99115A      SD card       custom >0C85", "Cmd?: Q", "?",
               "Boot 1: 99115A   from the SD card", "Nothing to boot"],
         err=None, end=("STOPSTR", None, None)),
     "x99n": dict(
@@ -217,7 +217,7 @@ SCEN = {
         err=None, end=("STOPSTR", None, None)),
     "saved": dict(
         conin=b"", flash="setup",
-        want=["Slots in the flash:   A (save 1)   B (save 2) used at power-up", "Boot delay: 2 s",
+        want=["Preset blocks: A backup; B used at power-up", "Boot delay: 2 s",
               " 1   code 5      SD card       standard", " 3   990/10      SD card       custom >0D85", "Any key for setup ..",
               "Boot 1: code 5   - not in this build", "Boot 2: 990/12   from the SD card"],
         err="0001"),

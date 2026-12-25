@@ -24,7 +24,7 @@ This repo was exported on 2026-12-11 from the claude.ai Project "TMS99105A in a 
 | `docs/mapper99.md` | Design note for the 99115A's 99000-style mapper (setup field mapper 1): a TIM99610 inside the core; open questions for the user |
 | `docs/99110a-macrorom.md`, `docs/macrorom.bin`, `docs/macrorom.txt` | The 99110A's Macrostore ROM (binary and disassembly) and Claude's reading of it: what the 99115A personality must do in hardware |
 | `boot10a/` | Our 990/10A boot ROM (asm990), ROM converter, V6 patch, sim990 test drivers. See `boot10a/README.md`. |
-| `bios/` | The first BIOS (asm990): setup menu, boot entries with a personality, settings in the SPI flash; runs from the BIOS overlay after a hard reset. See `bios/README.md`. |
+| `bios/` | The first BIOS (asm990): setup menu, boot presets with a personality, settings in the SPI flash; runs from the BIOS overlay after a hard reset. See `bios/README.md`. |
 | `sim990-tests/` | `privtest.asm` privilege-violation probe and its runner |
 | `reference/` | Scans from the TMS99105A data manual: Figure 4 flowchart pages, timing figures 10–30, privileged-mode textbook pages. Local only: TI material is kept out of git (`.gitignore`) |
 | `rtl/` | RTL 1 (Verilog-2001); module list and status in `docs/rtl1-core-spec.md` §3 and §17 |

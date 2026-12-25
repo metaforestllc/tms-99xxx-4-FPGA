@@ -12,8 +12,8 @@
 #   make top      the board's system (tms99k_top) on pin-level models: M3 over the SD bus (Icarus)
 #   make top-date the same, V6 to "Year:" (Verilator)
 #   make top-bios the same, through the BIOS (hard reset, BIOS, boot10a, V6)
-#   make top-bios12 the same with the x12 step, a BIOS entry set to the 990/12 and V6 990/12
-#   make top-bios10 the same with entry 1 set to the 990/10 and V6 990/10
+#   make top-bios12 the same with the x12 step, a BIOS preset set to the 990/12 and V6 990/12
+#   make top-bios10 the same with preset 1 set to the 990/10 and V6 990/10
 #   make bios-tests  the BIOS's scenarios on tb_core (Verilator): defaults, setup and save, saved
 #   make sdimg    the SD host tool (tools/sdimg.py), alone and through sdspi
 #   make bootimg  the boot-image tool (tools/bootimg.py)
@@ -246,7 +246,7 @@ top-bios: $(BUILD)/vl/tb_top_bios
 	python3 top_rtl.py --date --bin $(BUILD)/vl/tb_top_bios
 
 # The board's x12 step on the system top: ISA12, personality codes 0, 1,
-# 2 and 4. The console types CR, 1 CR, 1 CR, CR, CR, B CR, CR into the BIOS (entry 1 becomes the
+# 2 and 4. The console types CR, 1 CR, 1 CR, CR, CR, B CR, CR into the BIOS (preset 1 becomes the
 # 990/12 from the SD card, then boot) and V6 990/12 runs to "Year:";
 # top-bios10 types CR, 1 CR, 2 CR, CR, CR, B CR, CR and runs V6 990/10 the same way.
 $(BUILD)/vl/tb_top_x12: $(TB_TOP_SRC) ../tb/models/sram8_fast.v $(wildcard $(RTL)/*.vh) $(BUILD)/bios/bios.hex

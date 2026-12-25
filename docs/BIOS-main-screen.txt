@@ -1,0 +1,26 @@
+				TMS-99xxx BIOS 0.4
+		Copyright (C) 2026 Metaforest, all rights reserved.
+
+Current Core ID >3C1C
+Supported personalities:	990/10A  990/12   990/10   99115A  
+
+SETUP
+At power-up the BIOS waits the boot delay waiting for keypress, then boots the first
+entry it can boot. It tries 1 to 4. A change here lasts until the next reset unless
+saved to an entry.
+
+Preset Blocks:  A used at power-up; B backup
+Shown below: slot A (save 5)
+Boot delay: 5 s
+
+ #   Personality  	Boot from     	Device map
+ 1   990/10A		SD card		standard
+ 2   990/12		SD card		standard
+ 3   —
+ 4   — 
+
+ 1-4 edit preset    B boot preset now   D boot delay
+ S save to block    L load block        V view block
+ R restore default  H help        Return: refresh page
+Cmd?: 
+
