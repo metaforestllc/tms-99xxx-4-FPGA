@@ -74,7 +74,7 @@ place_design
 phys_opt_design
 route_design
 # A small miss after routing: one post-route physical optimisation pass
-# (Claude's choice, 2026-12-16; the 120 MHz 10A build missed by 0.019 ns
+# (2026-12-16; the 120 MHz 10A build missed by 0.019 ns
 # on one path). Builds that meet timing are not touched.
 if {[get_property SLACK [get_timing_paths -max_paths 1 -nworst 1 -setup]] < 0} {
     phys_opt_design -directive AggressiveExplore

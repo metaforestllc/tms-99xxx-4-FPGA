@@ -6,7 +6,7 @@
 * ROM) and MID mode 1 hands over to it. If MID mode is 0 it sets it pending
 * at >7F40 and waits for a restart (tb_core: +nmi_at). Each logged word is
 * printed with its address, "ok" or "FAIL" and the expected value, then a
-* summary line; the failure count is left at >03F0. The design is Claude's.
+* summary line; the failure count is left at >03F0.
 * Console: the 9902 at >1700, polled.
 *
 * MODEL 99115A

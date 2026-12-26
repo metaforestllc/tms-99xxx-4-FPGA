@@ -2,7 +2,7 @@
 `default_nettype none
 // irqroute.v - interrupt levels of the internal devices by the active device
 // map (docs/rtl1-core-spec.md §10.4; decision 63), and the highest-priority
-// request among them and intctl's. The design is Claude's.
+// request among them and intctl's.
 //
 // Devices: 0 the real-time clock, 1 the 9902, 2 the TTY/EIA interface, 3 the
 // disk. The console level goes to the 9902 or the EIA by eia_sel; the other

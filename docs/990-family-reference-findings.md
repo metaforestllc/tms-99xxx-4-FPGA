@@ -1,6 +1,6 @@
 # 990 family reference findings (bitsavers, OCR'd 2026-12-10)
 
-Findings from TI documents on bitsavers that bear on the FPGA design. The scans have no text layer; they were OCR'd in a Claude session. Page references are the manual's own page numbers.
+Findings from TI documents on bitsavers that bear on the FPGA design. The scans have no text layer; they were OCR'd for this project. Page references are the manual's own page numbers.
 
 ## Sources read
 

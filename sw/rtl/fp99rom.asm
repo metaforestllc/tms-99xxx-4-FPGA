@@ -12,7 +12,7 @@
 * same state: natively (the opcode in SLOT, in hardware) and through the
 * ROM (>0210 in SLOT2 with the opcode in R4: the shim loads it into R5,
 * as a Macrostore entry would, and branches to the ROM's handler). The
-* results of both go to the table at >8000. The design is Claude's.
+* results of both go to the table at >8000.
 *
 * Case, 10 words: OP OP2 ST A0 A1 B0 B1 C0 C1 pad
 *   OP     the opcode, the operand field *R6 (source) or, for CR and MM,

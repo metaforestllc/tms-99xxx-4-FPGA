@@ -2,7 +2,7 @@
 `default_nettype none
 // spiflash.v - byte-level SPI master for the configuration flash, a CRU
 // device in the core control block (docs/rtl1-core-spec.md §10.7;
-// decision 64 step 1, §14 step 10). The design is Claude's.
+// decision 64 step 1, §14 step 10).
 //
 // CRU: 16 bits at bit address BASE (software CRU >7F80 for BASE >3FC0),
 // privileged like the rest of the control block (§7.2). Software runs the

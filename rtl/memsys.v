@@ -34,7 +34,7 @@
 // M_ACC addresses the RAM, M_B1 acknowledges with its output). The
 // workspace cache is left out: it could not be faster.
 //
-// Workspace cache (Claude's design, spec §9.1): a direct-mapped,
+// Workspace cache (spec §9.1): a direct-mapped,
 // write-through cache of SRAM words, 2^WSC_AW entries, tagged by physical
 // address. Only the core's workspace-register accesses and map-file word
 // reads of LMF, LDS and LDD (m_ws; "WS" below covers both) fill it: a WS

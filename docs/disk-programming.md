@@ -2,7 +2,7 @@
 
 This is a guide for people writing software that drives the module's disk controller: an operating system's driver, a boot loader, a test program. It covers the register set, the two ways the registers are reached, running a command, DMA and interrupts, with examples for both. The RTL specification is `rtl1-core-spec.md` §11.2 (the controller) and §6.9 (the 99115A's platform); where this guide and the specification disagree, the specification wins.
 
-Who decided what: the controller's placement on the CRU under the 99115A is the user's decision 74, the 24-bit buffer address decision 75. The CRU addresses, the byte rules and the boot image format are Claude's design.
+Who decided what: the controller's placement on the CRU under the 99115A is the user's decision 74, the 24-bit buffer address decision 75.
 
 ## 1. What the controller is
 
@@ -213,7 +213,7 @@ A **boot image** is loaded whole, header included, at its load address. Header:
 | 3 | WP |
 | 4 | PC |
 
-**With a Macrostore section** (decision 78; the format is Claude's design): magic >9916 instead of >9915, and two more header words:
+**With a Macrostore section** (decision 78): magic >9916 instead of >9915, and two more header words:
 
 | Word | Contents |
 |---|---|

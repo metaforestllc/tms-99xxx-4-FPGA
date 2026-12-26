@@ -1,6 +1,6 @@
 # External bus: signals, semantics and timing
 
-The module's contract with platforms. Status 2026-12-10. Decisions are cited by number from `design-decision-log.md`; anything not cited as a decision is Claude's proposal.
+The module's contract with platforms. Status 2026-12-10. Decisions are cited by number from `design-decision-log.md`; anything not cited as a decision is a proposal.
 
 Decisions this rests on: 16 (non-multiplexed), 17 (no TILINE), 24 (bit-field CRU inside), 25 (ALATCH), 26 (CLKOUT), 32 (99000 bus semantics outside), 33 (bus-status lines), 34 (no external Macrostore), 36–37 (address width, 990 mapping default), 38 (no timeout), 39 (decoupled bus interface, HOLD), 40 (interrupt pass-through), 42 (BIOS boot, no probing), 43 (64-pin module, USB, power; R/W, RD and WE/IOCLK all kept; no /APP; no clock input), 72 (pinout: the 99105A's layout, demultiplexed), 79 (PSEL as on the 99000).
 

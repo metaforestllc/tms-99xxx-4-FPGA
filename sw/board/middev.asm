@@ -28,7 +28,7 @@
 *     the handler unprotects the page, and runs again; the mapped
 *     supervisor reads >9000 through frame 5.
 * It prints one line a check (value, ok or FAIL, what it is) and OK or
-* FAIL. Results at >0400, the pass count at >03F4. The design is Claude's.
+* FAIL. Results at >0400, the pass count at >03F4.
 *
 * Make the image and a block-volume disk for the SD card:
 *   tools/bootimg.py make sw/board/middev.asm middev.img

@@ -1,7 +1,7 @@
 	IDT	'BIOS'
 *
 * bios.asm - the first BIOS (decision 64 step 2; spec 10.8, 14 step 10;
-* boot-sequence.md "Personalities and the BIOS"). The design is Claude's.
+* boot-sequence.md "Personalities and the BIOS").
 *
 * Runs from the BIOS overlay, which is on after a hard reset: logical
 * >D000->F7FF and >FC00->FFFF (decision 97; the LOAD vector at >FFFC brings us here),

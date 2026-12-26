@@ -108,7 +108,7 @@ module tms99k_top #(
     // and read the volume header (ready), or has given up (failed). The boot
     // ROM's first disk command (restore, then a wait for attention) would
     // otherwise meet a unit that isn't there yet and wait for ever. Like a
-    // drive spinning up before the CPU starts. Claude's proposal.
+    // drive spinning up before the CPU starts.
     wire srst = rst || !(sd_ready || sd_failed);
 
     // ---------------- core ----------------

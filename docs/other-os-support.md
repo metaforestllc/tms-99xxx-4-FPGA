@@ -1,6 +1,6 @@
 # Other TI operating systems on the 990/10A model
 
-What the other systems on Dave Pitts' site (https://www.cozx.com/dpitts/ti990.html) need from our platform beyond what V6 Unix uses. **Claude's findings, 2026-12-15**, from runs of sim990 3.6.0 with `-m 10A -s 512k`. Nothing here is a user decision; no RTL has changed.
+What the other systems on Dave Pitts' site (https://www.cozx.com/dpitts/ti990.html) need from our platform beyond what V6 Unix uses. **Findings, 2026-12-15**, from runs of sim990 3.6.0 with `-m 10A -s 512k`. Nothing here is a user decision; no RTL has changed.
 
 ## Summary
 

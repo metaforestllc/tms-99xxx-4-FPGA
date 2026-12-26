@@ -2,7 +2,7 @@
 
 Core architecture, variants, target platforms, memory model, mapper and compatibility.
 
-> **Recovered copy.** Recovered on 2026-12-09 from the chat "TI TMS9900 FPGA implementation", where it was created as the Claude Doc https://claude.ai/artifact/AFTz6sMc2eZY4q8FB2yUE9. The text below is the plan as written then, with corrections from the 2026-12-09 review marked **[Correction]** or **[Open]**, and later resolutions marked **[Resolved]**. LDS and LDD have their own note (`lds-ldd-hardware-design-note.md`). See `design-decision-log.md` for who decided what. Some sections (mapper, 990 compatibility) predate decisions 12–13 (990-first, 990 segment mapper); where they conflict, the decision log wins.
+> **Recovered copy.** Recovered on 2026-12-09 from the chat "TI TMS9900 FPGA implementation", where it was created as a document. The text below is the plan as written then, with corrections from the 2026-12-09 review marked **[Correction]** or **[Open]**, and later resolutions marked **[Resolved]**. LDS and LDD have their own note (`lds-ldd-hardware-design-note.md`). See `design-decision-log.md` for who decided what. Some sections (mapper, 990 compatibility) predate decisions 12–13 (990-first, 990 segment mapper); where they conflict, the decision log wins.
 
 ## Corrections and open conflicts (2026-12-09 review)
 

@@ -9,7 +9,7 @@
 *    change to R15 reaches the user's ST;
 *  - a table word of >0000: the baseline trap (ILLOP, level 2);
 *  - >0382: ILLOP and level 2 after the return; a MID inside Macrostore
-*    does the same (Claude's choice);
+*    does the same;
 *  - EVAD on a format 1 field word: R8 R7 the addresses, R10 R9 the
 *    *R+ registers, EQ = Ts is 3, L> = Td is not 3, R14 past an index
 *    word; a MOV through them, as an emulated instruction;

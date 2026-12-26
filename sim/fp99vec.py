@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """fp99vec.py - vectors for tb_fpu99: AR SR MR DR CRI CRE LR NEGR CR from fp99model.py
-(the 99110A ROM as Claude reads it, checked against the ROM by fp99rom.py
+(the 99110A ROM as read, checked against the ROM by fp99rom.py
 --model). One a line: op a b r status (L> A> EQ C OV), hexadecimal.
 
 Usage: fp99vec.py [N per op] [seed]

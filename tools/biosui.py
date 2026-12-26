@@ -14,7 +14,7 @@ Only the console works: sim990 has none of the core's control block, so the
 core ID reads >FFFF, no personality is found, the settings are always the
 built-in defaults, S reports that the save failed and B finds nothing to
 boot. sim990's 9902 also swallows the key that stops the countdown: press a
-second key. The tool is Claude's (2026-12-18).
+second key.
 """
 import os, pty, select, shutil, struct, subprocess, sys, tempfile
 

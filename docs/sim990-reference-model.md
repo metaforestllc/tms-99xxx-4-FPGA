@@ -4,14 +4,14 @@ sim990 is Dave Pitts' TI 990 simulator (C, Linux). Pitts worked on the 990 at TI
 
 ## Where to get it
 
-- **Current: Pitts' own site** `https://cozx.com/dpitts/ti990.html` (use the bare host `cozx.com`; `www.cozx.com` doesn't resolve from a Claude workspace). Tarballs under `https://cozx.com/dpitts/tarballs/ti990/`:
+- **Current: Pitts' own site** `https://cozx.com/dpitts/ti990.html` (use the bare host `cozx.com`; `www.cozx.com` didn't resolve when checked). Tarballs under `https://cozx.com/dpitts/tarballs/ti990/`:
   - `sim990-3.6.0.tar.gz`, `asm990-2.4.8.tar.gz`, `lnk990-2.3.3.tar.gz`, `lnked990-1.3.6.tar.gz`, `utils-1.5.2.tar.gz`, `forth990-1.0.2.tar.gz`
   - `v6unix-1.3.1-source.tar.gz` and `disks/v6unix-1.3.1.tar.gz` (ready-to-run image + cfg)
   - `disks/`: DX10 3.2.3–3.7.0, DNOS 1.2.1 and 1.3.0, DOCS diagnostics, language install disks, UCSD, TX990 floppies; `tapes/`: DX10 COBOL/Pascal, tenx99
 - Older copy (1.5.0, 2005) on the bitsavers mirror: `https://www.mirrorservice.org/sites/www.bitsavers.org/bits/TI/990/www.cozx.com/dpitts/`. Read for background only; don't rely on it for behaviour.
 - Boot ROMs shipped with sim990 3.6.0: `ti990-4.rom`, `ti990-5.rom`, `ti990-10.rom`, `ti990-12.rom`. **No 990/10A ROM**; we wrote our own (`boot10a/`).
 
-## Building (checked 2026-12-10 in a Claude workspace)
+## Building (checked 2026-12-10)
 
 - sim990 3.6.0: plain `make` works. Pass `-r <path>/ti990-NN.rom` unless the ROMs are installed in `/usr/local/share/sim990/`.
 - ROM image sizes: 1 KB for /4 and /10 (and 10A); 2 KB for /5; **8 KB for /12** (an own 1 KB ROM must be zero-padded to 8 KB for `-m 12`, or sim990 exits with "ROM read1 failed").

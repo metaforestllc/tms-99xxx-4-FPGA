@@ -1,6 +1,6 @@
 # The 99000-style mapper (99115A, mapper setting 1)
 
-Design note, 2026-12-17. Mapper setting 1 is a setup field under code 4 (decision 73, spec §6.9). **The user decided (decision 81):** the faithful TIM99610 of section 2, its registers on the CRU at >9F80–>9F9E, no instruction/data split for now, and notes on later modes for protection and instruction/data separation (section 6). The rest of the detail is Claude's design. Built: spec §8.7.
+Design note, 2026-12-17. Mapper setting 1 is a setup field under code 4 (decision 73, spec §6.9). **The user decided (decision 81):** the faithful TIM99610 of section 2, its registers on the CRU at >9F80–>9F9E, no instruction/data split for now, and notes on later modes for protection and instruction/data separation (section 6). Built: spec §8.7.
 
 ## 1. What TI's 99000 systems did
 

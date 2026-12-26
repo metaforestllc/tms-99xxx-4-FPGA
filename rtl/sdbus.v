@@ -3,7 +3,7 @@
 // sdbus.v - SD card in SD bus mode (4-bit or 1-bit data) behind the disk
 // controller's block port (docs/rtl1-core-spec.md §11.3). The same block
 // port, volume header and status outputs as sdspi.v; the user asked for the
-// 4-bit bus on 2026-12-14. The design is Claude's.
+// 4-bit bus on 2026-12-14.
 //
 // Start-up, at the slow clock (at most 400 kHz): PWRUP_CLKS clocks of wait,
 // 80 card clocks with CMD high, CMD0, CMD8 (no answer: a version 1 card),

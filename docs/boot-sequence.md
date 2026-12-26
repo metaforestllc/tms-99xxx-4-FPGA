@@ -1,6 +1,6 @@
 # Boot sequence: a BIOS-style boot firmware
 
-Status, 2026-12-10: the user decided that the boot firmware is **BIOS-like**, with a configuration console, and that **the boot source comes from saved settings, not from probing the external bus for a ROM on the fly** (decision 42 in `design-decision-log.md`). This replaces the probe-both-locations flow of decisions 29–30. The rest of this document is Claude's sketch (proposals) unless it cites a decision.
+Status, 2026-12-10: the user decided that the boot firmware is **BIOS-like**, with a configuration console, and that **the boot source comes from saved settings, not from probing the external bus for a ROM on the fly** (decision 42 in `design-decision-log.md`). This replaces the probe-both-locations flow of decisions 29–30. The rest of this document is a sketch (proposals) unless it cites a decision.
 
 Decisions that still stand and shape the design:
 - Hard reset zeroes the metaregister: 990/10A personality (decisions 18–19). Reboot and warm start keep it.
@@ -82,7 +82,7 @@ With no probing, a module with empty settings doesn't know a platform ROM is the
 
 ## Personalities and the BIOS (decisions 63, 64)
 
-Decision 63 makes the personality a 3-bit metaregister field that also chooses the device map and the loader. Decision 64 puts this mechanism first, then a first BIOS that uses it. How the two fit (Claude's proposal; register detail in `compatibility-modes.md`, "Personality field"):
+Decision 63 makes the personality a 3-bit metaregister field that also chooses the device map and the loader. Decision 64 puts this mechanism first, then a first BIOS that uses it. How the two fit (register detail in `compatibility-modes.md`, "Personality field"):
 
 ```
 hard reset ─► 990/10A, the reset ROM (stage 0, or the first BIOS in block RAM)
@@ -103,7 +103,7 @@ hard reset ─► 990/10A, the reset ROM (stage 0, or the first BIOS in block RA
 - **Device map:** each code loads its machine's defaults (for example, the /12 console on the TTY/EIA interface at >0000, level 6). A boot entry stores only its changes to those defaults.
 - **Warm start:** the active personality and map survive LOAD and LREX (decision 19). The resident loader's warm boot re-runs the boot entry without the BIOS, so a /12 stays a /12 across reboots.
 - **Getting back to the BIOS:** a hard reset always returns to 990/10A and the reset ROM. That needs a reset input that is clearly a hard reset, separate from LOAD (see `compatibility-modes.md`, "Reset and persistence").
-- **The first BIOS** (decision 64 step 2), as built (Claude's design; spec §10.8): an 11 KB block-RAM ROM that overlays >D000–>F7FF and >FC00–>FFFF (7 KB from >E000 until decision 97) while a boot-control bit is on, which it is after a hard reset. `boot10a` stays as the resident 1 KB loader at >FC00 under the overlay. The BIOS boots an entry by setting its personality, its device map and the overlay off, all pending, then LREX: the restart applies them and the resident loader's LOAD vector boots the disk. LOAD later goes straight to the resident loader, so the personality survives warm boots without the BIOS; a hard reset returns to the BIOS. Splitting it into stage 0 and a stage 1 in flash comes later.
+- **The first BIOS** (decision 64 step 2), as built (spec §10.8): an 11 KB block-RAM ROM that overlays >D000–>F7FF and >FC00–>FFFF (7 KB from >E000 until decision 97) while a boot-control bit is on, which it is after a hard reset. `boot10a` stays as the resident 1 KB loader at >FC00 under the overlay. The BIOS boots an entry by setting its personality, its device map and the overlay off, all pending, then LREX: the restart applies them and the resident loader's LOAD vector boots the disk. LOAD later goes straight to the resident loader, so the personality survives warm boots without the BIOS; a hard reset returns to the BIOS. Splitting it into stage 0 and a stage 1 in flash comes later.
 
 ### What the Cmod A7 has for this
 

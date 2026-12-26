@@ -67,7 +67,7 @@ sim990 3.6.0 (`proc4op` in `simops.c`) uses a byte memory operand only for count
 
 Notes:
 - Chassis numbering and bases differ from sim990's expansion-chassis CRU registers at >1F00/>1F20; the 10A table is the authority for the 10A personality.
-- **The 10A map chip is reachable directly through parallel CRU at >9F80–>9FFE.** The 10A's Macrostore implemented LMF/LDS/LDD by writing it. We implement those instructions in hardware (decision 9), so ordinary 10A software never needs the map chip registers. 10A diagnostics (and possibly 10A-specific system code) might. Open question: emulate the >9F80 map chip registers in the 10A personality, or leave them undefined until software turns up that uses them. The 99115A personality has them, with the 99000's bit-parallel I/O, as its way to load map files (decision 71; spec §8.6); the layout there is Claude's, so 10A software that writes the real chip may expect another.
+- **The 10A map chip is reachable directly through parallel CRU at >9F80–>9FFE.** The 10A's Macrostore implemented LMF/LDS/LDD by writing it. We implement those instructions in hardware (decision 9), so ordinary 10A software never needs the map chip registers. 10A diagnostics (and possibly 10A-specific system code) might. Open question: emulate the >9F80 map chip registers in the 10A personality, or leave them undefined until software turns up that uses them. The 99115A personality has them, with the 99000's bit-parallel I/O, as its way to load map files (decision 71; spec §8.6); the layout there is our own, so 10A software that writes the real chip may expect another.
 
 ## Real conflicts (candidates for mode bits)
 
@@ -152,7 +152,7 @@ Rules that go with it (decision 23):
 - **Reboot and warm start leave it as set** (decision 19): the 990 LOAD restart (= 99000 NMI, vector >FFFC), the RSET instruction, and any software-initiated reboot. The user's reason: selecting a personality then needs only a boot loader on persistent storage, not a new ROM image.
 - **On a cold start, the platform ROM's location sets the personality** (decision 30): a ROM at the top keeps a 990 personality (10A unless its flags ask for /10 or /12); a ROM at the bottom selects a 99000 personality (99105A unless its flags ask for 99110A); no ROM leaves 10A for storage boot. Details in `boot-sequence.md`.
 
-How that works in practice (Claude's notes on the consequences):
+How that works in practice:
 - **Boot flow:** hard reset → 10A personality → internal boot ROM probes for a platform ROM (`boot-sequence.md`); if one is found, its location (and flags) set the personality and it is entered by its own machine's cold start; otherwise the ROM boots a loader from storage → that loader may write the metaregister (e.g. /12 preset) and warm-start → the ROM runs again in the chosen personality and boots the OS.
 - **The internal boot ROM writes the metaregister in one case only:** on a cold start, to apply the personality the found platform ROM asks for. Otherwise it never writes it, so a loader's or platform's choice survives a warm start.
 - **The boot ROM must run in every 990 personality,** since a warm start can re-enter it with any 990 preset set. It should stick to the instructions and devices common to all of them (the 990/10 subset, map file 0, the disk at >F800, the console), which `boot10a.asm` already does. In the 99000 personalities the boot ROM overlay isn't decoded at all (conflict 2a), so it is never re-entered there; a 99000 platform that wants to come back to it first selects the 10A personality.
@@ -169,7 +169,7 @@ How that works in practice (Claude's notes on the consequences):
 
 Decision 64 sets the order of work: this mechanism first, then a first BIOS that chooses and saves a personality per boot entry (`boot-sequence.md`, "Personalities and the BIOS"), then the 990/12 instructions.
 
-Everything below is **Claude's proposal** until confirmed. Spec §10.4 holds the register-level detail as built.
+Everything below is **a proposal** until confirmed. Spec §10.4 holds the register-level detail as built.
 
 **Position.** The field is CRU bits >7FFA, >7FFC and >7FFE. In an STCR or LDCR 16 with R12 = >7FE0 these are the word's three most significant bits (TI bits 0–2, values >2000, >4000, >8000), so the code is `word >> 13`. "Top" is the same in CRU order and in the word. `CRUIN990` stays at bit >7FE0.
 
@@ -231,7 +231,7 @@ Notes:
 - **Per-conflict bits** (`CRUIN990` and the conflict-table items as they are built) are not changed by a restart in this first form: the three 990 personalities all want them at 0. The 99000 personalities will need defaults; whether software may then still override them one by one is open.
 - **The loader.** In this first form all three 990 personalities share the boot ROM at >FC00. A per-personality loader comes with the BIOS (decision 64 step 2), which installs the loader before the restart.
 
-### Why 990/10A as the zero state (decision 19; Claude's analysis recorded for context)
+### Why 990/10A as the zero state (decision 19)
 
 - It *is* this chip's architecture: a TMS99000 plus a 990 mapper. TI already resolved most 990-versus-99000 conflicts in the 10A, so its behaviour is a documented design point, not our invention. (The 10A's 15-bit CRU and on-board parallel CRU, above, are another example.)
 - Undefined opcodes go to MID/Macrostore on the 10A, as on the 99105A, so 99105A Macrostore and MID code runs from hard reset. The 990/12 sends them to an illegal-op error.

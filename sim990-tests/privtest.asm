@@ -5,7 +5,7 @@
 * HANDLR, which records per test (8 bytes at >0200 + 8*n):
 *   +0 saved PC (R14)  +2 saved ST (R15)  +4 error reg >1FC0  +6 probe
 * Writes >D0DE to >01FC when done; TESTNO (>01FE) ends at 6.
-* Results and interpretation: claude/sim990-reference-model.md.
+* Results and interpretation: docs/sim990-reference-model.md.
 *
 * Build: asm990 -m 10A -l privtest.lst -o privtest.obj privtest.asm
 *        python3 boot10a/obj2rom.py privtest.obj privtest.rom

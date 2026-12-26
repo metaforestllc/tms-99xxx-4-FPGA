@@ -12,7 +12,7 @@
 * the shim branches to the ROM's handler for it). The nine result words
 * (R0 R1 ST, the source and destination buffers) must agree. It prints
 * the first eight cases that differ, the counts (hex) and OK or FAIL.
-* The design is Claude's.
+*
 *
 * The cases come from sim/fp99brd.py (sw/board/fp99brd.inc). Make the
 * image and a block-volume disk for the SD card:

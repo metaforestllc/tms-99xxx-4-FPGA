@@ -1,6 +1,6 @@
 # The first BIOS
 
-The BIOS that a hard reset starts on the board (decision 64 step 2). Hardware and behaviour: `docs/rtl1-core-spec.md` §10.8; how it fits the boot design: `docs/boot-sequence.md`, "Personalities and the BIOS". The design is Claude's.
+The BIOS that a hard reset starts on the board (decision 64 step 2). Hardware and behaviour: `docs/rtl1-core-spec.md` §10.8; how it fits the boot design: `docs/boot-sequence.md`, "Personalities and the BIOS".
 
 | File | What |
 |---|---|

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """fp99rom.py - the 99115A's floating point (and CR, MM) against the 99110A's
 own Macrostore ROM, docs/macrorom.bin, run on the RTL (docs/99110a-macrorom.md
-"Still to check"; the design is Claude's).
+"Still to check").
 
 sw/rtl/fp99rom.asm loads the ROM into Macrostore and runs each case twice
 from the same state: natively, in the core's FPU under code 4, and through
@@ -11,7 +11,7 @@ status, the operand buffers).
 
 Usage: fp99rom.py [--seed N] [--batches N] [--per N] [--vvp FILE] [--model]
 
---model compares sim/fp99model.py (the ROM as Claude reads it) with the ROM
+--model compares sim/fp99model.py (the ROM as read) with the ROM
 instead of the FPU.
 """
 import os, random, subprocess, sys

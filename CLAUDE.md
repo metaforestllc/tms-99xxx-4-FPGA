@@ -2,27 +2,27 @@
 
 A modern FPGA implementation of the TI TMS99105A **without the multiplexed TMS99000 pinout**, with features that reduce the cost of the memory-to-memory architecture and improve the CRU I/O architecture. The core leans into **990 behaviour and binary compatibility** (990/10A first), with a metaregister for features where the 990 and the 99000 conflict.
 
-This repo was exported on 2026-12-11 from the claude.ai Project "TMS99105A in a FPGA". The design docs in `docs/` are the project's working record; keep them up to date as work proceeds here.
+This repo was exported on 2026-12-11 from the earlier project workspace "TMS99105A in a FPGA". The design docs in `docs/` are the project's working record; keep them up to date as work proceeds here.
 
 ## Where things are
 
 | Path | What |
 |---|---|
-| `docs/design-decision-log.md` | **Read first.** Numbered user decisions (1–97), Claude's unconfirmed proposals, superseded items, open questions. Decisions win over every other doc. |
+| `docs/design-decision-log.md` | **Read first.** Numbered user decisions (1–99), unconfirmed proposals, superseded items, open questions. Decisions win over every other doc. |
 | `docs/rtl1-core-spec.md` | **Current work item:** specification for the first RTL (990/10A personality, 990 segment mapper, V6 Unix target, Icarus Verilog). Milestones M1–M4 and order of work in §1 and §14. |
 | `docs/tomorrow.md` | Deferred items. Park things here rather than raising them now. |
 | `docs/external-bus.md` | 64-pin module pinout, bus semantics and timing (99000 rules, non-multiplexed), HOLD/snoop, sidecar SRAM |
 | `docs/compatibility-modes.md` | 990 vs 99000 conflicts, CRU rules, metaregister placement (CRU >7FE0) and reset behaviour |
 | `docs/boot-sequence.md` | BIOS-style boot firmware (stage 0/1, settings, boot order, platform ROMs) |
 | `docs/first-target-platform.md`, `docs/v6-boot-contract.md` | The 990/10A + V6 Unix target and what the boot path must provide |
-| `docs/other-os-support.md` | What DX10, DNOS, TX990 and the floppy systems need beyond V6 (Claude's findings from sim990) |
+| `docs/other-os-support.md` | What DX10, DNOS, TX990 and the floppy systems need beyond V6 (findings from sim990 runs) |
 | `docs/disk-programming.md` | How software drives the disk controller: registers, memory placement (>F800) and CRU placement (99115A, >9F40), DMA, interrupts, examples, the 99115A boot image |
 | `docs/resource-usage.md` | FPGA resources by build and module, measured against the alternate platform, a Trion T35F256 (decision 86; the T20 before it) |
 | `docs/sim990-reference-model.md` | sim990 3.6.0 as the executable reference, its known differences (privilege violations) |
 | `docs/990-family-reference-findings.md`, `docs/tms99000-flowchart-decisions.md`, `docs/lds-ldd-hardware-design-note.md`, `docs/macrostore.md`, `docs/tms99105a-consolidated-design-plan.md` | Background findings and earlier plans (the decision log overrides them where they conflict) |
 | `docs/mid-development.md` | A worked example of decision 87: a MID instruction (CRC16) proved in main memory, then loaded into Macrostore; also checks decision 85. `sw/board/middev.asm`, BIOS scenario `x99v` |
 | `docs/mapper99.md` | Design note for the 99115A's 99000-style mapper (setup field mapper 1): a TIM99610 inside the core; open questions for the user |
-| `docs/99110a-macrorom.md`, `docs/macrorom.bin`, `docs/macrorom.txt` | The 99110A's Macrostore ROM (binary and disassembly) and Claude's reading of it: what the 99115A personality must do in hardware |
+| `docs/99110a-macrorom.md`, `docs/macrorom.bin`, `docs/macrorom.txt` | The 99110A's Macrostore ROM (binary and disassembly) and a reading of it: what the 99115A personality must do in hardware |
 | `boot10a/` | Our 990/10A boot ROM (asm990), ROM converter, V6 patch, sim990 test drivers. See `boot10a/README.md`. |
 | `bios/` | The first BIOS (asm990): setup menu, boot presets with a personality, settings in the SPI flash; runs from the BIOS overlay after a hard reset. See `bios/README.md`. |
 | `sim990-tests/` | `privtest.asm` privilege-violation probe and its runner |
@@ -50,7 +50,7 @@ The TMS99105A/TMS99110A Preliminary Data Manual (Nov 1982, scan with an OCR text
 
 - TI notation: bit 0 = MSB; hex written `>XXXX`; CRU addresses as software writes them in R12 (bit address × 2).
 - Behaviour is ISA-exact; timing is not cycle-exact (decision 47), except on the external bus and the real-time clock.
-- When a doc records something, say whether **the user decided** it (cite the decision number) or it is **Claude's proposal**. Add new user decisions to the decision log with the next number and the date.
+- When a doc records a user decision, cite its number. Don't attribute other content to anyone. Add new user decisions to the decision log with the next number and the date.
 - Authority order for 990 behaviour: decision log, then the 990/10–12 Assembly Language Reference, then the TMS99105A manual, then sim990 3.6.0.
 
 ## Working preferences (from the user)

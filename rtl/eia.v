@@ -3,7 +3,7 @@
 // eia.v - the 990 TTY/EIA interface (the 990/10 and /12 console), register
 // level (docs/rtl1-core-spec.md §10.6; compatibility-modes.md "Personality
 // field"). Behaviour from sim990 3.6.0 simeia.c and from how V6's
-// drv_ttyeia.c and low.s drive it; the design is Claude's.
+// drv_ttyeia.c and low.s drive it.
 //
 // CRU: bits 0-15 at bit address BASE (software CRU >0000 for BASE 0).
 // Writes come one bit at a time in ascending order from crusys (wb_*);
@@ -34,7 +34,7 @@
 // clears RRQ and never reads can't stall input. Software sees no difference
 // from the card, where the next character takes a character time to arrive.
 //
-// Differences from sim990 (Claude's choices): sim990 sends only the low 7
+// Differences from sim990: sim990 sends only the low 7
 // bits and sends at once; here all 8 bits go to the UART and WRQ is set
 // when the character has left. sim990's LDCR with count 0 loads the control
 // bits as a word and, with RTS already set, sends a NUL; here the bits are

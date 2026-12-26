@@ -63,11 +63,11 @@
 // returns it unchanged (>0002 on a 10A with no errors).
 // err_irq follows an err_* pulse by one cycle (core requirement, §6.4).
 //
-// RSET (§6.5, §6.6): clears error bits 4-15, as sim990 does (Claude's
-// choice); the metaregister, the mapper and the panel are kept. Devices
+// RSET (§6.5, §6.6): clears error bits 4-15, as sim990
+// does; the metaregister, the mapper and the panel are kept. Devices
 // outside crusys reset themselves from xi_rset.
 //
-// Personality (decision 63; §10.4; the design is Claude's): an active and a
+// Personality (decision 63; §10.4): an active and a
 // pending copy of the code and the device map. A write transaction that
 // touches the metaregister field (>7FFA->7FFE) ends by checking the code it
 // built (bits it didn't write keep the pending code's value): a code in

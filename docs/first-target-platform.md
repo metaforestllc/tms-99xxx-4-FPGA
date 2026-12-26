@@ -36,7 +36,7 @@ Swap area 1024 blocks; root filesystem at most 65535 blocks; up to 16 partitions
 
 ## Status (2026-12-10)
 
-- sim990 3.6.0, asm990, lnk990 and V6 Unix 1.3.1 built in a Claude workspace (recipe in `sim990-reference-model.md` and `boot10a/README.md`).
+- sim990 3.6.0, asm990, lnk990 and V6 Unix 1.3.1 built from source (recipe in `sim990-reference-model.md` and `boot10a/README.md`).
 - **Our boot ROM works** (`boot10a/`): written to `v6-boot-contract.md`, it boots the `TI990_10A` + `TTY9902` V6 build on sim990's 990/10A model to the TMS9902 console and a working shell. A nine-step smoke test (`boot10a/tools/v6smoke.py`: `ls`, `date`, `cc` compile and run, `make` with `lex`, stdin test, `ps`, `sync`) passes. No original 10A ROM was needed.
 - **V6 1.3.1 needed a one-line-class fix for this configuration:** the 10A + 9902 kernel linked with undefined 911-driver tables and `_edata` = 0, so it wiped itself at start-up. Patch in `boot10a/v6unix-1.3.1-10a-low.s.patch`.
 - **The "shell stops responding" problem is resolved:** it was `init` respawning logins on ttys with no device attached (stock `/etc/ttys` enables tty0, tty1 and tty4). With a console-only `/etc/ttys`, or all devices attached, the system runs normally. Not a sim990 or ROM fault. Details in `boot10a/README.md`. Consequence for verification: sim990 can be trusted as a behavioural reference for this workload, with the caveats in `sim990-reference-model.md`.

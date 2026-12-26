@@ -1,6 +1,6 @@
 # Resource usage
 
-FPGA resources used by the builds, by module, kept current as work proceeds. The alternate platform is an Efinix Trion T35F256 with the x12 build, FPU included (decision 86, 2026-12-17); before that the user weighed a T20 in the same BGA256 (2026-12-16), and the T20 sections below are kept as the record. The numbers are Vivado's, on the Cmod A7's Artix-7 35T, after routing (`board/cmoda7/build/<step>/util_hier.rpt`). The T20 estimates are Claude's and need an Efinity synthesis run to be trusted.
+FPGA resources used by the builds, by module, kept current as work proceeds. The alternate platform is an Efinix Trion T35F256 with the x12 build, FPU included (decision 86, 2026-12-17); before that the user weighed a T20 in the same BGA256 (2026-12-16), and the T20 sections below are kept as the record. The numbers are Vivado's, on the Cmod A7's Artix-7 35T, after routing (`board/cmoda7/build/<step>/util_hier.rpt`). The T20 estimates need an Efinity synthesis run to be trusted.
 
 ## The T35 (decision 86)
 
@@ -106,7 +106,7 @@ By module (LUT4 / FFs; the x12 build, with the 10A build where they differ; befo
 | console | 314 / 192 | 312 / 192 | 245 / 192 |
 | con_uart | 151 / 131 | 153 / 131 | 94 / 130 |
 
-What this shows (Claude's reading):
+What this shows:
 
 - **The sdbus sector buffer** (`dbuf`, 144 × 16, `sdbus.v`) had a combinational read for the data engine besides the block port's registered one. The Trion has no LUT RAM and its RAM blocks read only on a clock edge, so Efinity kept one block for the registered read and built a second copy of the buffer in about 2,300 flip-flops for the other. Fixed 2026-12-16: one registered read port shared by both (the engine moves only on card-clock edges, so the read has time), and one more clock before the block port's word. That saved 2,150 LUT4s and 2,300 FFs in every build, with no effect on the Artix-7 builds' function.
 - **The x12 core** is 11,767 LUT4s without the FPU, 1.6 times its Vivado LUT6 count; the FPU is 1.4 times. Together they are 61 % of the T20 on their own. That is the part to bring down for all four personalities to fit, or a T20 image leaves some out (`ISA12`, `PERS_OK`).
@@ -129,7 +129,7 @@ Efinity synthesis of the x12 build (after the sdbus fix) with one instruction gr
 | Simple | about 0 | STPC LIM BLSK MOVA EINT DINT SRJ ARJ |
 | All of them | 6,255 | |
 
-A group's row counts only its own logic: what the groups share stays until all are gone. Leaving out the /12 states (`core12.vh`) as well gives 9,536 LEs. Split of the x12's 22,048 (Claude's reading):
+A group's row counts only its own logic: what the groups share stays until all are gone. Leaving out the /12 states (`core12.vh`) as well gives 9,536 LEs. Split of the x12's 22,048:
 
 | Part | LEs |
 |---|---|

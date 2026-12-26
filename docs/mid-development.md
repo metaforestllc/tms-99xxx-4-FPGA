@@ -1,6 +1,6 @@
 # Developing a MID instruction: a worked example
 
-This note follows one new instruction from source to Macrostore with the tools in this repo. It shows the workflow of decision 87: prove the MID code in main memory as an ordinary routine under MID mode 0, then load it into Macrostore and run it as an instruction under MID mode 1. The same run checks the options of decision 85 (restartable faults and the mapped supervisor). The program, `sw/board/middev.asm`, and this note are Claude's work. The setup register, Macrostore and the BIOS entries they use are covered by decisions 73, 77, 81–85 and spec §6.9, §6.10, §8.7, §8.8.
+This note follows one new instruction from source to Macrostore with the tools in this repo. It shows the workflow of decision 87: prove the MID code in main memory as an ordinary routine under MID mode 0, then load it into Macrostore and run it as an instruction under MID mode 1. The same run checks the options of decision 85 (restartable faults and the mapped supervisor). The program is `sw/board/middev.asm`. The setup register, Macrostore and the BIOS entries they use are covered by decisions 73, 77, 81–85 and spec §6.9, §6.10, §8.7, §8.8.
 
 ## The instruction
 

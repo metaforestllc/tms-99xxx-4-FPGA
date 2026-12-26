@@ -2,7 +2,7 @@
 
 Design note for the TMS99105A FPGA core.
 
-> **Recovered copy.** Recovered on 2026-12-09 from the chat "TI TMS9900 FPGA implementation" (originally the Claude Doc https://claude.ai/artifact/SEsjEKpBPNQWJCs3TfX2rP). Decision by the user: support LDS and LDD directly in hardware rather than through MID/Macrostore. The opcode encodings were checked against Appendix B on 2026-12-09.
+> **Recovered copy.** Recovered on 2026-12-09 from the chat "TI TMS9900 FPGA implementation" (originally a document in that chat). Decision by the user: support LDS and LDD directly in hardware rather than through MID/Macrostore. The opcode encodings were checked against Appendix B on 2026-12-09.
 
 > **Update 2026-12-10: the 990 LDS/LDD are a different instruction.** The 990/10 and 990/12 Assembly Language Reference Manual (§3.74–3.75) defines LDS/LDD with a general source operand that points to six words, which are loaded into **map file 2**; the next instruction's source or destination is then mapped through map file 2. The 99110A form described below (no operand, invert PSEL) is only the special case with operand R0. This note's design gives 99110A compatibility but **not** 990/12 binary compatibility. See `990-family-reference-findings.md` §3 and the "Decision needed" section below.
 

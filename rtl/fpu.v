@@ -37,13 +37,13 @@
 // ADD SUB MUL DIV; out-of-range 1 1 for FIX16 and FIX32. The core applies
 // the Asm Ref's rules on top (spec §6.8).
 //
-// Timing (Claude's design): one hexadecimal digit of shift per clock, one
+// Timing: one hexadecimal digit of shift per clock, one
 // bit of multiply or divide per clock (56 clocks); at most about 90 clocks.
 //
 // rom: the 99115A's AR SR MR DR CRI CRE LR STR NEGR CR give the results of
 // the 99110A's Macrostore ROM, bit for bit, computed here in hardware
 // (decisions 88, 90; spec §6.9); the ROM is never run. The reference is
-// sim/fp99model.py, Claude's step-for-step reading of the ROM
+// sim/fp99model.py, a step-for-step reading of the ROM
 // (docs/macrorom.txt), which sim/fp99rom.py --model checks against the ROM
 // running on the core; ROM addresses in the comments. With rom, op is
 //   0 AR, 1 SR, 2 MR, 3 DR, 4 CRI, 5 CRE, 6 LR STR (r = b), 7 NEGR,
@@ -84,7 +84,7 @@ module fpu (
     output reg         ov
 );
 
-    // Launch stage (Claude's design, for 100 MHz): the core's operands and
+    // Launch stage (for 100 MHz): the core's operands and
     // op are taken into these registers with start, and the operation
     // begins on the next clock. One clock more per instruction; the core's
     // decode no longer reaches the first state's arithmetic.

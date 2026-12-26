@@ -100,7 +100,7 @@ The core issues one memory request at a time and waits for completion (Phase 1 m
 | `m_rdata` | in | 16 | Read data, valid with `m_ack` |
 | `m_ack` | in | 1 | One-cycle completion pulse |
 | `m_err` | in | 1 | With `m_ack`: mapping error (§8.4); data invalid, write not performed |
-| `m_tlto` | in | 1 | With `m_ack`: no memory at this physical address (§9, TILINE timeout); data invalid, write not performed. The core abandons the instruction as for `m_err` but does not raise the mapping error; memsys sets error bit 15 itself. Added 2026-12-13 (Claude's proposal, from sim990). |
+| `m_tlto` | in | 1 | With `m_ack`: no memory at this physical address (§9, TILINE timeout); data invalid, write not performed. The core abandons the instruction as for `m_err` but does not raise the mapping error; memsys sets error bit 15 itself. Added 2026-12-13 (from sim990). |
 
 - The 990/99000 bus is word-wide with no byte enables. **Byte writes are read-modify-write inside the core:** the core reads the word, merges the byte (even address = left byte, bits 0–7), and writes the word back. `m_byte` is informational only (for the trace).
 - `m_kind` = SOPL marks the interlocked read of ABS (and TSMB/TCMB later); the matching write must be the next request and must not be separated by a HOLD (decision 46). RTL 1 has no HOLD, but the core must still keep the pair adjacent.
@@ -128,13 +128,13 @@ One transaction per CRU instruction (decision 24).
 
 `intctl` presents to the core: `irq_lvl[3:0]` (highest-priority pending enabled-or-not level), `irq_pend` (any level pending), `nmi_pend` (edge-latched NMI). The core compares `irq_lvl` with the mask at instruction boundaries (§6.4). The core returns `irq_ack` with the level when it takes a vector, so `intctl` can clear edge-type sources (the clock tick; level-type device requests stay until the device is serviced).
 
-As built (2026-12-13, Claude's choices): `intctl` takes 15 level-sensitive request lines `req[15:1]`. Its `irq_lvl`/`irq_pend` are combinational, so a request a device drops is gone at once. An event source latches its own request and clears it on `irq_ack` at its level (the real-time clock does), which matches sim990 clearing an interrupt when it is taken. Level 2 reaches the core from crusys (`err_irq`), not through `intctl`. NMI is latched on a rising edge of `nmi_in` and cleared by `nmi_ack`. Not yet: the 99000 INTREQ/IC0–IC3 pass-through and vector remapping (decision 40).
+As built (2026-12-13): `intctl` takes 15 level-sensitive request lines `req[15:1]`. Its `irq_lvl`/`irq_pend` are combinational, so a request a device drops is gone at once. An event source latches its own request and clears it on `irq_ack` at its level (the real-time clock does), which matches sim990 clearing an interrupt when it is taken. Level 2 reaches the core from crusys (`err_irq`), not through `intctl`. NMI is latched on a rising edge of `nmi_in` and cleared by `nmi_ack`. Not yet: the 99000 INTREQ/IC0–IC3 pass-through and vector remapping (decision 40).
 
 ### 4.4 DMA port (disk)
 
 The disk controller is a second memory master on `memsys` with the same signals as §4.1 (no `m_kind`/`m_map`: DMA addresses are **physical**, as TILINE DMA was). `memsys` arbitrates between core and disk, disk first, one request at a time. Both masters' writes pass through `memsys`, which keeps the workspace cache current (§9.1).
 
-As built (2026-12-13, Claude's design): the port is `x_req`, `x_we`, `x_pa` (21-bit byte address), `x_wdata`, `x_rdata`, `x_ack`, `x_tlto`. The disk goes first when both masters wait, except between the core's interlocked read (`m_lock`, the SOPL read of ABS) and the core's next access, which stay adjacent (decision 46). A DMA access to an address with no memory completes with `x_tlto` and does not touch the error register; the controller ignores it, as sim990 does. The TPCS window also has a `d_nodev` input: a device that does not decode an address in the window answers with it, and the access counts as a TILINE timeout.
+As built (2026-12-13): the port is `x_req`, `x_we`, `x_pa` (21-bit byte address), `x_wdata`, `x_rdata`, `x_ack`, `x_tlto`. The disk goes first when both masters wait, except between the core's interlocked read (`m_lock`, the SOPL read of ABS) and the core's next access, which stay adjacent (decision 46). A DMA access to an address with no memory completes with `x_tlto` and does not touch the error register; the controller ignores it, as sim990 does. The TPCS window also has a `d_nodev` input: a device that does not decode an address in the window answers with it, and the access counts as a TILINE timeout.
 
 ## 5. Programmer's model
 
@@ -229,7 +229,7 @@ Taking an interrupt or trap at level n: fetch new WP from >4n and new PC from >4
 | Instruction | CRU bit (99000 encoding) | Internal effect in RTL 1 |
 |---|---|---|
 | IDLE | >1EC4 (tentative) | core waits for an interrupt (§6.4); IDLE status for the panel |
-| RSET | >1EC6 (tentative) | clear mask; clear error register bits 4–15 (as sim990; Claude's choice, 2026-12-13); reset TMS9902, disk controller, rtclock enable; not the metaregister, not the mapper, not the panel |
+| RSET | >1EC6 (tentative) | clear mask; clear error register bits 4–15 (as sim990, 2026-12-13); reset TMS9902, disk controller, rtclock enable; not the metaregister, not the mapper, not the panel |
 | CKON | >1EC8 (tentative) | enable the real-time clock interrupt |
 | CKOF | >1ECA (tentative) | disable it and clear a pending tick (V6 re-arms with CKOF/CKON each tick) |
 | LREX | >1ECE (recorded in our notes) | **raise NMI** (990 personality; conflict 10) |
@@ -253,9 +253,9 @@ The 990/12 instructions are built when the core's parameter `ISA12` is 1 and exe
 | List searches (format 20) | SLSL >0021, SLSP >0022 | SLSP privileged; condition C 0–9 (Asm Ref table 3-6), 10–15 illegal opcode; SLSP's links are biases (physical = bias × >20 + displacement) |
 | Personality decode | IDLE, RSET, RTWP, CKON, CKOF, LREX | under code 1 only at their exact codes (bits 12–15 = 0); LCS >00A0+R and EMD >002D take the illegal-opcode error |
 
-Implementation (Claude's design): one multiple-precision engine in `rtl/core12.vh` loads a field of 1–16 bytes into a 128-bit register, left-aligned (byte 0 in bits 127:120, zeros below), so add, subtract, compare and the shifts are the same for every count. Loads and stores use whole words where the field covers them and byte read-modify-write at the ends. The shifts, count/position searches, NRM, the field instructions and BDC's double dabble go one bit per clock, so no wide barrel shifter sits in the 120 MHz path; BDC uses no divider (decision 47: timing is not cycle-exact). DBC multiplies its accumulator by ten with shifts and one 128-bit add per character.
+Implementation: one multiple-precision engine in `rtl/core12.vh` loads a field of 1–16 bytes into a 128-bit register, left-aligned (byte 0 in bits 127:120, zeros below), so add, subtract, compare and the shifts are the same for every count. Loads and stores use whole words where the field covers them and byte read-modify-write at the ends. The shifts, count/position searches, NRM, the field instructions and BDC's double dabble go one bit per clock, so no wide barrel shifter sits in the 120 MHz path; BDC uses no divider (decision 47: timing is not cycle-exact). DBC multiplies its accumulator by ten with shifts and one 128-bit add per character.
 
-**Strings** (Claude's design): a byte-serial engine in `rtl/core12.vh`. Each byte is a word read, and each byte written is a read-modify-write of its word. The details:
+**Strings**: a byte-serial engine in `rtl/core12.vh`. Each byte is a word read, and each byte written is a read-modify-write of its word. The details:
 - **Operand addresses** are computed once, at the start, with mode 3 treated as mode 1. The mode-3 increments are applied only when the instruction completes, so an interrupted string runs again with its registers unchanged. The increments:
 
   | Instruction | Source | Destination |
@@ -286,13 +286,13 @@ Implementation (Claude's design): one multiple-precision engine in `rtl/core12.v
 - **Tags:** the moves copy the tag from the source to the destination on every execution. TS, SEQB and SNEB find the tag in the destination and skip it. For CS with unequal tags, CK becomes 0, the status comes from comparing the tags, and run again it compares the shorter length.
 - **CRC** follows sim990's bit order: the byte goes into the high half of the word, then eight shifts right with the polynomial in R(CK+1) applied when bit 15 is 1. No Asm Ref example checks it.
 
-**List searches** (Claude's design): the core reads the five control-block words and the node pair, then alternates between reading a node's compare word and following its link:
+**List searches**: the core reads the five control-block words and the node pair, then alternates between reading a node's compare word and following its link:
 - **Stop conditions:** a hit sets EQ; reaching the terminal link resets EQ.
 - **Empty list:** if the pair holds the terminal link, nothing is tested and EQ is reset (Asm Ref).
 - **Interrupts:** a search is interruptible between nodes, after the first. It stores the pair as its checkpoint, saves the PC of the instruction (or of its LDS/LDD prefix, as for strings), and makes no increments.
 - **SLSP** sends map code 3 with physical address bits 20–16 (`m_ph`). The mapper passes `{ph, la}` through with no TPCS rule and no error. Map code 3 was never sent before.
 
-**Decode:** under code 1, format VII decodes only at the exact codes. LCS and EMD are not decoded (decision 66; Claude's proposal that they trap): there is no writable control store and no microdiagnostic.
+**Decode:** under code 1, format VII decodes only at the exact codes. LCS and EMD are not decoded (decision 66): there is no writable control store and no microdiagnostic.
 
 The testbench's test device (§17.20) has a delayed request for these tests. LDCR 16 at CRU >0C40 sets a delay in clocks. SBO *n* at >0C20 arms level *n*, which is raised when the delay runs out.
 
@@ -307,7 +307,7 @@ Built and active as §6.7: `ISA12` = 1 and personality code 1; otherwise the opc
 | 6 (`ga` operand) | AR >0C40, CIR >0C80, SR >0CC0, MR >0D00, DR >0D40, LR >0D80, STR >0DC0; AD >0E40, CID >0E80, SD >0EC0, MD >0F00, DD >0F40, LD >0F80, STD >0FC0 | 2 words single, 4 double; CIR and CID a word. Mode 3 increments by 4, 8, and 2 for CIR and CID. Mapped as a source (LDS), as sim990 does; a word address (an odd address is rounded down) |
 | 7 | CRI >0C00, CDI >0C01, NEGR >0C02, NEGD >0C03, CRE >0C04, CDE >0C05, CER >0C06, CED >0C07, XIT >0C0E and >0C0F | the FPA only. CRI and CDI write R0, CRE and CDE R0–R1, CER R0–R1 from the integer in R0–R1, CED R0–R3. XIT does nothing |
 
-**Arithmetic** follows sim990 3.6.0's `ibmfloat.c` (taken from Hercules), the executable reference where the Asm Ref gives no rule (Claude's choice, matching the authority order in CLAUDE.md):
+**Arithmetic** follows sim990 3.6.0's `ibmfloat.c` (taken from Hercules), the executable reference where the Asm Ref gives no rule (matching the project's authority order: decision log, Asm Ref, data manual, sim990):
 - **Add and subtract:** one guard digit, operands aligned by shifting the smaller one right, the result normalized; everything truncates. Equal values of opposite sign give a true zero (all zero bits).
 - **Multiply and divide:** both operands are normalized first; the product or quotient is truncated to 6 or 14 digits. A zero operand gives a true zero. Division by zero sets C and OV and leaves the FPA unchanged.
 - **Exponent out of range:** the exponent is kept to 7 bits (wrapped) and OV is set; overflow also sets C. An add or subtract that overflows gives a positive result.
@@ -329,13 +329,13 @@ Built and active as §6.7: `ISA12` = 1 and personality code 1; otherwise the opc
 
 The conversion rows differ from sim990 (§13.4).
 
-**Implementation** (Claude's design): `rtl/fpu.v`, a sequential unit started by the core. It works one hexadecimal digit of shift a clock and one bit of multiply or divide a clock, so it adds no wide shifter or multiplier to the clock path; the longest operation takes 74 clocks (decision 47: timing is not cycle-exact). The core loads the operand into the multiple-precision engine's `mba` and the FPA into `mbb` (§6.7), starts the unit with the top 64 bits of each, and stores the result back through the same engine. `tb_fpu` checks it against vectors that sim990's own `ibmfloat.c` computes (`sim/fpvec.c`, linked unchanged): the Asm Ref's examples, then random operands weighted toward the edges (unnormalized fractions, exponents near 0 and 127 and near each other, equal magnitudes), each operation and precision chosen afresh for each vector.
+**Implementation**: `rtl/fpu.v`, a sequential unit started by the core. It works one hexadecimal digit of shift a clock and one bit of multiply or divide a clock, so it adds no wide shifter or multiplier to the clock path; the longest operation takes 74 clocks (decision 47: timing is not cycle-exact). The core loads the operand into the multiple-precision engine's `mba` and the FPA into `mbb` (§6.7), starts the unit with the top 64 bits of each, and stores the result back through the same engine. `tb_fpu` checks it against vectors that sim990's own `ibmfloat.c` computes (`sim/fpvec.c`, linked unchanged): the Asm Ref's examples, then random operands weighted toward the edges (unnormalized fractions, exponents near 0 and 127 and near each other, equal magnitudes), each operation and precision chosen afresh for each vector.
 
 ### 6.9 99115A personality (decisions 69, 70, 73, 74, 75)
 
 Personality code 4 (decision 69): the TMS99105A instruction set and the TMS99110A's Macrostore instructions, all in hardware. It is built with the /12 logic (`ISA12` = 1) and active while the core input `isa99` is high; the x12 build accepts codes 0, 1, 2 and 4 (`PERS_OK` = >17). Sources: the TMS99105A/99110A preliminary data manual (DM) and the 99110A's Macrostore ROM (`docs/99110a-macrorom.md`).
 
-**Opcodes** (Claude's design, from DM §10.5): the 990/12 decoder (§6.7) is used, after a check `mid99` that turns away every opcode the 99115A doesn't have:
+**Opcodes** (from DM §10.5): the 990/12 decoder (§6.7) is used, after a check `mid99` that turns away every opcode the 99115A doesn't have:
 
 | Group | 99115A |
 |---|---|
@@ -357,17 +357,17 @@ Personality code 4 (decision 69): the TMS99105A instruction set and the TMS99110
 - **User-mode RTWP and LST:** load ST bits 0–5 and 10 and clear bit 6, as the 10A already does (conflict 5).
 - **XOP** (DM §10.5.4): with ST11 = 1 it is a MID (DM §4.4.2): with MID mode 1 it enters Macrostore through entry >0812 (§6.10), otherwise it takes the level-2 ILLOP trap like the others, with the saved PC after the opcode and no operand evaluated. With ST11 = 0 it runs through its vector and sets ST6 and clears ST7–ST11; the 990 rule clears only ST7 and ST8.
 - **Interrupts and traps** clear ST7–ST11 and keep ST6 (DM §4.3, Table 15); the 990 rule (sim990) clears ST6, ST7, ST8, ST10, ST11 and keeps ST9. Checked by `sw/rtl/t_99xop.asm`.
-- **Setup fields** (decision 73; register layout Claude's design): the 99115A setup register at **>7F40** (§10.4), pending and active like >7FA0, in effect only under code 4. Bit 0, the MID mode: 0 = baseline (MID opcodes take the level-2 ILLOP trap); 1 = Macrostore first (§6.10): a MID opcode enters Macrostore through the entry table; a table word of >0000 gives the baseline trap. Bits 1–2, the mapper: 0 = the 10A segment mapper; 1 = 99000-style, a TIM99610 (decision 81, §8.7); 2 = none: mapping stays off whatever map control >1FA0 bit 3 says, so addresses are logical >0000–>FFFF, LDS and LDD change nothing and no mapping error occurs (the bit itself still reads back as written, and the map files can still be loaded); 3 = reserved, behaves as 0. Defaults 0 and 0. Bits 4–6 (decision 83) are options of mapper 1 that act at once: protection, instruction/data separation and LDS/LDD to the instruction set (§8.7); bit 7 the mapped supervisor (decision 85, mapper 1, §8.7) and bit 8 restartable faults (decision 85, either mapper, §8.8), the same way. There is no >F800–>FFFF window under code 4 (below).
+- **Setup fields** (decision 73): the 99115A setup register at **>7F40** (§10.4), pending and active like >7FA0, in effect only under code 4. Bit 0, the MID mode: 0 = baseline (MID opcodes take the level-2 ILLOP trap); 1 = Macrostore first (§6.10): a MID opcode enters Macrostore through the entry table; a table word of >0000 gives the baseline trap. Bits 1–2, the mapper: 0 = the 10A segment mapper; 1 = 99000-style, a TIM99610 (decision 81, §8.7); 2 = none: mapping stays off whatever map control >1FA0 bit 3 says, so addresses are logical >0000–>FFFF, LDS and LDD change nothing and no mapping error occurs (the bit itself still reads back as written, and the map files can still be loaded); 3 = reserved, behaves as 0. Defaults 0 and 0. Bits 4–6 (decision 83) are options of mapper 1 that act at once: protection, instruction/data separation and LDS/LDD to the instruction set (§8.7); bit 7 the mapped supervisor (decision 85, mapper 1, §8.7) and bit 8 restartable faults (decision 85, either mapper, §8.8), the same way. There is no >F800–>FFFF window under code 4 (below).
 - **CPU ID** in error-register bits 0–3 (>1FC0): >0003 (decision 82; the DM gives the 99000 none).
 - **Default device map:** the 10A's placements (decision 84): >0D85 plus the code, the 9902 console at >1700 on level 8, the line clock on level 5, the disk (on the CRU, below) on level 13.
-- **Platform** (decisions 74, 75; the addresses and formats are Claude's design). Programming details for the disk are in `docs/disk-programming.md`.
+- **Platform** (decisions 74, 75). Programming details for the disk are in `docs/disk-programming.md`.
   - **No TPCS window:** the mapper's `nowin` input turns off the forcing of logical >F800–>FFFF to physical >1FF800 (§8), so with mapping off those addresses are RAM at >00F800–>00FFFF, and the LOAD vector at >FFFC is RAM. `memsys` (input `nodev`) doesn't decode the device page at physical >1FF800: an access there is a TILINE timeout, as for any address with nothing behind it.
   - **Disk controller on the CRU:** registers W0–W7 (§11.2) are the parallel CRU words at R12 = >9F40–>9F4E (bit addresses >4FA0–>4FA7), privileged as all CRU from >9C00 up (§7.2). A word transfer (LDCR or STCR with a count of 0 or 9–15, and R12 bit 0 set as for all parallel transfers, above) reads or writes the register; a byte read returns its left byte; a byte write is ignored. `crusys` takes the transfer and passes it to the controller's register port, which `memsys` uses in the other personalities. Interrupt level and DMA are as in §11.2.
   - **24-bit buffer address** (decision 75): W6 bits 7–0 are buffer address bits 23–16 (bits 4–0 only in the 990 personalities). The RTL's physical space is 21 bits: a DMA access with bits 23–21 not 0 reaches no memory, and is not reported (a memory access has no acknowledge, so the controller can't know; the user, decision 75).
   - **Console:** the 9902 at >1700, on the CRU already, with the 10A's levels.
   - **Boot:** the BIOS loads the entry's device into RAM before the hand-over (§10.8): a boot image from the SD card (sector 0 on) or from the configuration flash (>3C0000), or the resident boot ROM's 512 words. The restart under code 4 then takes the LOAD vector from RAM. Boot image header, 5 words: >9915; the load address (even); the length in words, header included (5 or more); WP; PC. The BIOS loads the image whole at the load address and writes WP and PC to >FFFC. The image may not touch >0100–>0FFF (the BIOS's RAM) or >D000–>F7FF (the overlay, decision 97); an image that breaks a rule, or has the wrong magic, is refused. `sw/board/hello99.asm` is an example. Magic >9916 (decision 78) adds words 5 and 6, a Macrostore address and length in words: that section follows the image's own words and the BIOS sends it through the load port (§6.10) before the hand-over (§17.39; example `sw/board/hello99ms.asm`).
 
-**CR and MM** (DM B.4; Claude's design for the RTL): both load their operands through the multiple-precision engine (§6.7), two words each, word-aligned; mode 3 steps the source by 4 and the destination by 4 (CR) or 8 (MM), and LDS/LDD apply as to any source and destination.
+**CR and MM** (DM B.4): both load their operands through the multiple-precision engine (§6.7), two words each, word-aligned; mode 3 steps the source by 4 and the destination by 4 (CR) or 8 (MM), and LDS/LDD apply as to any source and destination.
 - **CR** (compare reals): the FPU computes (DA) − (SA) and nothing is stored. L> if the difference is not 0, A> if (SA) > (DA), EQ if equal, C and OV reset (decision 70). When the difference overflows (the FPU then forces its sign +) the operands' signs differ, and SA's sign gives A>.
 - **MM** (multiply multiple): (SA,SA+2) × (DA,DA+2), 32 × 32 unsigned, the 64-bit product to DA…DA+6, one bit a clock. EQ if the product is 0; L>, A>, C and OV reset.
 
@@ -380,7 +380,7 @@ Personality code 4 (decision 69): the TMS99105A instruction set and the TMS99110
 | CRI CRE | C and OV set when the value is out of range, else both reset |
 | LR STR NEGR | unchanged |
 
-**Floating-point values** (decision 90): the 99110A's, bit for bit. AR SR MR DR CRI CRE LR STR NEGR CR go to `rtl/fpu.v` with its input `rom` set (Claude's design), which gives the results of the 99110A's Macrostore ROM as `sim/fp99model.py`, Claude's step-for-step reading of the ROM, computes them; the core never runs the ROM. CIR and CER use the 990/12 path, whose results already were the ROM's; MM is the core's. Where the 99110A differs from the 990/12 (`99110a-macrorom.md`):
+**Floating-point values** (decision 90): the 99110A's, bit for bit. AR SR MR DR CRI CRE LR STR NEGR CR go to `rtl/fpu.v` with its input `rom` set, which gives the results of the 99110A's Macrostore ROM as `sim/fp99model.py`, a step-for-step reading of the ROM, computes them; the core never runs the ROM. CIR and CER use the 990/12 path, whose results already were the ROM's; MM is the core's. Where the 99110A differs from the 990/12 (`99110a-macrorom.md`):
 
 - AR SR CR: an operand 6 or more digits below the other is dropped; a 0 FPA (high word 0) returns the operand as it is, unnormalized; a 0 operand returns the FPA as it is; the guard digit is the last digit shifted out in alignment.
 - MR: the operands are not normalized first. DR: two 32/16 divides and a correction, then one or two digits right without normalizing.
@@ -393,21 +393,21 @@ The `rom` path shares the 990/12 path's multiply step (24 steps for MR, 16 for D
 
 ### 6.10 99115A Macrostore (decision 77)
 
-The user chose the 99000 model of DM §7.3, an 8 KB Macrostore RAM and a CRU load port (decision 77). Nothing of Macrostore appears on the external bus (decision 34). Details not given by the DM are Claude's choices and are marked.
+The user chose the 99000 model of DM §7.3, an 8 KB Macrostore RAM and a CRU load port (decision 77). Nothing of Macrostore appears on the external bus (decision 34). Details not given by the DM are our own choices and are marked.
 
-**Space and loading.** Macrostore is its own 64K space. The RAM (in `crusys`, `MS_AW` = 12: 4K words, Macrostore >0000–>1FFE) is built when the build accepts code 4. Above the RAM, reads give >0000 and writes are dropped. The 99000's map: MRAM (the Macrostore workspace) at >0000–>001E, the entry table at >0800–>0812, the 99110A's MROM range up to >0BFE, its external Macrostore from >1000 (the >AAAA marker of DM §7.3.6 at >1000 is ordinary RAM here). The RAM keeps its contents over restarts and RSET (Claude's choice); it is not cleared at power-up beyond what the FPGA loads (zeros). The lock (decision 82, >7F40 bit 3, §10.4) drops load-port writes until a hard reset; the address still steps, reads still work, and MID code's own writes to Macrostore are not affected. Load port (privileged, any personality code):
+**Space and loading.** Macrostore is its own 64K space. The RAM (in `crusys`, `MS_AW` = 12: 4K words, Macrostore >0000–>1FFE) is built when the build accepts code 4. Above the RAM, reads give >0000 and writes are dropped. The 99000's map: MRAM (the Macrostore workspace) at >0000–>001E, the entry table at >0800–>0812, the 99110A's MROM range up to >0BFE, its external Macrostore from >1000 (the >AAAA marker of DM §7.3.6 at >1000 is ordinary RAM here). The RAM keeps its contents over restarts and RSET; it is not cleared at power-up beyond what the FPGA loads (zeros). The lock (decision 82, >7F40 bit 3, §10.4) drops load-port writes until a hard reset; the address still steps, reads still work, and MID code's own writes to Macrostore are not affected. Load port (privileged, any personality code):
 - **>7F00**, address register: 16 bits, a byte address (bit 15 ignored), read and write.
 - **>7F20**, data register: a 16-bit LDCR writes the word at the address, an STCR of any width reads it (a byte read gives the left byte); each adds 2 to the address. A write of another width is ignored and leaves the address.
 
-**Entry** (MID mode 1 under code 4, setup bit 0 at >7F40). A MID opcode (§6.9's list), XOP with ST11 = 1, or a bad second word of AM SM SLAM SRAM TMB TCMB TSMB reads the entry-table word: opcode bits 5–7 select >0800–>080E for single-word opcodes (DM Table 7), >0810 is the bad second word, >0812 the XOP. A table word of >0000 (Claude's choice) gives the baseline trap of §6.9 instead. Otherwise, in Macrostore: R13 = the old WP, R14 = the old PC (the word after the opcode; for a bad second word, the second word), R15 = the old ST, R5 = the opcode (the second word for a bad second word), R3 = the long-distance flags in bits 0–2 (>E000 when no LDS/LDD is active; DM §8.3's table: 110 LDS, 100 LDS LDS, 011 LDD, 010 LDD LDS, 000 LDS LDD), with bits 10, 11, 14, 15 of the first word for a bad second word and zeros elsewhere; R2 = the first LDS/LDD's address + 2 when one is active (otherwise unchanged). Then WP = >0000, PC = the table word, ST unchanged.
+**Entry** (MID mode 1 under code 4, setup bit 0 at >7F40). A MID opcode (§6.9's list), XOP with ST11 = 1, or a bad second word of AM SM SLAM SRAM TMB TCMB TSMB reads the entry-table word: opcode bits 5–7 select >0800–>080E for single-word opcodes (DM Table 7), >0810 is the bad second word, >0812 the XOP. A table word of >0000 gives the baseline trap of §6.9 instead. Otherwise, in Macrostore: R13 = the old WP, R14 = the old PC (the word after the opcode; for a bad second word, the second word), R15 = the old ST, R5 = the opcode (the second word for a bad second word), R3 = the long-distance flags in bits 0–2 (>E000 when no LDS/LDD is active; DM §8.3's table: 110 LDS, 100 LDS LDS, 011 LDD, 010 LDD LDS, 000 LDS LDD), with bits 10, 11, 14, 15 of the first word for a bad second word and zeros elsewhere; R2 = the first LDS/LDD's address + 2 when one is active (otherwise unchanged). Then WP = >0000, PC = the table word, ST unchanged.
 
 **In Macrostore** (DM §7.3.3):
 - Instructions, workspace registers and immediate operands are in Macrostore space; symbolic addresses too. As base registers (*R, *R+, @X(R)), the registers at workspace addresses >04 >06 >0C–>14 >18–>1C (R2 R3 R6–R10 R12–R14 when WP is a multiple of >20) reach main memory, through the map ST8 selects; the others reach Macrostore (DM Tables 9, 10).
 - Long distance: an access through R6 or R8 (source codes) goes through the other map when LDS is active, through R7 or R12 (destination codes) when LDD is; after an EVAD whose target's Ts (Td) is 0, R8 (R7) counts as a workspace access and does not. The flags belong to the MID instruction, so they hold through the whole routine until it leaves (DM §8.3: >0380 and >0382 clear them, >0384 carries them to the next instruction). R3 bits 0–2 are a copy made at entry: writing R3 does not change the flags (DM §8.3 describes only the copy, and the 99110A's own LDS/LDD routine only reads R3 before its >0384 return; the user kept this, 2026-12-17).
 - Super-privileged: no privilege check. No interrupt is taken (NMI included), and the 990/12 interruptible instructions do not stop. AF is not set by ST4 and ST10; a routine sets them in R15.
-- **SBO** (>1Dxx) jumps when an interrupt is pending (NMI, or a level the mask allows); **SBZ** (>1Exx) jumps when EQ is 0 and none is pending; **TB** does nothing (the DM leaves it undefined; Claude's choice).
+- **SBO** (>1Dxx) jumps when an interrupt is pending (NMI, or a level the mask allows); **SBZ** (>1Exx) jumps when EQ is 0 and none is pending; **TB** does nothing (the DM leaves it undefined).
 - **EVAD** (>0100–>013F; DM §7.3.3.5, Table 11): its operand is a word in format 1 form; the source field (bits 10–15) and the destination field (bits 4–9) are evaluated against the user's WP (R13) and PC (R14) in main memory, the source first: R8 = the source address, R7 = the destination address; mode 3: R10 = the address of the user's source register, R9 the destination's; no autoincrement is done; R14 += 2 for each index or symbolic word. EQ = (Ts = 3), L> = (Td ≠ 3), as the 99110A's ROM uses them. R4 is not touched. EVAD outside Macrostore stays MID.
-- **RTWP forms:** >0380 leaves Macrostore (WP PC ST from R13–R15) and clears the long-distance flags; >0382 does the same and sets ILLOP, so the level-2 trap follows; >0384 leaves keeping the flags for the next instruction, with no interrupt before it; >0381 is an RTWP inside Macrostore. A MID opcode inside Macrostore leaves as >0382 does (Claude's choice; the DM does not say).
+- **RTWP forms:** >0380 leaves Macrostore (WP PC ST from R13–R15) and clears the long-distance flags; >0382 does the same and sets ILLOP, so the level-2 trap follows; >0384 leaves keeping the flags for the next instruction, with no interrupt before it; >0381 is an RTWP inside Macrostore. A MID opcode inside Macrostore leaves as >0382 does (the DM does not say).
 - BLWP inside Macrostore takes its vector by the operand rules and puts the new workspace in Macrostore.
 
 Tests: `sw/rtl/t_99ms.asm` (RTL-only, from the DM): the load port, entry and its registers, the base-register split, the baseline fallback, >0382 and a MID inside, EVAD as an emulated move (register, *R+, indexed, symbolic), SBO and SBZ, super-privilege from a user program, a bad second word, XOP with ST11, LDS and LDS LDD before a MID.
@@ -475,7 +475,7 @@ Under mapper setting 1 the same range holds the TIM99610's 16 page registers ins
 
 Under personality code 4 the map files are loaded and read through the 10A's map-chip register range, parallel CRU >9F80–>9FFE, with the 99000's bit-parallel I/O (DM §5.4, §10.5.7): when bit 0 of R12 is 1, LDCR and STCR make one transfer, of a byte (CNT 1–8) or a word (CNT 0, 9–15); CNT 3 and 11 then step R12 by 1 or 2 (the DM's table; its text is garbled there). The DM reserves CNT values other than 2, 3, 10 and 11; the RTL treats them by size and does not step R12.
 
-Layout (Claude's design; the 10A manuals we have give only the range): map file f (0–2), word w (0–5, in L1 B1 L2 B2 L3 B3 order) at R12 = >9F80 + >10·f + 2·w, so file 0 at >9F80–>9F8A, file 1 at >9F90–>9F9A, file 2 at >9FA0–>9FAA.
+Layout (the 10A manuals we have give only the range): map file f (0–2), word w (0–5, in L1 B1 L2 B2 L3 B3 order) at R12 = >9F80 + >10·f + 2·w, so file 0 at >9F80–>9F8A, file 1 at >9F90–>9F9A, file 2 at >9FA0–>9FAA.
 - Word transfers only; a write changes that one word of the live map file at once (no staging, unlike LMF), as with a 74LS610's registers. Limits read back with bits 11–15 = 0 (§8.1).
 - The other words of the range, byte transfers to it, and all other parallel addresses go out on the CRU port as one field of 8 or 16 bits; nothing in RTL 1 answers there (writes are lost, reads give 0).
 - In user mode an LDCR to >9C00–>FFFE is a privilege violation and writes nothing (DM §10.5.7; the same rule as >1C00–>7FFE). STCR there follows the CRUIN990 metaregister bit, as in the serial half.
@@ -491,7 +491,7 @@ A model of the TIM99610 (SN74LS610) wired as in DM Figure 14; design in `docs/ma
 - **No mapping errors.** A frame with no memory behind it gives a TILINE timeout (§9). A frame with bits 23–21 set (frame >200 and up) reaches nothing in this RTL's 21-bit space: the mapper sends it to >100000, where nothing answers.
 - **Implementation:** `rtl/mapper.v` (`p610`, `pgv`; register *n* through the direct-write and readback ports as {file bit 0, index}), `rtl/core.v` (`p610`: the map-chip decode takes >9F80–>9F9E). Tests: `tb_mapper` (registers, 4,000 random translations, the 990 files kept), `sw/rtl/t_99p610.asm`.
 
-**Options (decision 83; the layout is Claude's design).** Three bits of the setup register >7F40 (§10.4): bit 4 **PROT** (protection), bit 5 **IDS** (instruction/data separation), bit 6 **LDI** (LDS/LDD to the instruction set). They act only with mapper setting 1 under code 4, take effect at once, read back, are kept by a restart and a code change, and are cleared by a hard reset. With all three 0 the mapper is the plain 610 above.
+**Options (decision 83).** Three bits of the setup register >7F40 (§10.4): bit 4 **PROT** (protection), bit 5 **IDS** (instruction/data separation), bit 6 **LDI** (LDS/LDD to the instruction set). They act only with mapper setting 1 under code 4, take effect at once, read back, are kept by a restart and a code change, and are cleared by a hard reset. With all three 0 the mapper is the plain 610 above.
 - **Register bits 0–1:** each register keeps bit 0 (>8000, **not valid**) and bit 1 (>4000, **write protect**) as written; bits 2–3 are still dropped. While PROT is off they are not used and read 0, so a 610 program sees no change.
 - **PROT:** a mapped access (the rule above) through a register with bit 0 set, or a write through one with bit 1 set, is a mapping error: error register bit 11, level 2, the access not done and the instruction abandoned, as the 990 mapper's (§8.4). The saved PC is the next instruction's (for a fetch fault, the word after the failed fetch), unless RST makes the fault restartable (§8.8). Supervisor accesses (PSEL high) are checked only through the supervisor set (MSV, below).
 - **IDS:** a second set of 16 registers at parallel CRU >9FA0–>9FBE (R*n* at >9FA0 + 2*n*, same transfers and bits) maps instruction fetches and immediates (access kinds IAQ and IOP) while IDS is on; all other accesses use the first set. A user program gets 64 KB of code and 64 KB of data.
@@ -506,7 +506,7 @@ A model of the TIM99610 (SN74LS610) wired as in DM Figure 14; design in `docs/ma
 - the saved PC (R14 of the level-2 context) is the address of the faulting instruction, or of the first LDS/LDD of its prefix (the prefix runs again and sets the flags again);
 - the instruction's register autoincrements are undone (the core logs up to four, the register's address and old value, and writes them back newest first); WP and ST are as they were before the instruction (a BLWP, XOP or RTWP that faults part way leaves no change);
 - memory words the instruction wrote before the fault stay written. Rerunning the instruction writes them again with the same values, since its inputs are unchanged (registers restored, and an instruction's own writes never feed its earlier reads except through autoincrement).
-The handler maps the page and returns with RTWP to run the instruction again; for the TIM99610 the fault registers give the address. Not restartable, with the 990 handling: a TILINE timeout; a fault in a trap's context switch (the vector is unmapped, but the new workspace may not be); a fault while running Macrostore code (the MID routine's own accesses). Claude's design; the 990/12 string and list instructions keep their interrupt restart point (§6.7) and are not covered beyond it.
+The handler maps the page and returns with RTWP to run the instruction again; for the TIM99610 the fault registers give the address. Not restartable, with the 990 handling: a TILINE timeout; a fault in a trap's context switch (the vector is unmapped, but the new workspace may not be); a fault while running Macrostore code (the MID routine's own accesses). The 990/12 string and list instructions keep their interrupt restart point (§6.7) and are not covered beyond it.
 - **Implementation:** `rtl/core.v` (`rf_on`; `iwp`, `ist`, `ul_a`, `ul_v`, `ul_n`, `itrap`; the restart in `S_MEM`, the undo in state `S_UNDO` in `core12.vh`). Tests: `sw/rtl/t_99rst.asm` (TIM99610), `sw/rtl/t_99rst0.asm` (10A mapper).
 
 ## 9. Memory: SRAM behind a 16-bit wrapper (decision 50)
@@ -518,24 +518,24 @@ RTL 1 has **no external bus** (decision 50). Main memory is the Cmod A7's on-boa
 - **Cycles:** each word access is two byte cycles of `SRAM_WAIT` core clocks each, plus set-up and turnaround. Write cycles are controlled by `RamWEn` with address and data stable around the pulse; the data pins are driven only while writing. Exact timing comes from the SRAM data sheet once the part is confirmed (the 8 ns access time is from a third-party copy of the reference manual, not verified).
 - **Pins:** the data bus is bidirectional; inside the core tree it is an `_o`/`_i`/`_oe` triple, resolved in the board wrapper (§2).
 - **Address map:** physical >000000–>07FFFF is SRAM (512 KB, the V6 minimum, decision 13). >1FF800–>1FFBFF is the TPCS device window (disk), >1FFC00–>1FFFFF the boot ROM (writes dropped, as in sim990).
-- **Missing memory** (any other physical address): **TILINE timeout**. The access completes with `m_tlto`, the core abandons the instruction (no later writes, no status update, as sim990's `inhibitwrite`), and error register bit 15 is set, so level 2 is requested. V6 depends on this: `clearimg` in `v6/mmu_990.s` sizes memory by writing each page through LDD and polling bit 15 with STCR. Claude's proposal, matching sim990 (`simops.c` `mapaddr`); checked by `sw/core/t_tilto.asm`. sim990 differs in one case: a *read* of missing memory with mask < 2 returns the word at the logical address (§13.4).
+- **Missing memory** (any other physical address): **TILINE timeout**. The access completes with `m_tlto`, the core abandons the instruction (no later writes, no status update, as sim990's `inhibitwrite`), and error register bit 15 is set, so level 2 is requested. V6 depends on this: `clearimg` in `v6/mmu_990.s` sizes memory by writing each page through LDD and polling bit 15 with STCR. This matches sim990 (`simops.c` `mapaddr`); checked by `sw/core/t_tilto.asm`. sim990 differs in one case: a *read* of missing memory with mask < 2 returns the word at the logical address (§13.4).
 - **Simulation:** a behavioural model of the async 512K × 8 SRAM on the wrapper's pins (§12.2), so every RAM access goes through the wrapper.
-- **Completion in memsys** (Claude's design, 2026-12-14): `m_ack` (or `x_ack` for DMA) comes on the clock the data is ready: with the SRAM wrapper's acknowledge, a workspace cache hit (§9.1) or the block RAM's output (§9.2). Read data comes with it, straight from that source. Only the device window still goes through a separate done state, one clock later. Before this, every access spent one more clock there.
-- **Registered decode in memsys** (Claude's design, 2026-12-15, for a 120 MHz clock): memsys registers each request as it accepts it (the mapper's physical address and mapping error, the data) and decodes it from those registers in the next state, `M_ACC`. That state also does the first clock of every kind of access, so nothing takes longer: the SRAM wrapper and the device window see their request in `M_ACC`; the block RAM and boot ROM read from the registered address; a workspace read looks in the cache (§9.1). A mapping error, a TILINE timeout, a ROM write, a block RAM write and a cache hit complete in `M_ACC`, 2 clocks after the request as before. A boot ROM read takes 3 clocks instead of 4. `tl_timeout` (error register bit 15) is now high with the `m_ack` of the timed-out access.
+- **Completion in memsys** (2026-12-14): `m_ack` (or `x_ack` for DMA) comes on the clock the data is ready: with the SRAM wrapper's acknowledge, a workspace cache hit (§9.1) or the block RAM's output (§9.2). Read data comes with it, straight from that source. Only the device window still goes through a separate done state, one clock later. Before this, every access spent one more clock there.
+- **Registered decode in memsys** (2026-12-15, for a 120 MHz clock): memsys registers each request as it accepts it (the mapper's physical address and mapping error, the data) and decodes it from those registers in the next state, `M_ACC`. That state also does the first clock of every kind of access, so nothing takes longer: the SRAM wrapper and the device window see their request in `M_ACC`; the block RAM and boot ROM read from the registered address; a workspace read looks in the cache (§9.1). A mapping error, a TILINE timeout, a ROM write, a block RAM write and a cache hit complete in `M_ACC`, 2 clocks after the request as before. A boot ROM read takes 3 clocks instead of 4. `tl_timeout` (error register bit 15) is now high with the `m_ack` of the timed-out access.
 
 The external bus of `external-bus.md` is out of scope for RTL 1 (§15); it remains the design for the 64-pin module.
 
-### 9.1 Workspace cache (decision 57; the design is Claude's proposal)
+### 9.1 Workspace cache (decision 57)
 
 - **Where:** in `memsys`, on physical addresses after the mapper. Mapping errors, TILINE timeouts and the map are checked before the cache, as for any access.
 - **What it holds:** SRAM words only, 2^`WSC_AW` of them (default 256), direct-mapped on physical word address bits `WSC_AW`:1, tagged with bits 18:`WSC_AW`+1, one valid bit each. The data and tags are an inferred memory (distributed RAM on the Artix-7); the valid bits are registers, cleared at reset. `WSC_EN` = 0 leaves the cache out.
-- **Filling:** the core marks workspace-register accesses (`m_kind` = WS) and the map-file words that LMF, LDS and LDD read (`m_kind` = GM) with `m_ws`. A WS read that misses fills its entry from the SRAM; a WS write fills or updates its entry. The map words were added on 2026-12-14 for the user's item "remember the last LDS/LDD map": when LDS and LDD load a map block they loaded before, its six words now hit (Claude's form of the item; it needs no new state in the core or mapper, and stays correct when the map words are written, because writes update the cache).
+- **Filling:** the core marks workspace-register accesses (`m_kind` = WS) and the map-file words that LMF, LDS and LDD read (`m_kind` = GM) with `m_ws`. A WS read that misses fills its entry from the SRAM; a WS write fills or updates its entry. The map words were added on 2026-12-14 for the user's item "remember the last LDS/LDD map": when LDS and LDD load a map block they loaded before, its six words now hit (this form needs no new state in the core or mapper, and stays correct when the map words are written, because writes update the cache).
 - **Write-through:** every write still goes to the SRAM. Any SRAM write, from the core (any kind) or from DMA, also updates an entry that holds its address. So the SRAM is always current, and nothing has to happen on BLWP, RTWP, interrupts, LWPI, LMF, LDS/LDD or a map change: the cache is keyed by physical address, and another workspace simply uses other entries. A register reached by an ordinary memory address, by another map, or by the disk is seen correctly.
 - **Reads:** a WS read goes to a look-up state one clock after memsys accepts it. A hit completes from the cache in that state (2 memsys clocks in all); a miss goes on to the SRAM, one clock later than without the cache. Other reads (instruction fetches, operands, DMA) go to the SRAM as before.
 - **Words only:** RTL 1's core writes whole words (byte writes are read-modify-write in the core), so entries never need byte merging.
 - **Tests:** `tb/unit/tb_memsys.v` (random accesses from both masters on colliding addresses, with an 8-entry and a 256-entry cache), plus every core test and M2–M4.
 
-### 9.2 Block RAM main memory (`MEM_KB`; Claude's design, for measurement only)
+### 9.2 Block RAM main memory (`MEM_KB`, for measurement only)
 
 The user asked for a perf build with block RAM in place of the 512 KB SRAM (2026-12-14). It is a speed measurement build, not a platform: decision 13 still requires at least 512 KB.
 
@@ -543,7 +543,7 @@ The user asked for a perf build with block RAM in place of the 512 KB SRAM (2026
 - **Layout:** `MEM_KB` KB of 16-bit words at physical 0, one inferred memory (`g_bram`). Physical addresses from `MEM_KB` KB up to the boot ROM are no memory and get a TILINE timeout, so V6 sizes memory as usual (`Mem..128KB`). The memory is zeroed at start, as the FPGA's block RAM powers up.
 - **Timing:** a write takes 2 memsys clocks (accepted, then written and acknowledged, from the registered address and data), a read 3 (accepted, RAM addressed, acknowledged with its output). Until 2026-12-14 a read took 4 clocks and a write 3. Reading straight from the mapper's output as the access is accepted (2 clocks) was tried and missed timing at 192 KB, where the read address fans out to 48 RAM tiles. Word access only, as with the SRAM.
 - **Workspace cache:** left out when `MEM_KB` is not 0 (a hit could not be faster).
-- **Size chosen:** 128 KB (Claude's choice). V6 counts 64 KB slots, so 128 KB (kernel and one process slot, 32 RAMB36) or 192 KB (48 RAMB36) are the useful sizes. 192 KB leaves no room for the instruction-timing ILA (15 RAMB36 at 8192 samples). V6 1.3.1 runs the M4 smoke test in sim990 at both 128 KB and 192 KB.
+- **Size chosen:** 128 KB. V6 counts 64 KB slots, so 128 KB (kernel and one process slot, 32 RAMB36) or 192 KB (48 RAMB36) are the useful sizes. 192 KB leaves no room for the instruction-timing ILA (15 RAMB36 at 8192 samples). V6 1.3.1 runs the M4 smoke test in sim990 at both 128 KB and 192 KB.
 - **Builds:** `perfbram` (128 KB, with the instruction-timing ILA) and `bram` (192 KB, no ILA; the user chose it, 2026-12-14) in `board/cmoda7/build.sh`.
 - **Tests:** `tb_core` has a backdoor into the block RAM for loading and dumping (`g_mem`). The core tests match sim990 on `build/tb_core_b128.vvp` except `t_tilto`, which probes the 512 KB boundary. The V6 smoke test runs on `build/vl/tb_core_v6b128` (§17.17).
 
@@ -562,7 +562,7 @@ The user asked for a perf build with block RAM in place of the 512 KB SRAM (2026
 | 15 | TILINE timeout | access to physical memory that isn't there (§9) | SBZ 15 |
 | others | 0 | — | — |
 
-Level 2 is requested while any of bits 4–15 is set (gating per §6.4). Bit *n* is CRU bit >1FC0 + 2*n*, so STCR 16 returns bit *n* as value bit 2^*n* (>0002 on a 10A with no errors). Writing bits 0–3 has no effect. A written bit 4–15 takes the written value: SBZ clears, SBO or a 1 in an LDCR field sets (Claude's choice, as sim990; lets software test the trap path). Reset and RSET clear bits 4–15 (RSET: Claude's choice, as sim990, §6.6).
+Level 2 is requested while any of bits 4–15 is set (gating per §6.4). Bit *n* is CRU bit >1FC0 + 2*n*, so STCR 16 returns bit *n* as value bit 2^*n* (>0002 on a 10A with no errors). Writing bits 0–3 has no effect. A written bit 4–15 takes the written value: SBZ clears, SBO or a 1 in an LDCR field sets (as sim990; lets software test the trap path). Reset and RSET clear bits 4–15 (RSET: as sim990, §6.6).
 
 ### 10.2 Map control, CRU >1FA0: §8.4.
 
@@ -578,7 +578,7 @@ Decoded from the full 15-bit CRU address in every personality, never wrapped. Pr
 - **>7FE0, metaregister (16 bits, zero on hard reset, kept on warm start):**
   - bit 0 `CRUIN990` (§7.2);
   - bits 1–12: reserved, read as written, no effect;
-  - bits 13–15 (CRU >7FFA–>7FFE, value >E000): **the personality field** (decision 63; step 9 of §14, design Claude's). It reads the **active** code. A write transaction that touches any of the three bits ends by checking the code it built (bits it didn't write keep the pending code's value). A code the build accepts (parameter `PERS_OK`, bit *n* for code *n*) becomes the **pending** code and loads that code's default device map into the pending map; any other code is refused and changes nothing. Codes: 0 990/10A, 1 990/12, 2 990/10, 4 99105A, 5 99110A, 3/6/7 reserved. `tms99k_top` accepts only 0 until the /12 and /10 instruction sets exist; `tb_core` accepts 0–2.
+  - bits 13–15 (CRU >7FFA–>7FFE, value >E000): **the personality field** (decision 63; step 9 of §14). It reads the **active** code. A write transaction that touches any of the three bits ends by checking the code it built (bits it didn't write keep the pending code's value). A code the build accepts (parameter `PERS_OK`, bit *n* for code *n*) becomes the **pending** code and loads that code's default device map into the pending map; any other code is refused and changes nothing. Codes: 0 990/10A, 1 990/12, 2 990/10, 4 99105A, 5 99110A, 3/6/7 reserved. `tms99k_top` accepts only 0 until the /12 and /10 instruction sets exist; `tb_core` accepts 0–2.
 - **>7FA0, setup register (16 bits, read/write):** the pending device map. Value bits (STCR 16):
   - 0–3: line clock interrupt level;
   - 4–7: console interrupt level;
@@ -607,7 +607,7 @@ A register-level model of the TMS9902 ACC sufficient for V6's `drv_tty9902.c` an
 - **10A control latch at CRU >1740** (bits 32, 38, 39 relative to >1700: DTR, interrupt enable, ACA enable): stored; interrupt enable gates interrupt 8 **[Open: confirm gating]**.
 - Serial side: on the board, the Cmod A7's USB-UART (decision 50): `uart_rxd_out` and `uart_txd_in`, no RTS/CTS, so no hardware flow control. A byte-wide interface (`con_tx_valid`, `con_tx_byte`, `con_rx_valid`, `con_rx_byte`, `con_rx_ready`) sits between the 9902 model and the UART; the testbench drives it directly, offering a character only when `con_rx_ready` is high, as the bridge's FIFO does (decision 54). Character timing comes from `UART_DIV` (the rate register value is stored; whether it sets the real baud rate is **[Open]**).
 
-As built (2026-12-13; Claude's choices where noted):
+As built (2026-12-13):
 - **`rtl/tms9902.v`** models the register behaviour of the real chip:
   - Load flags LDCTRL > LDIR > LRDR/LXDR select where data bits 0–10 go; writing a register's last bit clears its flag.
   - The transmit buffer clears XBRE when the last bit of a character is written (length from control bits 0–1).
@@ -621,8 +621,8 @@ As built (2026-12-13; Claude's choices where noted):
   - Bit 38 gates the level-8 request (the default in §16).
   - Bits 35 and 36 read 1, as sim990's 10A port.
 - **Serial side:** a valid/ready byte handshake. XSRE is "nothing offered and the bridge ready", so transmit timing is the real UART's.
-- **`rtl/con_uart.v`:** the bridge, fixed 8N1 at `CLKS_PER_BIT` (default 868: 115200 baud at 100 MHz; Claude's choice, the rate is a build parameter until §16's open item is decided). A character with a bad stop bit is dropped.
-- **Input buffering (decision 54; the mechanism is Claude's proposal):**
+- **`rtl/con_uart.v`:** the bridge, fixed 8N1 at `CLKS_PER_BIT` (default 868: 115200 baud at 100 MHz, the rate is a build parameter until §16's open item is decided). A character with a bad stop bit is dropped.
+- **Input buffering (decision 54):**
   - **The FIFO:** `con_uart` puts received characters in a FIFO of 2^`RX_FIFO_AW` (default 256, V6's `TTYHOG`). It offers the head to the 9902 as a one-clock `rx_valid` when `rx_ready` is high, and never in two clocks running. A character arriving at a full FIFO is dropped and `rx_ovf` pulses.
   - **`rx_ready`:** the 9902 raises it when RBRL is clear and the last character has been taken: read, then acknowledged.
     - **Read:** a CRU read covers any of RBR's bits 0–7. crusys raises `rd_stb` in the clock a read samples its field, with the core's `c_addr` and `c_cnt`.
@@ -634,7 +634,7 @@ As built (2026-12-13; Claude's choices where noted):
 
 ### 10.6 TTY/EIA interface, CRU >0000 (interrupt 6; §14 step 9)
 
-The console of the 990/10 and 990/12, selected by the active device map (§10.4). `rtl/eia.v`, from sim990's `simeia.c` and V6's `drv_ttyeia.c` and `low.s`; the design is Claude's. `rtl/console.v` holds it and the 9902 and connects the selected one to `con_uart`; the other is not decoded and sees an idle serial side.
+The console of the 990/10 and 990/12, selected by the active device map (§10.4). `rtl/eia.v`, from sim990's `simeia.c` and V6's `drv_ttyeia.c` and `low.s`. `rtl/console.v` holds it and the 9902 and connects the selected one to `con_uart`; the other is not decoded and sees an idle serial side.
 
 | Bit | Write | Read |
 |---|---|---|
@@ -649,12 +649,12 @@ The console of the 990/10 and 990/12, selected by the active device map (§10.4)
 | 15 | diagnostic mode (stored) | INT = RRQ or WRQ |
 
 - The interrupt is requested while enabled and (RRQ or WRQ).
-- `rx_ready` (decision 54) is high when RRQ is clear and the character has been read: a CRU read covering any of bits 0–7, but not `TB 0`, which reads the break line. V6 clears RRQ (`SBZ 12` in low.s) before `acarint` reads the character, so with RRQ alone the next character would overwrite one not yet read. This was found booting the V6 /12 image: `2026` arrived as `226`. As a fallback, RX_HOLD clocks with RRQ clear count as a read, so software that clears RRQ and never reads can't stall input. This is the same rule as the 9902's (§10.5) without its acknowledge step; the design is Claude's. Tested by `t_eiarx`.
+- `rx_ready` (decision 54) is high when RRQ is clear and the character has been read: a CRU read covering any of bits 0–7, but not `TB 0`, which reads the break line. V6 clears RRQ (`SBZ 12` in low.s) before `acarint` reads the character, so with RRQ alone the next character would overwrite one not yet read. This was found booting the V6 /12 image: `2026` arrived as `226`. As a fallback, RX_HOLD clocks with RRQ clear count as a read, so software that clears RRQ and never reads can't stall input. This is the same rule as the 9902's (§10.5) without its acknowledge step; Tested by `t_eiarx`.
 - Differences from sim990: all 8 bits are sent (sim990 sends 7); WRQ is set when the character has left, not at once; bits are applied one at a time, so a 16-bit LDCR of control bits sends no NUL; STCR 16 returns the character and the status (sim990: >6000 plus RRQ).
 
 ### 10.7 Configuration flash, CRU >7F80 (§14 step 10)
 
-`rtl/spiflash.v`, a byte-level SPI master for the board's configuration flash, where the BIOS will keep its settings (decision 64; `boot-sequence.md`). It is in the control block, so it is privileged (§7.2) in every personality. The design is Claude's.
+`rtl/spiflash.v`, a byte-level SPI master for the board's configuration flash, where the BIOS will keep its settings (decision 64; `boot-sequence.md`). It is in the control block, so it is privileged (§7.2) in every personality.
 
 Software runs the flash's commands itself, a byte at a time, in single-bit SPI mode 0 (clock idle low, data out at the falling edge, sampled at the rising one).
 
@@ -674,7 +674,7 @@ Software runs the flash's commands itself, a byte at a time, in single-bit SPI m
 
 ### 10.8 BIOS overlay and boot control, CRU >7F60 (§14 step 10)
 
-The first BIOS (decision 64 step 2) runs from a block-RAM ROM that overlays memory while the **overlay** is on. The design is Claude's proposal.
+The first BIOS (decision 64 step 2) runs from a block-RAM ROM that overlays memory while the **overlay** is on.
 
 | Region (physical) | Logical, mapping off | With the overlay on | With it off |
 |---|---|---|---|
@@ -686,9 +686,9 @@ The first BIOS (decision 64 step 2) runs from a block-RAM ROM that overlays memo
 - The BIOS ROM is 5,632 words (`memsys`, `BIOS_FILE`; 3,584 words at >E000 until decision 97 moved the low part's start to >D000 for the setup text), read only; writes to the overlay are dropped. Only the core sees it: DMA always reaches the SRAM and the resident boot ROM. The overlay is decoded on the physical address, so with mapping off the BIOS sees it at those logical addresses.
 - **Boot control register, CRU >7F60 (bit address >3FB0):** write bit 0 sets the *pending* overlay; read bit 0 is the active overlay, bit 1 the pending one; other bits read 0. A restart (NMI taken, from the pin or LREX) makes the pending value active, as for the personality (§10.4). A hard reset sets both to `BIOS_EN` (1 in the board build, 0 in builds without a BIOS, such as the testbench unless `+bios` is given).
 - So a hard reset enters the BIOS through the overlay's LOAD vector at >FFFC. The BIOS boots by setting the personality, the device map and the overlay off, all pending, then LREX: the restart applies all three before the vector fetch, and the resident boot ROM's LOAD vector runs `boot10a` with the chosen personality active. LOAD from the panel later leaves the overlay off (nothing pending changed), so it warm-boots through `boot10a` as on a 990. Only a hard reset brings the BIOS back.
-- Under code 4, the 99115A, the TPCS window is not decoded (decisions 30, 74; §6.9). The overlay's top part sits at physical >1FFC00 and is reached through the window, so it is out of sight there too; the BIOS never runs under code 4. The copy of the resident boot ROM at physical >1FF000 (Claude's design) lets the BIOS read it while the overlay hides >1FFC00, for the 99115A's boot from the boot ROM.
+- Under code 4, the 99115A, the TPCS window is not decoded (decisions 30, 74; §6.9). The overlay's top part sits at physical >1FFC00 and is reached through the window, so it is out of sight there too; the BIOS never runs under code 4. The copy of the resident boot ROM at physical >1FF000 lets the BIOS read it while the overlay hides >1FFC00, for the 99115A's boot from the boot ROM.
 
-**The BIOS** (`bios/bios.asm`, Claude's design; how it fits the boot design in `boot-sequence.md`, "Personalities and the BIOS"):
+**The BIOS** (`bios/bios.asm`; how it fits the boot design in `boot-sequence.md`, "Personalities and the BIOS"):
 - Runs in 990/10A with mapping off, workspace and data in RAM >0100–>0FFF, the 9902 console. Prints its banner (with "Copyright 2026 Metaforest", at the user's request), the core ID, and the personality codes this build accepts (probed through the metaregister field; code 0 is left pending).
 - Settings in the configuration flash: two copies, one 4 KB sector each at >3FE000 and >3FF000; each a 44-byte record (magic >B105, version 1, sequence number, boot delay, 4 boot entries, CRC-16/CCITT). The good copy with the higher sequence number wins; with none it uses defaults (delay 5 s, decision 93; entry 1 = 990/10A from the SD card). The copies are preset blocks A and B (decisions 97, 98; called slots until BIOS 0.5): a save goes to the block the user names, with the next sequence number, and is read back and compared; L loads a named block, V shows one. On the screens the boot entries are presets (decision 98).
 - A key during the boot delay (counted in line-clock ticks, 120 a second) enters setup. A bare return, there or at the setup prompt, prints the banner page and the settings list again, for a terminal opened late (the user's request, 2026-12-15). Setup offers: edit entries (personality, device, optional device map for the setup register), the delay, save, load and view a preset block, defaults, boot, help; each screen explains its choices (decision 97). The page's layout and names are the user's drawing (decision 98). A boot entry whose personality the build refuses is reported and skipped.
@@ -699,11 +699,11 @@ The first BIOS (decision 64 step 2) runs from a block-RAM ROM that overlays memo
 
 A timer dividing the core clock by `RTC_DIV`, requesting **interrupt level 5** each tick while enabled by CKON; CKOF disables it and clears the pending request. (V6's handler executes CKOF; CKON each tick to acknowledge.) The default rate on hardware is 120 Hz (`tomorrow.md` holds the HZ question); in simulation `RTC_DIV` is set much smaller.
 
-As built (`rtl/rtclock.v`, Claude's choices where the spec was silent): the divider runs freely, and CKON doesn't restart it. A tick sets the request only while enabled. The request is cleared by taking level 5 (`irq_ack`), by CKOF and by RSET; RSET also disables the clock, as sim990's `stopclk`. A tick while a request is already waiting is lost. Reset leaves the clock disabled. The level is a parameter (`LEVEL`, 5); making it selectable at run time (decision 41: 5 or 15) is left for the control block.
+As built (`rtl/rtclock.v`; choices where the spec was silent): the divider runs freely, and CKON doesn't restart it. A tick sets the request only while enabled. The request is cleared by taking level 5 (`irq_ack`), by CKOF and by RSET; RSET also disables the clock, as sim990's `stopclk`. A tick while a request is already waiting is lost. Reset leaves the clock disabled. The level is a parameter (`LEVEL`, 5); making it selectable at run time (decision 41: 5 or 15) is left for the control block.
 
 ### 11.2 Disk controller, TPCS >F800, or CRU >9F40 under the 99115A (interrupt 13)
 
-A register-compatible model of the TI TILINE disk controller as used by `boot10a`, `uboot` and V6 (`v6-boot-contract.md`), eight words at >F800–>F80E; under code 4 the same eight registers are parallel CRU words at R12 = >9F40–>9F4E (decision 74, §6.9). A guide for programmers is in `docs/disk-programming.md`. As built in `rtl/disk.v` (2026-12-13). The behaviour follows sim990 3.6.0 `simdsk.c` (Claude's reading), except where §13.4 says otherwise:
+A register-compatible model of the TI TILINE disk controller as used by `boot10a`, `uboot` and V6 (`v6-boot-contract.md`), eight words at >F800–>F80E; under code 4 the same eight registers are parallel CRU words at R12 = >9F40–>9F4E (decision 74, §6.9). A guide for programmers is in `docs/disk-programming.md`. As built in `rtl/disk.v` (2026-12-13). The behaviour follows sim990 3.6.0 `simdsk.c`, except where §13.4 says otherwise:
 
 | Offset | Register |
 |---|---|
@@ -730,12 +730,12 @@ A register-compatible model of the TI TILINE disk controller as used by `boot10a
   The buffer address and the byte count are rounded up to even, as sim990 does.
 - **Units:** only unit 0 exists. Any other unit, or no volume, gives W0 off line, W7 idle | error | unit error.
 - **Completion:** a parameter check that fails (unit, cylinder, head or sector) posts its bits and leaves W7's interrupt enable as written. A command that runs posts W7 | complete | idle with the interrupt enable cleared. Either way, if the interrupt enable was set, the completion request is raised. A block-device error adds error and data error and ends the transfer.
-- **Interrupt 13** is a level (Claude's choice): the completion request, or any attention bit whose mask bit is set. The completion request clears on any CPU write to W7; V6's handler writes >80 to the high byte. The handler clears its attention mask to drop the attention request. This is how V6's `bkintr` works, and it differs from sim990's one-shot requests (§13.4).
+- **Interrupt 13** is a level: the completion request, or any attention bit whose mask bit is set. The completion request clears on any CPU write to W7; V6's handler writes >80 to the high byte. The handler clears its attention mask to drop the attention request. This is how V6's `bkintr` works, and it differs from sim990's one-shot requests (§13.4).
 - **Reset and RSET:** W0 = 0, W7 = >A100 (as sim990's `dskreset`).
 - **Data path:** DMA over the port of §4.4, one word at a time. A block interface (`b_req`, `b_we`, `b_lba`, a ready/valid word stream each way, `b_done`, `b_err`) keeps the register model independent of the card. It moves the first 144 words of a block, left byte first. The device may answer `b_done` before all the words have moved (it gave up); the sector then ends with W7 error and data error, as a `b_err` at the end does (decision 56).
 - **Geometry** comes in on inputs (`g_ok`, `g_cyls`, `g_heads`, `g_spt`, `g_ovh`) from whatever serves the block interface. In simulation that is the image model, from the sim990 image header. On the board it comes from `sdspi`, from the volume header on the card (decision 53).
 - **Backing store:** an **SD card on Pmod JA** (decision 50), behind the block interface: in 4-bit SD bus mode through `sdbus` (§11.3, decision 59, the default), or in SPI mode through `sdspi` (`SD_MODE` = 0). In simulation, `tb/models/blkimg.v` serves it straight from a sim990 disk image file: block *n* is the sector at byte 16 + *n* × (288 + overhead). This is sim990's own order, so images need no conversion. The model writes to the file, so tests give it a copy. A behavioural SD-card model on the SPI pins will be used for the `sdspi` unit test.
-- **SD card interface (`rtl/sdspi.v`, as built 2026-12-13, Claude's design):** serves the block interface from a card in SPI mode 0.
+- **SD card interface (`rtl/sdspi.v`, as built 2026-12-13):** serves the block interface from a card in SPI mode 0.
   - **Initialisation:** a power-up wait, then 80 clocks with CS high, CMD0, CMD8 (to tell version 2 cards from version 1), CMD55 + ACMD41 until ready (HCS set on version 2), CMD58 (CCS: block or byte addressing), and CMD16 512 on byte-addressed cards. It all runs at the slow clock (at most 400 kHz); the fast clock follows.
   - **Clock rates:** `SLOW_HALF` and `FAST_HALF` set them; at the board's 12 MHz the defaults give 400 kHz and 6 MHz.
   - **Volume header:** after start-up, at the fast clock, `sdspi` reads card block `base` and sets the `g_*` outputs from it. `g_ok` is low if the header is missing or invalid; blocks are still served.
@@ -744,10 +744,10 @@ A register-compatible model of the TI TILINE disk controller as used by `boot10a
   - **Write (CMD24):** sends 288 bytes from the port and 224 zero bytes, checks the data response, and waits out busy.
   - **Errors:** a command error, a read error token, a token timeout, a rejected write or a busy timeout ends the request with `b_err`. If the card never answers or refuses initialisation, `failed` is set and every request ends with `b_err`.
   - **Timeouts (decision 56):** a read token is awaited for up to `TOKEN_TRIES` = 400,000 bytes (about 0.34 s at the board's 10 MHz SPI clock) and write busy for up to `BUSY_TRIES` = 1,000,000 bytes (about 0.85 s). The SD specification allows 100 ms for a read and 250 ms (SDHC) or 500 ms (SDXC) for a write.
-  - **Restart after an error (decision 58; Claude's proposal, kept by the user 2026-12-14):** before it reports an error, `sdspi` resets the card and starts it again from the 80 clocks and CMD0, at the slow clock, without reading the volume header again. A card that answered late, or not at all, may still owe the host the rest of a read, and would answer the next command with it; CMD0 clears that. If the restart fails, `failed` is set as above.
+  - **Restart after an error (decision 58, kept by the user 2026-12-14):** before it reports an error, `sdspi` resets the card and starts it again from the 80 clocks and CMD0, at the slow clock, without reading the volume header again. A card that answered late, or not at all, may still owe the host the rest of a read, and would answer the next command with it; CMD0 clears that. If the restart fails, `failed` is set as above.
   - **CRC7** is sent on every command. Data CRCs are not checked (CRC is off in SPI mode).
 - **Sectors on the SD card (decision 52):** one 288-byte 990 sector per 512-byte SD block, in bytes 0–287; bytes 288–511 are unused (written as zero). Sector numbers are flat: block = (cylinder × heads + head) × sectors per track + sector. For the DS50 image (815 cylinders, 5 heads, 38 sectors) that is 154,850 blocks, about 76 MB. The host tool `tools/sdimg.py` copies a sim990 disk image onto a raw SD card in this layout, and back (§17.11).
-- **Volume header (decision 53: the geometry is stored with the image on the card).** Layout (Claude's proposal): the volume's first block, card block `base`, holds:
+- **Volume header (decision 53: the geometry is stored with the image on the card).** Layout: the volume's first block, card block `base`, holds:
 
   | Bytes | Contents |
   |---|---|
@@ -762,10 +762,10 @@ A register-compatible model of the TI TILINE disk controller as used by `boot10a
   - Every block moves whole: 256 words, all 512 bytes of the card block. A transfer longer than a block goes on to the next block number; a short last block is zero filled on write.
   - No cylinder, head or sector checks: W0 gets no end-of-cylinder, seek-incomplete or sector-out-of-range bits. A block past the card's end fails in the card layer: W7 error and data error. The header's geometry only gives the volume's size (to the image model and the tools).
   - Seek and restore set the attention bit. Store registers and read unformatted report 512-byte sectors (words per sector 256).
-  - The mode is the volume's, read from the header at start-up (`g_blk` from `sdbus`, `sdspi` or the image model); it does not depend on the personality (Claude's choice, decision 80: the BIOS, running as a 10A, reads a 99115A boot image the same way the booted system reads its disk).
+  - The mode is the volume's, read from the header at start-up (`g_blk` from `sdbus`, `sdspi` or the image model); it does not depend on the personality (decision 80: the BIOS, running as a 10A, reads a 99115A boot image the same way the booted system reads its disk).
   - Tests: `sw/rtl/t_99blk.asm` (image model, `mkdisk.py BLK`); `tb_sdbus` and `tb_sdspi` run card 1 as a block volume.
 
-### 11.3 SD bus mode controller (`rtl/sdbus.v`; decision 59, the design is Claude's)
+### 11.3 SD bus mode controller (`rtl/sdbus.v`; decision 59)
 
 `sdbus` serves the same block port as `sdspi`, with the same volume header, addressing (card block `base` + 1 + block number), 288 bytes per block and status outputs, plus `wide` (the 4-bit bus is in use). `tms99k_top` picks it with `SD_MODE` = 1 (the default) and brings out its pins as `sd_clk`, `sd_cmd_o/oe/i` and `sd_dat_o/oe/i[3:0]`; with `SD_MODE` = 0 the same pins carry SPI (CMD = MOSI, DAT0 = MISO, DAT3 = CS).
 
@@ -856,7 +856,7 @@ Run each test ROM in sim990 3.6.0 (`-m 10A`, config as in `sim990-tests/priv.cfg
 | Instruction timing, bus cycles | not cycle-exact | — | traces compare per instruction, not per cycle |
 | /12 SM carry (§6.7) | C = no borrow out of the whole field (Asm Ref) | sets C when the destination's first byte is >00 or >80 and a borrow comes in from below | `t_x12dif` (RTL only) |
 | /12 NRM carry | C = the result's sign bit (Asm Ref 3-159) | C only if a 1 was shifted out, so a negative field that needs no shift leaves C clear | `t_x12dif` |
-| /12 EP status | L>, A>, EQ from the result, and OV (sim990; the Asm Ref says "none" but describes OV) | same | matches; Claude's choice to follow sim990 |
+| /12 EP status | L>, A>, EQ from the result, and OV (sim990; the Asm Ref says "none" but describes OV) | same | matches; follows sim990 |
 | /12 XF status | compares the stored, zero-filled result (Asm Ref 3-226 example: A> set) | compares the field as a signed value | `t_x12dif` |
 | /12 IOF across two words | reverses the field | reverses the wrong bits (a mask constant one digit short) | `t_x12dif` |
 | /12 word-pair field operands, mode 3 | register += 2 (Asm Ref) | += 4 for INSF's destination and IOF | `t_x12dif` |
@@ -865,7 +865,7 @@ Run each test ROM in sim990 3.6.0 (`-m 10A`, config as in `sim990-tests/priv.cfg
 | /12 DBC sign | a minus anywhere makes the result negative (Asm Ref 3-81) | the last sign character wins | `t_x12dif` |
 | /12 DBC status | L>, A>, EQ of the result | A> from the result's last byte | `t_12bdc` picks values where they agree; `t_x12dif` |
 | /12 decode | format VII opcodes only at their exact codes | decoded by bits 8–11 only | `t_x12dec` (RTL only) |
-| /12 LCS, EMD | illegal opcode (no writable control store; decision 66, Claude's proposal) | LCS loads its WCS; EMD runs a fake diagnostic | `t_x12dec` |
+| /12 LCS, EMD | illegal opcode (no writable control store; decision 66) | LCS loads its WCS; EMD runs a fake diagnostic | `t_x12dec` |
 | /12 string interrupts | strings of 16 bytes or more stop between bytes, CK holds the place, the instruction runs again (Asm Ref) | never interrupted | `t_x12str` (RTL only) |
 | /12 checkpoint use | every string instruction starts from CK + 1 | MVSR, MVSK, POPS, PSHS, TS, CRC ignore CK | sim990 tests set CK −1 first |
 | /12 CS run again to the end | EQ, CK −1 (Asm Ref 3-79 loop) | EQ reset | `t_x12str` |
@@ -920,11 +920,11 @@ The external bus of `external-bus.md` (decision 50: not on the RTL 1 platform); 
 | 10.5 | 10A latch gating of interrupt 8 | gates |
 | 11.2 | Disk geometry; extended buffer address bits | settled 2026-12-13: geometry on controller inputs, from the image header in simulation; W6 bits 4–0 are buffer address bits 20–16 (`simdsk.c`, V6 `dskslot`) |
 | 11.2 | Disk geometry onto 512-byte SD blocks | settled by decision 52: one sector per block, flat numbering |
-| 11.2 | Where the SD card records the geometry; start block | settled 2026-12-13 by decision 53: on the card with the image, in a header block at `base` (layout Claude's proposal, §11.2); `base` 0 unless the board sets it |
+| 11.2 | Where the SD card records the geometry; start block | settled 2026-12-13 by decision 53: on the card with the image, in a header block at `base` (layout in §11.2); `base` 0 unless the board sets it |
 | 9 | Physical addresses outside SRAM and TPCS | settled 2026-12-13: TILINE timeout, instruction abandoned (§9) |
 | 9 | SRAM timing (`SRAM_WAIT`) | from the SRAM data sheet once the part is confirmed |
 | 12.3 | sim990 trace output | script: sim990's own register trace (`tr`), converted by `sim/core_diff.py` (2026-12-13) |
-| 6.5 | RSET side effects beyond the mask | settled 2026-12-13 (Claude's choice): clears error bits 4–15 as sim990; does not turn mapping off (§6.6 keeps the mapper; sim990 does with ST8 = 0, §13.4) |
+| 6.5 | RSET side effects beyond the mask | settled 2026-12-13: clears error bits 4–15 as sim990; does not turn mapping off (§6.6 keeps the mapper; sim990 does with ST8 = 0, §13.4) |
 | 10.4 | Core ID numbering and signature | settled 2026-12-13 by decision 51: the 990/10A error-register numbering; value >3C1C (signature >000C) |
 
 ## 17. Implementation status
@@ -942,7 +942,7 @@ The external bus of `external-bus.md` (decision 50: not on the RTL 1 platform); 
 
 All three unit tests pass, and every module lints clean with `verilator --lint-only -Wall` and `iverilog -g2005 -Wall`. The testbenches were checked by planting seven faults in copies of the RTL, one at a time; each was detected.
 
-Behaviour fixed in this step, from sim990 3.6.0 where the spec left it open (Claude's reading; the Asm Ref has not been rechecked for these):
+Behaviour fixed in this step, from sim990 3.6.0 where the spec left it open (the Asm Ref has not been rechecked for these):
 
 - **Byte operations:** the ALU takes byte operands in the left byte (bits 0–7) and returns the byte result there; the core does the read-modify-write merge (§4.1).
 - **ABS:** L>, A>, EQ from the original operand, C cleared, OV set for >8000.
@@ -950,7 +950,7 @@ Behaviour fixed in this step, from sim990 3.6.0 where the spec left it open (Cla
 - **SLA:** OV set if the MSB changes at any step; count 16 shifts in a 0 last, which also counts as a change.
 - **SRC:** C is the last bit rotated, i.e. the result's MSB.
 - **DIVS:** OV if the divisor is 0 or the truncated quotient is outside −32768..32767 (so −32768 is allowed); remainder has the dividend's sign; on overflow nothing is written and ST0–ST2 are unchanged (§6.5). C never changes.
-- **Map file loads are atomic** (Claude's design choice): LMF, LDS and LDD write six words into a staging buffer and commit them in one cycle, so all six reads go through the map as it was before the instruction, and a read that faults leaves the map file unchanged. sim990's LMF instead translates the first address once and reads the six words from consecutive physical addresses; the two differ only if the six words cross a segment boundary.
+- **Map file loads are atomic**: LMF, LDS and LDD write six words into a staging buffer and commit them in one cycle, so all six reads go through the map as it was before the instruction, and a read that faults leaves the map file unchanged. sim990's LMF instead translates the first address once and reads the six words from consecutive physical addresses; the two differ only if the six words cross a segment boundary.
 - **Limit registers** keep bits 0–10 only (read back with bits 11–15 = 0), as sim990 does for the 10A.
 - **Not modelled:** the 990/10 mapper latch registers (sim990 STCR >1FA0, selections 6 and 7). V6 doesn't read the map registers back at all.
 
@@ -967,7 +967,7 @@ Behaviour fixed in this step, from sim990 3.6.0 where the spec left it open (Cla
 
 The core runs about 15–20 clocks per instruction: every memory access, including each register, is a separate request with a set-up cycle. Speed is not a goal of RTL 1.
 
-Behaviour taken from sim990 3.6.0 where the spec was silent (Claude's choices, to confirm against the Asm Ref when convenient):
+Behaviour taken from sim990 3.6.0 where the spec was silent (to confirm against the Asm Ref when convenient):
 
 - **Interrupt and trap entry** clears ST6, ST7, ST8, ST10 and ST11 and keeps ST9 (the spec said ST7–ST11). XOP sets ST6 and clears ST7 and ST8 only. Vectors are read through map file 0.
 - **Interrupts are deferred** for one instruction after BLWP, XOP, LDS, LDD, ABS, and after any trap (the handler's first instruction runs first).
@@ -1149,7 +1149,7 @@ Findings:
 | `tb/unit/tb_sdimg.v` | `sdspi` on a card file written by the tool: geometry from the header, 43 sectors read and checked against the image, 6 written and read back, the card saved |
 | `sim/sdimg_test.py`, `make sdimg` | The tool on card files, then the round trip through `sdspi` |
 
-Choices in the tool (Claude's proposals):
+Choices in the tool:
 - **Overhead bytes are not kept on the card.** sim990 images can have overhead bytes after each sector. The card holds only the 288 sector bytes, and `read` writes the overhead back as zeros. The tool prints a note if an image has non-zero overhead. The images used so far have overhead 0.
 - **It refuses images `sdspi` would reject:** sector length other than 288, cylinders ≥ 2048, heads ≥ 32, sectors per track ≥ 256, any of them 0, and overhead ≥ 1024 (`g_ovh` is 10 bits). It also refuses an image file shorter than its header's geometry.
 - **Writing a device:**
@@ -1182,7 +1182,7 @@ Not yet tested: writing a real SD card through `/dev`. That waits for the board 
 | `tb/tb_board.v`, `board/cmoda7/netlist_sim.sh` | The routed design's functional netlist (`write_verilog -mode funcsim`) in xsim, booting from the card until "Mem." |
 | `board/cmoda7/README.md` | Build, load, wiring, lights, timing results |
 
-Choices (Claude's proposals):
+Choices:
 - **The system stays in reset until the SD card is up.** The first pin-level run hung in the boot ROM at >FCD8. The ROM's first disk command (restore) ran while `sdspi` was still starting the card, so `disk` answered "unit not there" (unit 0 exists only while `g_ok`). The ROM then waited for an attention bit that never came. With the image-file disk, `g_ok` was high from the first clock, so the simulations never showed this. Now everything but `sdspi` is held in reset until `sdspi` is ready (header read) or has failed.
 - **Core clock 100 MHz** for the first board build; the SRAM gets 3 clocks per byte cycle.
 - **SD card wiring:** the PmodMicroSD pinout on JA1–JA4.
@@ -1233,7 +1233,7 @@ The user asked how fast the design runs. Measured with the M4 smoke test (§17.1
 - **No IDLE in this test.** The testbench disk answers at once, and V6 takes longer over each input character (about 25,000 clocks, §17.10) than the 8,680 clocks between characters, so V6 never waits. All the clocks are execution. On the board, SD card waits add IDLE time but do not slow instructions.
 - **Memory requests take over 80% of the time** at board timing: 3.7 accesses per instruction, each going through the mapper, the request set-up and two byte cycles on the 8-bit SRAM. Workspace registers are memory accesses. The core's own work is under 10 clocks per instruction.
 - **Comparison with the original 990/10A:** not made. There is no sourced instruction rate for it in the project; the TMS99105A data manual's cycle counts, or a published 990/10A figure, would give one.
-- **Where speed would come from** (Claude's notes; the items are already in `docs/tomorrow.md`): a workspace or register cache; block RAM for the kernel; cheaper memory requests; a 16-bit memory on the target.
+- **Where speed would come from** (the items are already in `docs/tomorrow.md`): a workspace or register cache; block RAM for the kernel; cheaper memory requests; a 16-bit memory on the target.
 - **Both runs passed M4,** with the same console output.
 
 ### 17.15 Workspace cache (decision 57) (2026-12-14)
@@ -1346,7 +1346,7 @@ The user asked for the fixes to the long paths that kept the board from 120 MHz 
 
 ### 17.20 Step 9 of §14: the personality mechanism (2026-12-15)
 
-Decision 63 (the personality field), decision 64 (the order of work). Register detail in §10.4 and §10.6; design notes in `compatibility-modes.md`, "Personality field". All of it is Claude's design.
+Decision 63 (the personality field), decision 64 (the order of work). Register detail in §10.4 and §10.6; design notes in `compatibility-modes.md`, "Personality field".
 
 | File | Change |
 |---|---|
@@ -1369,7 +1369,7 @@ Decision 63 (the personality field), decision 64 (the order of work). Register d
 
 ### 17.21 Step 10 of §14, first part: the flash controller (2026-12-15)
 
-Register detail in §10.7. The design is Claude's.
+Register detail in §10.7.
 
 | File | Change |
 |---|---|
@@ -1390,7 +1390,7 @@ Register detail in §10.7. The design is Claude's.
 
 ### 17.22 Step 10 of §14, second part: the BIOS overlay and the first BIOS (2026-12-15)
 
-Hardware and behaviour in §10.8. The design is Claude's.
+Hardware and behaviour in §10.8.
 
 | File | Change |
 |---|---|
@@ -1412,7 +1412,7 @@ Hardware and behaviour in §10.8. The design is Claude's.
 
 ### 17.23 Step 11 of §14, first part: 990/12 integer, bit, field and conversion instructions (2026-12-15)
 
-Decision 66; behaviour in §6.7. The implementation is Claude's design.
+Decision 66; behaviour in §6.7.
 
 | File | Change |
 |---|---|
@@ -1448,7 +1448,7 @@ Decision 66; behaviour in §6.7. The implementation is Claude's design.
 
 ### 17.24 Step 11 of §14, second part: V6 990/12 boots on the RTL (2026-12-16)
 
-The V6 Unix 1.3.1 kernel built for the 990/12 (`MODEL=TI990_12 CONSOLE=TTYEIA`: LIM in low.s, the TTY/EIA console at CRU >0000, interrupt 6) runs on the RTL under personality 1 with `ISA12` = 1. The build and the sim990 reference are Claude's work; nothing here is a new user decision.
+The V6 Unix 1.3.1 kernel built for the 990/12 (`MODEL=TI990_12 CONSOLE=TTYEIA`: LIM in low.s, the TTY/EIA console at CRU >0000, interrupt 6) runs on the RTL under personality 1 with `ISA12` = 1. Nothing here is a new user decision.
 
 | File | Change |
 |---|---|
@@ -1467,7 +1467,7 @@ The V6 Unix 1.3.1 kernel built for the 990/12 (`MODEL=TI990_12 CONSOLE=TTYEIA`: 
 
 ### 17.25 The 990/10 personality, and the 10A build back at 120 MHz (2026-12-16)
 
-Personality code 2 (the 990/10: EIA console at CRU >0000 level 6, CPU ID >0000; §10.4) now also has the 990/10 instruction set. V6 Unix built for the 990/10 runs on it in sim990, on the RTL and on the board. The work is Claude's; nothing here is a new user decision.
+Personality code 2 (the 990/10: EIA console at CRU >0000 level 6, CPU ID >0000; §10.4) now also has the 990/10 instruction set. V6 Unix built for the 990/10 runs on it in sim990, on the RTL and on the board. Nothing here is a new user decision.
 
 | File | Change |
 |---|---|
@@ -1578,7 +1578,7 @@ Decisions 74 and 75 (§6.9): under code 4 the >F800 window is gone, the disk con
 
 ### 17.33 The sdbus buffer's registered read (2026-12-16)
 
-Claude's change, asked for by the user after the T20 synthesis (`docs/resource-usage.md`). The sector buffer `dbuf` (144 × 16) had a combinational read for the data engine, besides the block port's registered one. A part with no LUT RAM (the Trion T20) then needs a second copy of the buffer in flip-flops. Now there is one registered read port: in S_RDEL and the new state S_RDQ it reads the block port's word, else the data engine's. The engine moves only on card-clock edges, at least two clocks apart, so the word is ready in time. The block port takes one more clock per word.
+Asked for by the user after the T20 synthesis (`docs/resource-usage.md`). The sector buffer `dbuf` (144 × 16) had a combinational read for the data engine, besides the block port's registered one. A part with no LUT RAM (the Trion T20) then needs a second copy of the buffer in flip-flops. Now there is one registered read port: in S_RDEL and the new state S_RDQ it reads the block port's word, else the data engine's. The engine moves only on card-clock edges, at least two clocks apart, so the word is ready in time. The block port takes one more clock per word.
 
 - **Efinity (T20):** sdbus went from 3,602 LUT4 and 2,874 FFs to 1,442 and 571. The 10A build needs at least 8,502 LEs (43 %), the x12 22,048 (112 %).
 - **Vivado (x12, 80 MHz):** sdbus went from 912 LUTs (132 LUT RAM) to 750, with the buffer in an 18 Kbit block RAM; slack +0.758 ns.
@@ -1587,7 +1587,7 @@ Claude's change, asked for by the user after the T20 synthesis (`docs/resource-u
 
 ### 17.34 One adder for the multiple-precision engine (2026-12-16)
 
-Claude's change, asked for by the user after the cost table (`docs/resource-usage.md`). AM, SM and the negations in BDC (0 - source) and DBC (0 - result) had three 128-bit adders; one unit now computes `x + (y ^ inv) + inv`: AM mbb + mba; SM mbb + ~mba + 1, whose carry out is C (no borrow); BDC 0 + ~mba + 1; DBC 0 + ~mbb + 1. DBC's times-ten-plus-digit (`m_dec`) stays separate.
+Asked for by the user after the cost table (`docs/resource-usage.md`). AM, SM and the negations in BDC (0 - source) and DBC (0 - result) had three 128-bit adders; one unit now computes `x + (y ^ inv) + inv`: AM mbb + mba; SM mbb + ~mba + 1, whose carry out is C (no borrow); BDC 0 + ~mba + 1; DBC 0 + ~mbb + 1. DBC's times-ten-plus-digit (`m_dec`) stays separate.
 
 - **Efinity (T20, x12):** 22,048 to 21,552 LEs (258 fewer adder cells).
 - **Tests:** check, core and core-waits (t_12mp and t_12bdc against sim990), rtl-tests, vl, vl-tests, top-bios12 (V6 990/12 to "Year:") pass.
@@ -1595,7 +1595,7 @@ Claude's change, asked for by the user after the cost table (`docs/resource-usag
 
 ### 17.35 Build option: no FPU (2026-12-16)
 
-Asked for by the user, for a T20 image; the design is Claude's. Parameter `FPU` on `core`, `tms99k_top`, `tb_core` and the Cmod A7 wrapper, default 1. With `FPU = 0` and `ISA12 = 1`:
+Asked for by the user, for a T20 image. Parameter `FPU` on `core`, `tms99k_top`, `tb_core` and the Cmod A7 wrapper, default 1. With `FPU = 0` and `ISA12 = 1`:
 
 - The FPU module is not built (`g_fpu` tests `FPU` as well as `ISA12`).
 - AR..STD (format 6), CRI..CED (format 7) and the 99115A's CR decode as illegal and take the illegal-opcode trap, the saved PC at the word after the opcode. On the 99115A this is what a 99105A does with them (MID). XIT, which needs no FPU, stays a no-op.
@@ -1606,7 +1606,7 @@ Asked for by the user, for a T20 image; the design is Claude's. Parameter `FPU` 
 
 ### 17.36 Multiple-precision word step
 
-Claude's design, to cut the multiple-precision engine for the T20. AM, SM, ANDM, ORM, XORM, SWPM's comparison, and the BDC (0 - source) and DBC (0 - destination) negations run as eight 16-bit steps (state `S_MW`, then `S_MW2`) from the least significant word, with `mba` and `mbb` rotating right by a word each step. The step keeps a carry (`mcy`, set to 1 at the start for SM and the negations), whether any result word is non-zero (`mnz`; for SWPM, whether any word differs) and an unsigned greater-than (`mgt`). The eighth step has the top words and sets the status: L> from `mnz`, A> from `mnz` and the result's sign, EQ from `!mnz`; C and OV for AM and SM from the top word; SWPM's L> from `mgt` and A> from a signed comparison of the top words. Fields are left-aligned in the 128-bit registers, so the words below a short field are zero and do not change the result.
+To cut the multiple-precision engine for the T20. AM, SM, ANDM, ORM, XORM, SWPM's comparison, and the BDC (0 - source) and DBC (0 - destination) negations run as eight 16-bit steps (state `S_MW`, then `S_MW2`) from the least significant word, with `mba` and `mbb` rotating right by a word each step. The step keeps a carry (`mcy`, set to 1 at the start for SM and the negations), whether any result word is non-zero (`mnz`; for SWPM, whether any word differs) and an unsigned greater-than (`mgt`). The eighth step has the top words and sets the status: L> from `mnz`, A> from `mnz` and the result's sign, EQ from `!mnz`; C and OV for AM and SM from the top word; SWPM's L> from `mgt` and A> from a signed comparison of the top words. Fields are left-aligned in the 128-bit registers, so the words below a short field are zero and do not change the result.
 
 - The 128-bit adder, logic operations, comparisons and zero tests are gone. Each instruction takes 8 more clocks (decision 68: function first; decision 47: timing is not cycle-exact).
 - Test: `sw/core/t_12mw.asm` (sim990-compared): carries and borrows through 16-byte fields, odd-address fields that cross words, overflow, zero results and results non-zero only in the low word, SWPM unsigned against signed, equal 16-byte fields. Mutations (no carry between words; SWPM's running comparison ignored) make it differ.
@@ -1617,7 +1617,7 @@ Claude's design, to cut the multiple-precision engine for the T20. AM, SM, ANDM,
 
 ### 17.37 BDC one digit per clock
 
-Claude's design, for the T20. BDC's double dabble used to add 3 to each of the 39 digits of `mbcd` in parallel for every source bit. Now each source bit takes 39 digit steps (counter `mk`, cleared in `S_MOP`): the low digit gets its add-3, its bits 2–0 with the carry from the digit below (the source bit for the first step) rotate in at the top, and its bit 3 (`mcy`) carries to the next step. After 39 steps the digits are back in place, shifted left by one bit. A 16-byte field takes about 5,000 clocks (decision 68; decision 47).
+For the T20. BDC's double dabble used to add 3 to each of the 39 digits of `mbcd` in parallel for every source bit. Now each source bit takes 39 digit steps (counter `mk`, cleared in `S_MOP`): the low digit gets its add-3, its bits 2–0 with the carry from the digit below (the source bit for the first step) rotate in at the top, and its bit 3 (`mcy`) carries to the next step. After 39 steps the digits are back in place, shifted left by one bit. A 16-byte field takes about 5,000 clocks (decision 68; decision 47).
 
 - Tests: `t_12bdc`, `t_12mw`, `t_12mp` match sim990; `t_x12dif`, `t_99dec` pass. With the digit carry dropped, `t_12bdc` differs.
 - **Efinity (T20):** x12 19,066 LUT4 + 1,639 ADD = 20,705 LEs; x12nf 15,780 + 1,278 = 17,058.
@@ -1629,14 +1629,14 @@ The 99000 Macrostore model of DM §7.3, as §6.10 describes it.
   - `rtl/crusys.v`: the RAM (`MS_AW`, built when `PERS_OK` accepts code 4), one port shared by the core and the load port at >7F00/>7F20; `ms_on` = code 4 with MID mode 1.
   - `rtl/core.v`, `rtl/core12.vh`: the `ms` state, the Macrostore map code (`MAP_MS`) on the memory call, the base-register split (mask >77CC), entry states `S_MSE0`–`S_MSE7`, EVAD states `S_EV*`, the RTWP forms, SBO/SBZ, the LDS/LDD flags and the first LDS/LDD address.
   - `rtl/tms99k_top.v`, `tb/tb_core.v`: the `mst_*` wires.
-- **Claude's choices:** a table word of >0000 gives the baseline trap; a MID inside Macrostore leaves as >0382; TB does nothing; writing R3 does not change the long-distance flags; R4 is not touched by EVAD; the load port ignores writes other than 16 bits, and a byte read gives the left byte; the RAM keeps its contents over restarts.
+- **Choices not in the DM:** a table word of >0000 gives the baseline trap; a MID inside Macrostore leaves as >0382; TB does nothing; writing R3 does not change the long-distance flags; R4 is not touched by EVAD; the load port ignores writes other than 16 bits, and a byte read gives the left byte; the RAM keeps its contents over restarts.
 - **Tests:** `sw/rtl/t_99ms.asm` passes. With the base-register mask changed (>778C, >77CE), EVAD's EQ inverted, >0382 not setting ILLOP, or SBZ ignoring EQ, it fails.
 - **Resources:** Efinity x12 20,871 LUT4 + 1,670 ADD = 22,541 LEs (+1,836); x12nf 17,854 + 1,309 = 19,163 (+2,105). Vivado x12nf at 80 MHz: 10,646 LUTs (+731), 4,265 FFs, 5 BRAM tiles (+2 for the RAM), slack +0.904 ns; core 7,528 LUTs, crusys 681.
 - Regression: check, core, core-waits, rtl-tests, rtl-nofpu, m2, m3, vl, vl-tests, top, top-bios, top-bios12, top-bios10, bios-tests pass.
 
 ### 17.39 Macrostore in the boot image (decision 78)
 
-A 99115A boot image may carry a Macrostore section: magic >9916, header words 5 and 6 its Macrostore address and length in words, the words after the image's own (format in `disk-programming.md` §8, Claude's design). The BIOS loads image and section together from the SD card or the flash, then sends the section through the load port with mapping on and LDS through map file 2 (the identity), so a section at >F800 and up reads correctly.
+A 99115A boot image may carry a Macrostore section: magic >9916, header words 5 and 6 its Macrostore address and length in words, the words after the image's own (format in `disk-programming.md` §8). The BIOS loads image and section together from the SD card or the flash, then sends the section through the load port with mapping on and LDS through map file 2 (the identity), so a section at >F800 and up reads correctly.
 - **Files:** `bios/bios.asm` (HCHK: the magic and the lengths; MSLD: the copy), `sw/board/hello99ms.asm` (example and test image), `sim/bios_rtl.py` (scenarios `x99m` from the SD card, `x99mf` from the flash).
 - **Tests:** the 10 BIOS scenarios pass. With MSLD skipped, `x99m` prints "Macrostore FAIL".
 
@@ -1648,7 +1648,7 @@ The disk controller's block mode for 99115A disks, as §11.2 describes it: a vol
 
 ### 17.41 The boot-image tool
 
-`tools/bootimg.py` (Claude's design) makes 99115A boot images (§6.9; `disk-programming.md` §8) from asm990 source or absolute objects, checks them with the BIOS's rules, and places them: into a sim990 disk image file (a new block volume, a new legacy volume of a `sim/mkdisk.py` model, or an existing image) or into a file for the configuration flash at >3C0000. `board/cmoda7/build.sh flashimg` writes such a file with `flash.tcl -data`, which erases only the sectors the file covers. `tools/sdimg.py` now takes block volumes too.
+`tools/bootimg.py` makes 99115A boot images (§6.9; `disk-programming.md` §8) from asm990 source or absolute objects, checks them with the BIOS's rules, and places them: into a sim990 disk image file (a new block volume, a new legacy volume of a `sim/mkdisk.py` model, or an existing image) or into a file for the configuration flash at >3C0000. `board/cmoda7/build.sh flashimg` writes such a file with `flash.tcl -data`, which erases only the sectors the file covers. `tools/sdimg.py` now takes block volumes too.
 - **Tests:** `sim/bootimg_test.py` (`make bootimg`); `sim/sdimg_test.py` adds a block-volume round trip; `sim/bios_rtl.py` builds its images and disks with the tool, and its 11 scenarios pass on them.
 - **Not yet run:** `build.sh flashimg` on the board (a flash write, left until needed).
 
@@ -1680,13 +1680,13 @@ The MID development example (2026-12-17; `docs/mid-development.md`, `sw/board/mi
 
 ### 17.47 The 99110A's floating point, bit for bit (decisions 88, 89, 90)
 
-2026-12-18. `sim/fp99rom.py` runs the 99110A's Macrostore ROM on the core (MID mode, the ROM loaded into Macrostore) and compares its results with the core's own instructions; `--model` compares `sim/fp99model.py` instead. The model gave 0 differences with the ROM in 66,000 cases. Decision 88 added `rtl/fpu99.v`, a second unit built from the model. Claude then merged it into `fpu.v` (input `rom`, one unit, no output multiplexers), which saved 445 LEs on the T35. Decision 89 removed the path after Claude misread the user's wish; decision 90 restored it in the merged form, with MR's multiply cut from 56 steps to 24 and DR's correction to 16. The core sends AR SR MR DR CRI CRE LR STR NEGR CR to `fpu` with `rom` set under code 4 (`fp_rom`, `fp_rop` in `core.v`; C and OV from it except for LR STR NEGR; CRI stores R0–R1; CR's status in `S_CR1` is the `rom` path's). Tests: `tb_fpu99` (27,000 vectors from `sim/fp99vec.py`, in `make unit`, now on `fpu` with `rom` = 1; 270,000 by hand), 0 errors; `tb_fpu` unchanged, 80,011, 0 errors; `fp99rom.py` with the hardware path: 0 differences. The case generator gained values with a zero fraction but a sign or exponent, and with a zero high word; they found the LR STR NEGR and CR status differences.
+2026-12-18. `sim/fp99rom.py` runs the 99110A's Macrostore ROM on the core (MID mode, the ROM loaded into Macrostore) and compares its results with the core's own instructions; `--model` compares `sim/fp99model.py` instead. The model gave 0 differences with the ROM in 66,000 cases. Decision 88 added `rtl/fpu99.v`, a second unit built from the model. It was then merged into `fpu.v` (input `rom`, one unit, no output multiplexers), which saved 445 LEs on the T35. Decision 89 removed the path after a misreading of the user's wish; decision 90 restored it in the merged form, with MR's multiply cut from 56 steps to 24 and DR's correction to 16. The core sends AR SR MR DR CRI CRE LR STR NEGR CR to `fpu` with `rom` set under code 4 (`fp_rom`, `fp_rop` in `core.v`; C and OV from it except for LR STR NEGR; CRI stores R0–R1; CR's status in `S_CR1` is the `rom` path's). Tests: `tb_fpu99` (27,000 vectors from `sim/fp99vec.py`, in `make unit`, now on `fpu` with `rom` = 1; 270,000 by hand), 0 errors; `tb_fpu` unchanged, 80,011, 0 errors; `fp99rom.py` with the hardware path: 0 differences. The case generator gained values with a zero fraction but a sign or exponent, and with a zero high word; they found the LR STR NEGR and CR status differences.
 
 The board build goes back to x12, with the FPU (decision 88); x12nf stays a build step.
 
-The board check (2026-12-18; Claude's design): `sw/board/fp99brd.asm`, a 99115A boot image for an entry with MID mode 1 and mapper 2, carries the ROM and 1,200 cases (`sw/board/fp99brd.inc`, written by `sim/fp99brd.py`). It loads the ROM into Macrostore itself, runs each case natively and through the ROM, compares the nine result words and prints the first eight that differ, the counts and OK or FAIL. BIOS scenario `x99fp` (` 141\r12\rB`): `cases 04B0  differ 0000`, OK; on the board with `fpu99.v` (decision 88) the same. `tools/bootimg.py make` and `bios_rtl.py` pass the source's directory to asm990 with `-I`, for COPY files beside it; `bios_rtl.py` runs only the scenarios named on its command line, if any.
+The board check (2026-12-18): `sw/board/fp99brd.asm`, a 99115A boot image for an entry with MID mode 1 and mapper 2, carries the ROM and 1,200 cases (`sw/board/fp99brd.inc`, written by `sim/fp99brd.py`). It loads the ROM into Macrostore itself, runs each case natively and through the ROM, compares the nine result words and prints the first eight that differ, the counts and OK or FAIL. BIOS scenario `x99fp` (` 141\r12\rB`): `cases 04B0  differ 0000`, OK; on the board with `fpu99.v` (decision 88) the same. `tools/bootimg.py make` and `bios_rtl.py` pass the source's directory to asm990 with `-I`, for COPY files beside it; `bios_rtl.py` runs only the scenarios named on its command line, if any.
 
-### 17.48 The x12 build at 100 MHz (Claude's design)
+### 17.48 The x12 build at 100 MHz
 
 2026-12-18, at the user's request ("Do A, B and C and try the 100MHz build"). The routed 80 MHz x12 build of decision 90 had 1,063 paths over 10 ns, worst −2.36 ns: the core's decode into the FPU's first state (599 paths), the interrupt request into the core's next state and memory request, the FPU's 990/12 add, and some of the core's decode and memory paths. Three changes:
 

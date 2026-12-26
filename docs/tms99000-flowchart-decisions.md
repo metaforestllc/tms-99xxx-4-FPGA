@@ -47,7 +47,7 @@ The context switch reads the new WP and PC, saves the old WP, PC and ST in WR13�
 - A 32-bit opcode with an illegal second word does PC−2 before entry.
 - The attached-processor return rejoins at D, so a status it modified can raise an arithmetic fault.
 
-## Decisions for the FPGA model (Claude's recommendations, not verified on silicon)
+## Decisions for the FPGA model (not verified on silicon)
 
 1. **Page 3 "Enabled by interrupt mask?" branches are an erratum.** Implement **YES = lock in, NO = ignore** (Section 4.1). Confirmed that the scan itself has them reversed, so this is a drawing error, not a misreading.
 2. **Privileged-opcode violation — model per Section 4.4.4.** Evidence reviewed 2026-12-10 (details in `990-family-reference-findings.md` §4):

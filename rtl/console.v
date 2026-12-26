@@ -3,7 +3,7 @@
 // console.v - the console: the TMS9902 at CRU >1700 (990/10A) and the TTY/EIA
 // interface at CRU >0000 (990/10, 990/12), one of them on the console bridge
 // (docs/rtl1-core-spec.md §10.5, §10.6; compatibility-modes.md "Personality
-// field"). The design is Claude's.
+// field").
 //
 // eia_sel comes from the active device map (crusys): 0 the 9902, 1 the EIA.
 // The other model is not decoded: its writes are dropped, its CRU bits read

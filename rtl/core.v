@@ -1062,8 +1062,8 @@ module core #(
     endtask
 
     // A MID opcode (spec §6.10): with MID mode 1, enter Macrostore through
-    // entry-table word idx; inside Macrostore, leave as >0382 does (Claude's
-    // choice: the DM does not say); otherwise ILLOP and level 2 (§6.9).
+    // entry-table word idx; inside Macrostore, leave as >0382 does (the DM
+    // does not say); otherwise ILLOP and level 2 (§6.9).
     task mid_go;
         input [3:0]  idx;
         input [15:0] op;
@@ -1116,7 +1116,7 @@ module core #(
     endtask
 
     // Interrupt selection at an instruction boundary. The controller's
-    // request is registered here (Claude's design, for 100 MHz): a new
+    // request is registered here (for 100 MHz): a new
     // request is seen one clock later, which software cannot tell
     // (decision 47). The mask (st) and the error register's request stay
     // live, so a mask lowered by LIMI or RTWP takes effect at once and the

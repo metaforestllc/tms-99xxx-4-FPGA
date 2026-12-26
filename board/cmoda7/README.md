@@ -35,7 +35,7 @@ After a power-on the boot ROM prints the memory size and the date prompt straigh
 
 `PART` is Vivado's name for the flash chip. The default, `mx25l3273f-spi-x1_x2_x4` (Macronix MX25L3273F, 4 MB), is what Vivado read from this board's chip ID. Vivado checks the ID before it erases anything and stops if it doesn't match the part named, so a wrong name writes nothing; its error message names the part it found. The script lists candidates when the name is unknown. The bitstream is written for quad-SPI loading at 33 MHz (`cmoda7.xdc`), which takes well under a second.
 
-`build.sh` sources `~/settings64.sh` (or `$VIVADO_SETTINGS`) if `vivado` isn't on the PATH. If timing misses after routing, the build runs one post-route `phys_opt_design -directive AggressiveExplore` pass (Claude's choice, 2026-12-16; it took the 120 MHz build from −0.019 ns to +0.155 ns); builds that meet timing skip it. The build stops before the bitstream if timing still isn't met. The reports are `timing.rpt`, `util.rpt`, `util_hier.rpt`, `datasheet.rpt` (pad delays), `drc.rpt` and `io.rpt`.
+`build.sh` sources `~/settings64.sh` (or `$VIVADO_SETTINGS`) if `vivado` isn't on the PATH. If timing misses after routing, the build runs one post-route `phys_opt_design -directive AggressiveExplore` pass (2026-12-16; it took the 120 MHz build from −0.019 ns to +0.155 ns); builds that meet timing skip it. The build stops before the bitstream if timing still isn't met. The reports are `timing.rpt`, `util.rpt`, `util_hier.rpt`, `datasheet.rpt` (pad delays), `drc.rpt` and `io.rpt`.
 
 ## Preparing the SD card
 
@@ -95,7 +95,7 @@ With `PERF` = 1 the wrapper keeps one record per instruction, taken at each deco
 
 ## Start-up order
 
-The core and its devices stay in reset until `sdspi` has started the card and read the volume header, or has given up. Otherwise the boot ROM's first disk command (restore, then a wait for the unit's attention bit) would meet a unit that isn't there yet and wait for ever. This is Claude's proposal (`rtl/tms99k_top.v`). Without a card, the core starts after `sdspi` gives up (about 1 s). The boot ROM's restore then gets "unit not there", and the ROM waits in its attention loop (>FCD8) for ever, as it would on a 990 with no drive; LED 2 blinks fast.
+The core and its devices stay in reset until `sdspi` has started the card and read the volume header, or has given up. Otherwise the boot ROM's first disk command (restore, then a wait for the unit's attention bit) would meet a unit that isn't there yet and wait for ever. (`rtl/tms99k_top.v`) Without a card, the core starts after `sdspi` gives up (about 1 s). The boot ROM's restore then gets "unit not there", and the ROM waits in its attention loop (>FCD8) for ever, as it would on a 990 with no drive; LED 2 blinks fast.
 
 ## Timing and the SRAM
 

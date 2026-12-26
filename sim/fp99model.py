@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """fp99model.py - the 99110A Macrostore ROM's single-precision floating point,
-CR and MM, step for step as Claude reads docs/macrorom.txt (2026-12-17).
+CR and MM, step for step as read from docs/macrorom.txt (2026-12-17).
 
 The reference for the 99115A's floating point under code 4: the user asked
 for the ROM's results bit for bit, in hardware (decisions 88, 90).

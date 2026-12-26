@@ -4,7 +4,7 @@
 * §6.9). Built as the boot ROM by board/cmoda7/build.sh's t99 step, in
 * place of boot10a: a BIOS boot entry with personality 4 hands over to it
 * through the LOAD vector, as it would to boot10a. Also runs on tb_core
-* (sim: rtl_expect.py with +pers=4). The design is Claude's.
+* (sim: rtl_expect.py with +pers=4).
 *
 * Each test leaves a word in RES; then every word is printed with its
 * name, "ok" or "FAIL" and the expected value, and a summary line.
